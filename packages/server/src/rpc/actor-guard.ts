@@ -65,7 +65,13 @@ import { embeddingEnabled } from "../settings/embedding.ts";
 import * as Predicate from "effect/Predicate";
 import { ActingInWindow, WINDOW_REFUSAL, windowRefuses } from "./window-reach.ts";
 import { MEMBER_RPCS } from "./member-rpcs.ts";
-import { actedOn, noteActed, threadsOfTerminals, WORDLESS_RPCS } from "./acted-words.ts";
+import {
+  actedOn,
+  noteActed,
+  noteChanged,
+  threadsOfTerminals,
+  WORDLESS_RPCS,
+} from "./acted-words.ts";
 
 /**
  * Whether people sign in through a fronting proxy (`http/fronted-identity.ts`): configured by the
@@ -118,6 +124,7 @@ export class FrontedSignIn extends Context.Service<
  */
 export const VIEWER_RPCS: ReadonlySet<string> = new Set([
   "events.subscribe",
+  "events.subscribeInParts",
   "thread.subscribe",
   "thread.history",
   "thread.toolOutputs",
@@ -155,6 +162,8 @@ export const VIEWER_RPCS: ReadonlySet<string> = new Set([
   "git.diff",
   "git.diffChunk",
   "thread.savedDiff",
+  "thread.whole",
+  "thread.summary",
   "fs.file",
   "fs.image",
   "fs.search",
@@ -188,6 +197,7 @@ export const DEPLOYMENT_REFUSAL =
  * so an RPC added later is recorded until it is named here.
  */
 export const UNRECORDED_RPCS: ReadonlySet<string> = new Set([
+  "thread.messageStatus",
   "issues.assigned",
   "startFrom.search",
   "windows.report",
@@ -609,7 +619,10 @@ export class ActorGuard extends RpcMiddleware.Service<ActorGuard>()("@gram/serve
             return yield* Effect.die(new Error(NOT_YOUR_MACHINE));
           if (!WORDLESS_RPCS.has(action))
             yield* noteActed(store, actor.id, actedOn(action, payload), threadOfTerminal);
-          if (UNRECORDED_RPCS.has(action)) return yield* effect;
+          const acted = WORDLESS_RPCS.has(action)
+            ? effect
+            : Effect.ensuring(effect, noteChanged(store, actor.id, actedOn(action, payload)));
+          if (UNRECORDED_RPCS.has(action)) return yield* acted;
           const record = (outcome?: "failed" | "interrupted", result?: unknown) =>
             store.appendActorEvents(
               actorEventsOf(actor, action, payload, Date.now(), result).map((entry) =>
@@ -619,9 +632,9 @@ export class ActorGuard extends RpcMiddleware.Service<ActorGuard>()("@gram/serve
               ),
             );
           if (RpcSchema.isStreamSchema(rpc.successSchema))
-            return yield* Effect.andThen(record(), effect);
+            return yield* Effect.andThen(record(), acted);
           return yield* Effect.uninterruptibleMask((restore) =>
-            restore(effect).pipe(
+            restore(acted).pipe(
               Effect.onExit((exit) =>
                 Exit.isSuccess(exit)
                   ? record(undefined, exit.value)

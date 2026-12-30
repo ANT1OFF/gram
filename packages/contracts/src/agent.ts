@@ -10,6 +10,7 @@ import {
   PlanItem,
   SubagentUsage,
   TokenUsage,
+  UsageSummary,
   SpeedState,
 } from "./domain.ts";
 import { MessageId, RequestId } from "./ids.ts";
@@ -165,10 +166,10 @@ export const UsageEvent = Schema.Struct({
   type: Schema.Literal("usage"),
   tokens: TokenUsage,
   partial: Schema.optionalKey(Schema.Boolean),
-  telemetryVersion: Schema.optionalKey(
-    Schema.Literals(["codex-request-delta-v1", "codex-last-request-v1"]),
-  ),
+  telemetryVersion: UsageSummary.fields.telemetryVersion,
   contextWindow: Schema.optionalKey(Schema.Int),
+  /** Where the agent compacts by itself; see `UsageSummary.compactsAt`. */
+  compactsAt: Schema.optionalKey(Schema.Int),
   /** The latest request's whole prompt; see `UsageSummary.contextTokens`. */
   contextTokens: Schema.optionalKey(Schema.Int),
   /**

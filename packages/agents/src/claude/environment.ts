@@ -1,4 +1,5 @@
 import { AgentUnavailable } from "@gram/contracts";
+import type { OperatorSignIn } from "./operator-sign-in.ts";
 import { createRequire } from "node:module";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -59,6 +60,8 @@ export interface ClaudeEnvironmentShape {
    * machine's operator's choice, so sessions aren't held to the subscription login.
    */
   readonly keyAuth?: boolean;
+  /** `ClaudeEnvironmentConfig.operatorSignIn`, on such a machine alone. */
+  readonly operatorSignIn?: OperatorSignIn;
 }
 
 export class ClaudeEnvironment extends Context.Service<ClaudeEnvironment, ClaudeEnvironmentShape>()(
@@ -85,6 +88,8 @@ export interface ClaudeEnvironmentConfig {
    * platform that started it points Claude Code at its own model endpoint.
    */
   readonly keyAuth?: boolean;
+  /** With `keyAuth`, the sign-in for a session that loads no settings file; unset, it has none. */
+  readonly operatorSignIn?: OperatorSignIn;
 }
 
 /** The variable Claude Code reads a `claude setup-token` token from. */
@@ -285,6 +290,9 @@ export const ClaudeEnvironmentLive = (
             ),
           ),
         keyAuth: config.keyAuth === true,
+        ...(config.keyAuth === true && config.operatorSignIn !== undefined
+          ? { operatorSignIn: config.operatorSignIn }
+          : {}),
       } satisfies ClaudeEnvironmentShape;
     }),
   );

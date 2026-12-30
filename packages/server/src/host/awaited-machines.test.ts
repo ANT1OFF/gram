@@ -13,7 +13,12 @@ import {
   NO_ROOM_TO_TAKE_BACK,
 } from "./paired-machines.ts";
 import type { RemoteHostsShape, SignedOut } from "./remote-hosts.ts";
-import { awaitedMachines, MACHINE_FORGOTTEN, type WorkerHost } from "./worker-host.ts";
+import {
+  awaitedMachines,
+  MACHINE_FORGOTTEN,
+  MACHINE_NOT_STARTED,
+  type WorkerHost,
+} from "./worker-host.ts";
 
 // A session about to open on a joined machine that was stopped and started on another disk waits
 // for the machine's threads to be resumed: until then its folder may not be there.
@@ -21,7 +26,7 @@ import { awaitedMachines, MACHINE_FORGOTTEN, type WorkerHost } from "./worker-ho
 const ID = HostId.make("m-one");
 const HOST = { id: ID } as unknown as WorkerHost;
 
-const setup = (embedding = true, via?: string) => {
+const setup = (embedding = true, via?: string, startsNone = false) => {
   let online = true;
   let signedOut: SignedOut | undefined;
   const stops = makeStopMarks();
@@ -38,6 +43,7 @@ const setup = (embedding = true, via?: string) => {
     },
     { getSettings: Effect.succeed({ hosting: { enabled: embedding } } as never) },
     60_000,
+    () => Effect.succeed(startsNone),
   );
   return {
     stops,
@@ -326,6 +332,30 @@ const onPutAwayHost = (options: { readonly embedding?: boolean; readonly full?: 
     start: () => (online = true),
   };
 };
+
+describe("a session that may not have its machine started", () => {
+  const T = ThreadId.make("t-synthetic");
+
+  it.effect("is refused at once by one that is off or being stopped, which it never asks for", () =>
+    Effect.gen(function* () {
+      const { stops, forSession, away, back } = setup(true, undefined, true);
+      away();
+      expect((yield* Effect.flip(forSession(ID, T))).message).toBe(MACHINE_NOT_STARTED);
+      expect(stops.wanted(ID)).toBe(false);
+      back();
+      stops.readying(ID);
+      expect((yield* Effect.flip(forSession(ID, T))).message).toBe(MACHINE_NOT_STARTED);
+      expect(stops.wanted(ID)).toBe(false);
+    }),
+  );
+
+  it.effect("opens on one that is there", () =>
+    Effect.gen(function* () {
+      const { forSession } = setup(true, undefined, true);
+      expect(yield* forSession(ID, T)).toBe(HOST);
+    }),
+  );
+});
 
 describe("a session on a host put away", () => {
   it.effect("has it listed and wanted again, and opens once it is there", () =>

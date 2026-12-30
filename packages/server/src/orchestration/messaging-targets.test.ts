@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import { DEFAULT_CHARTER, AppToolError, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import type * as Scope from "effect/Scope";
 import { AppToolRegistry, approvalFor, bindAppTools } from "../app-tools/registry.ts";
 import { hasGit } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -11,22 +10,15 @@ import { encodeOutbox } from "./outbox.ts";
 import { Orchestration } from "./service.ts";
 import {
   atAutonomy,
-  makeWorld,
   openOrchestrator,
   outboxOf,
   spawn,
   waitReal,
   waitStatus,
-  withServer,
-  type Server,
   type World,
 } from "./test-harness.ts";
+import { inLocalWorkerServer as inServer } from "./test-local-workers.ts";
 
-const inServer = <A, E>(body: (world: World) => Effect.Effect<A, E, Server | Scope.Scope>) =>
-  Effect.gen(function* () {
-    const world = yield* makeWorld;
-    return yield* withServer(world, body(world));
-  });
 const setup = (world: World) =>
   Effect.gen(function* () {
     const { thread, workspaceId } = yield* openOrchestrator(world);

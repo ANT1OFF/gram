@@ -152,7 +152,8 @@ export type DecisionResponse = typeof DecisionResponse.Type;
  *   receiver to check who answered without taking the server's word for it. A `wt:` ask's
  *   `ending` is how its item ended (`done`, `dismissed`, `withdrawn`), and its `how` is the same
  *   but for `answered`, a person's Done through `asks/answer`.
- * - `featureCard.upsert` `{id: "<workspaceId>/<feature>", title, status, version}`.
+ * - `featureCard.upsert` `{id: "<workspaceId>/<feature>", title, status, version, paused?, openPr?,
+ *   workers}`. `openPr` is true while GitHub has a pull request of the feature open.
  * - `usage` `{turnId?, model?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?,
  *   costUsd?, contextTokens?, contextWindow?, cacheExpiresAt?}`. `contextTokens` is the latest
  *   request's whole prompt and `contextWindow` the model's, where the agent reports them. A
@@ -219,6 +220,14 @@ export const SinkTruncated = Schema.Struct({
   part: Schema.optionalKey(Schema.String),
 });
 export type SinkTruncated = typeof SinkTruncated.Type;
+
+/**
+ * On a call that a front holding calls for a sleeping deployment may drop instead of waking it,
+ * since it is made again: a POST to the sink whose events all happened with nobody at work and which
+ * nothing else waits behind, and a read through the GitHub route. That read, over TLS, also offers
+ * this name as a protocol (ALPN), for a front that can't read its headers.
+ */
+export const CAN_WAIT_HEADER = "x-gram-can-wait";
 
 /** One event of the sink's sequence. */
 export const SinkEvent = Schema.Struct({

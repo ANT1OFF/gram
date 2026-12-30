@@ -57,12 +57,29 @@ import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { LimitResume } from "./limit-resume.ts";
 import { type Outlive, putFirst, stopsForInput } from "./steer-landed.ts";
 import { makeSteerNow } from "./steer-now.ts";
+import { makeSteerHolds } from "./turn-holds.ts";
 import { restsOnModelUntil } from "./thread-error.ts";
+import { QueuedAs } from "./queued-as.ts";
 import { TurnAnswers } from "./turn-answers.ts";
-import { makeSteerDeliveries, supersedeSteered } from "./steered-delivery.ts";
+import { makeKeepLooking, makeSteerDeliveries, supersedeSteered } from "./steered-delivery.ts";
 import { isUndelivered } from "./undelivered.ts";
 import { SWITCH_HANDOFF_KEY, type SystemDelivery } from "./system-delivery.ts";
+import { ARCHIVED_FIRST } from "./archived-words.ts";
+import { leftArchived } from "./session-continuations.ts";
 import { hasWorkerWorktree, isWorktreeWake } from "./worktree-activations.ts";
+
+/** No input was offered to the agent or kept. A composer can send it normally under its receipt. */
+export class NoActiveTurn extends InvalidState {}
+
+const noTarget = (rt: Runtime, message: string) => {
+  const details = { message, threadId: rt.threadId, status: rt.status };
+  return rt.turn === undefined &&
+    (NOTHING_RUNNING.has(rt.status) || rt.status === "starting") &&
+    !rt.closing &&
+    !rt.reserved
+    ? new NoActiveTurn(details)
+    : new InvalidState(details);
+};
 
 type SteerRefusal = InvalidState | SteerUnconfirmed;
 
@@ -345,6 +362,7 @@ export const makeMessageQueue = ({
       }
     });
 
+  const { holdSteers, holdsSteers } = makeSteerHolds();
   const steerDeliveries = makeSteerDeliveries({
     dispatch,
     queueHeld,
@@ -352,6 +370,7 @@ export const makeMessageQueue = ({
     steer: (rt, session, turn, input, still) =>
       steerNow(rt, session, turn, input, undefined, still),
     pump: (rt) => pumpDeliveries(rt),
+    holdsSteers,
   });
 
   const switchHold = (rt: Runtime) =>
@@ -378,7 +397,12 @@ export const makeMessageQueue = ({
     withWaitNote,
   });
 
+  const keepLooking = makeKeepLooking({ outlive, pump: (rt) => pumpDeliveries(rt) });
+
   const pumpDeliveries = (rt: Runtime): Effect.Effect<void> =>
+    Effect.andThen(sendDeliveries(rt), keepLooking(rt));
+
+  const sendDeliveries = (rt: Runtime): Effect.Effect<void> =>
     Effect.gen(function* () {
       if (rt.deliveries.size === 0 || isShuttingDown()) return;
       if (rt.activeWorktreeHook === true) return;
@@ -434,7 +458,7 @@ export const makeMessageQueue = ({
   const launch = (rt: Runtime, typed: UserInput) =>
     Effect.gen(function* () {
       const createdAt = yield* Clock.currentTimeMillis;
-      const id = makeQueueItemId();
+      const id = (yield* QueuedAs) ?? makeQueueItemId();
       const turnId = makeTurnId();
       const input = yield* withWaitNote(rt, typed, turnId);
       rt.launch = { id, input, turnId };
@@ -514,7 +538,7 @@ export const makeMessageQueue = ({
           const noticeThread =
             noticeKey === undefined ? undefined : yield* store.getThread(threadId);
           if (noticeThread?.parked) {
-            return yield* new InvalidState({ message: "the thread is archived", threadId });
+            return yield* new InvalidState({ message: ARCHIVED_FIRST, threadId });
           }
           const enqueue = () =>
             Effect.gen(function* () {
@@ -560,7 +584,7 @@ export const makeMessageQueue = ({
                 yield* syncQueue(rt);
                 return { queued: true, joined: { queuedAt } };
               }
-              const id = makeQueueItemId();
+              const id = (yield* QueuedAs) ?? makeQueueItemId();
               rt.queue.push({ id, input });
               rt.actors.set(id, yield* storedActor);
               rt.queuedAt.set(id, { at: now, messages: 1 });
@@ -699,9 +723,7 @@ export const makeMessageQueue = ({
         rt,
         Effect.suspend((): Effect.Effect<A, E | InvalidState> =>
           rt.session === undefined
-            ? Effect.fail(
-                new InvalidState({ message: "no live agent session", threadId, status: rt.status }),
-              )
+            ? Effect.fail(noTarget(rt, "no live agent session"))
             : f(rt, rt.session),
         ),
       );
@@ -740,6 +762,7 @@ export const makeMessageQueue = ({
         default:
           return;
       }
+      if (yield* leftArchived(store, rt)) return;
       const thread = yield* store.getThread(rt.threadId).pipe(Effect.orDie);
       const gate = restoreGate?.(thread);
       if (gate === "wait") return;
@@ -765,6 +788,8 @@ export const makeMessageQueue = ({
     drainQueue,
     withSession,
     refuseMissingFolder,
+    holdSteers,
+    keepLooking,
   };
 };
 
@@ -796,6 +821,7 @@ export interface QueueMethodsDeps {
   readonly refuseMissingFolder: MessageQueue["refuseMissingFolder"];
   readonly steerNow: MessageQueue["steerNow"];
   readonly withQueue: MessageQueue["withQueue"];
+  readonly withdrawMessage: FeedWriter["withdrawMessage"];
   readonly switchHold: MessageQueue["switchHold"];
   readonly pumpDeliveries: MessageQueue["pumpDeliveries"];
   readonly scheduleAccount: LimitResume["scheduleAccount"];
@@ -859,6 +885,7 @@ export const makeQueueMethods = ({
   refuseMissingFolder,
   steerNow,
   withQueue,
+  withdrawMessage,
   switchHold,
   pumpDeliveries,
   scheduleAccount,
@@ -876,6 +903,7 @@ export const makeQueueMethods = ({
   | "editQueued"
   | "reorderQueue"
   | "removeQueued"
+  | "withdrawUnsent"
   | "steerQueued"
   | "requestSystemDelivery"
   | "cancelSystemDelivery"
@@ -1012,10 +1040,7 @@ export const makeQueueMethods = ({
       const stopping = (claim: StopClaim | undefined) => ({ rt, claim });
       return refuseMissingFolder(rt).pipe(
         Effect.andThen((): Effect.Effect<StopClaim | undefined, SteerRefusal> => {
-          if (turn === undefined)
-            return Effect.fail(
-              new InvalidState({ message: "nothing to steer", threadId, status: rt.status }),
-            );
+          if (turn === undefined) return Effect.fail(noTarget(rt, "nothing to steer"));
           const interrupting = options?.interrupt === true;
           if (WAITING_ON_USER.has(rt.status)) {
             if (options?.pastCard !== true || !usersOwnWord(input))
@@ -1103,6 +1128,15 @@ export const makeQueueMethods = ({
           rt.queue.splice(index, 1);
         }),
       ),
+    ),
+  withdrawUnsent: (threadId, itemId) =>
+    withQueue(threadId, (rt) =>
+      Effect.gen(function* () {
+        rt.queue = rt.queue.filter((item) => item.id !== itemId);
+        if (rt.launch?.id !== itemId) return;
+        rt.launch = undefined;
+        yield* withdrawMessage(rt, itemId);
+      }),
     ),
   steerQueued: (threadId, itemId) =>
     Effect.gen(function* () {

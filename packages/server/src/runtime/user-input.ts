@@ -31,7 +31,7 @@ export const typedInput = (input: UserInput): UserInput => {
  * A client's input with none of what only the server sets: who wrote it (`author`), the thread
  * that sent it (`origin`), a notice card (`notice`), the note on Waiting on you (`waitNote`), what
  * the person is in on their screen unless `screenedInput` let it through (`screen`), whose words
- * it carries (`wordsFrom`), and the embedding host's conversation (`conversation`) and person (`writtenBy`). Every RPC that takes a `UserInput` from a
+ * it carries (`wordsFrom`, `wordsBy`, `ownWords`), the id it was sent under (`clientMessageId`, from the call alone), and the embedding host's conversation (`conversation`) and person (`writtenBy`). Every RPC that takes a `UserInput` from a
  * client passes it through here first, so a person can't pass their words off as Gram's, another
  * thread's or an outside conversation's.
  */
@@ -45,6 +45,9 @@ export const clientInput = (input: UserInput): UserInput => {
     writtenBy: _writtenBy,
     screen: _screen,
     wordsFrom: _wordsFrom,
+    clientMessageId: _clientMessageId,
+    wordsBy: _wordsBy,
+    ownWords: _ownWords,
     ...typed
   } = input;
   return typed;
@@ -69,8 +72,11 @@ export const serverSetOf = (stored: UserInput): Partial<UserInput> => ({
   ...(stored.writtenBy === undefined ? {} : { writtenBy: stored.writtenBy }),
   ...(stored.screen === undefined ? {} : { screen: stored.screen }),
   ...(stored.wordsFrom === undefined ? {} : { wordsFrom: stored.wordsFrom }),
+  ...(stored.wordsBy === undefined ? {} : { wordsBy: stored.wordsBy }),
+  ...(stored.ownWords === undefined ? {} : { ownWords: stored.ownWords }),
   ...(stored.quotesOthers === true ? { quotesOthers: true } : {}),
   ...(stored.fromOutside === true ? { fromOutside: true } : {}),
+  ...(stored.clientMessageId === undefined ? {} : { clientMessageId: stored.clientMessageId }),
 });
 
 /**
@@ -165,16 +171,37 @@ export const userParts = (input: UserInput, messageId: string): GramUIMessage["p
 /** Input in Gram's own words, which carries nobody else's. */
 export const gramSays = (text: string): UserInput => ({ text, author: "server", wordsFrom: [] });
 
-/** What a message's metadata says of who wrote `input` and whose words it carries. */
+/**
+ * What a message's metadata says of who wrote `input`, whose words it carries and its sender's id for
+ * it. Another thread's message carries all that thread holds, unless it is its own agent's to its
+ * worker (`ownWords`).
+ */
 export const writtenIn = (
   input: UserInput,
-): Pick<MessageMetadata, "author" | "fromOutside" | "quotesOthers" | "wordsFrom"> => {
-  const wordsFrom = input.origin === undefined ? input.wordsFrom : [input.origin.threadId];
+): Pick<
+  MessageMetadata,
+  | "author"
+  | "clientMessageId"
+  | "fromOutside"
+  | "ownWords"
+  | "quotesOthers"
+  | "wordsBy"
+  | "wordsFrom"
+> => {
+  const sender = input.origin?.threadId;
+  const asOwn = input.ownWords?.some(({ of }) => of === sender) === true;
+  const wordsFrom =
+    sender === undefined
+      ? input.wordsFrom
+      : [...new Set([...(asOwn ? [] : [sender]), ...(input.wordsFrom ?? [])])];
   return {
     ...(input.author === undefined ? {} : { author: input.author }),
     ...(wordsFrom === undefined ? {} : { wordsFrom }),
+    ...(input.wordsBy === undefined ? {} : { wordsBy: input.wordsBy }),
+    ...(input.ownWords === undefined ? {} : { ownWords: input.ownWords }),
     ...(input.quotesOthers === true ? { quotesOthers: true } : {}),
     ...(input.fromOutside === true ? { fromOutside: true } : {}),
+    ...(input.clientMessageId === undefined ? {} : { clientMessageId: input.clientMessageId }),
   };
 };
 
@@ -244,8 +271,11 @@ export const inputForAgent = (
   const {
     author: _,
     wordsFrom: _words,
+    wordsBy: _by,
+    ownWords: _own,
     quotesOthers: _quotes,
     fromOutside: _outside,
+    clientMessageId: _clientMessageId,
     writtenBy,
     screen,
     ...named

@@ -1,6 +1,8 @@
-import type { OrchestrationDigest, ThreadId, WorkerLedgerEntry } from "@gram/contracts";
+import type { OrchestrationDigest, WorkerLedgerEntry, WorkspaceState } from "@gram/contracts";
+import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
-import { digestInput } from "./digest-input.ts";
+import { ofPerson, ofThread } from "../persistence/words-sources.ts";
+import { digestInput, tellDigest } from "./digest-input.ts";
 
 const worker = (threadId: string, more: Record<string, unknown> = {}): WorkerLedgerEntry =>
   ({
@@ -118,9 +120,44 @@ describe("the threads whose words a digest carries", () => {
 
   it("are those of a change to a thread it has no row for, and any it quotes without naming", () => {
     const gone = { threadId: "t9", feature: "cart", title: "Do this", to: "archived" };
-    expect(from(digest(first, { changes: [gone] }), told, ["t8" as ThreadId])).toEqual([
-      "t8",
-      "t9",
-    ]);
+    expect(from(digest(first, { changes: [gone] }), told, [ofThread("t8")])).toEqual(["t8", "t9"]);
   });
+});
+
+const by = (acts: Record<string, string>, before = {}, more: Record<string, unknown> = {}) =>
+  digestInput(digest(first, more), before, [], acts);
+
+describe("the people whose words a digest carries", () => {
+  it("are those who changed the workspace since the one before", () => {
+    const acts = { [ofPerson("ada")]: "1", [ofPerson("bo")]: "1", [ofPerson(undefined)]: "1" };
+    const once = by(acts);
+    expect(once.input.wordsBy).toEqual(["ada", "bo", null]);
+    expect(by(acts, once.told).input).not.toHaveProperty("wordsBy");
+    expect(by({ ...acts, [ofPerson("bo")]: "2" }, once.told).input.wordsBy).toEqual(["bo"]);
+    expect(by({ [ofThread("t7")]: "1" }, told).input.wordsFrom).toEqual(["t7"]);
+  });
+
+  it("are all who ever did, where it tells a fresh session everything", () => {
+    const acts = { [ofPerson("bo")]: "1" };
+    expect(by(acts, by(acts).told, { variant: "boot" }).input.wordsBy).toEqual(["bo"]);
+  });
+});
+
+it("a digest asks for the writers of each feature and group it tells of, a boot of every text", async () => {
+  const asked: Array<unknown> = [];
+  const store = {
+    workspaceActs: () => Effect.succeed({}),
+    textWriters: (_: unknown, keys: Iterable<string> | "all") => {
+      asked.push(keys === "all" ? keys : [...keys].toSorted());
+      return Effect.succeed([ofPerson("bo")]);
+    },
+  };
+  const state = { workspace: { id: "w1" } } as unknown as WorkspaceState;
+  const groups = [{ group: "release", features: ["cart", "search"], state: "working" }];
+  const grouped = digest(first, { groups });
+  for (const variant of ["digest", "boot"] as const) {
+    const { input } = await Effect.runPromise(tellDigest(store, state, { ...grouped, variant }));
+    expect(input.wordsBy).toEqual(["bo"]);
+  }
+  expect(asked).toEqual([["feature:cart", "feature:search", "group:release"], "all"]);
 });

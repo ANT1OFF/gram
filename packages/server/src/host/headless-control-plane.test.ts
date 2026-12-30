@@ -836,6 +836,7 @@ describe.skipIf(!hasGit)("a headless control plane", () => {
         const dream = yield* app["dream.start"]({
           workspaceId: orchestrator.workspaceId!,
           kind: "dream",
+          mode: "review",
         });
         const session = yield* eventually(
           "the memory update's session on the machine",

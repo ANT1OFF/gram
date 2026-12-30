@@ -33,6 +33,8 @@
 
 /* The fixture app of the embeddable package's acceptance run builds its own styles. */
 @source not "../../e2e-embed";
+/* Class merging's compiled tables spell every Tailwind class there is, and draw none. */
+@source not "../lib/cn-tables.gen.ts";
 
 /* Settings → Appearance → Reading (thread/reading.ts): a transcript's messages at the reading size,
    and the markdown in them scaled with it, so headings, code and tables keep their proportions.

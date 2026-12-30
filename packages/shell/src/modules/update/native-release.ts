@@ -1,4 +1,5 @@
-import { fieldsOf, type UpdateChannel } from "@gram/contracts";
+import type { UpdateChannel } from "@gram/contracts";
+import { fieldsOf } from "@gram/contracts/untyped-fields";
 
 import { macArtifactName } from "./mac-artifacts.ts";
 import { eligibleReleases } from "./releases.ts";

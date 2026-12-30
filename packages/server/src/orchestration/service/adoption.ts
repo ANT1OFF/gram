@@ -107,7 +107,8 @@ export interface AdoptionDeps {
   readonly armHold: (threadId: ThreadId, afterMs: number) => Effect.Effect<void>;
   readonly joinWorkspace: Projects["joinWorkspace"];
   readonly joinGroup: (
-    workspaceId: WorkspaceId,
+    state: WorkspaceState,
+    caller: ThreadId,
     feature: string,
     group: string,
   ) => Effect.Effect<void>;
@@ -457,7 +458,8 @@ export const makeAdoption = (kit: OrchestrationKit, deps: AdoptionDeps) => {
       const lapsesAt = userHoldLapsesAt(memo);
       if (lapsesAt !== undefined) yield* armHold(joined.id, lapsesAt - now);
       yield* joinWorkspace(state, plan.holder.id, plan.outside);
-      if (plan.group !== undefined) yield* joinGroup(workspaceId, plan.feature, plan.group);
+      if (plan.group !== undefined)
+        yield* joinGroup(state, plan.holder.id, plan.feature, plan.group);
       yield* sampleExtras(joined);
       const git = yield* publisher.stateFor(plan.checkout.path);
       if (git !== undefined) yield* signals.offer({ type: "gitState", thread: joined, state: git });

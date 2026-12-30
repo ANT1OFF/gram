@@ -10,14 +10,21 @@ export interface Asked {
   checking?: Promise<HostStatus | undefined> | undefined;
 }
 
-/** How old a status check may be before a listing asks the machine again. */
+/** How old a status check may be before the machines page asks the machine again. */
 export const SIGN_IN_FRESH_MS = 60_000;
 /**
- * The same for a listing this server makes for its own upkeep, which reads no more than which
- * machines there are and whether they are online. Each check starts the machine's agents to list
- * their models, so a server that lists every minute kept idle machines at it for nothing.
+ * The same for every listing no person reads. Each check starts the machine's agents to list their
+ * models, so a server that lists every minute kept idle machines at it for nothing.
  */
 export const UPKEEP_FRESH_MS = 60 * 60_000;
+
+/**
+ * How old `live`'s check may be for a listing that doesn't say. A machine that was signed in is
+ * taken at its word for as long as upkeep does; one that wasn't is asked again as soon as the
+ * page would, since work is refused there until it says otherwise.
+ */
+export const freshFor = (live: Pick<Asked, "status">): number =>
+  live.status?.status.claudeSignIn === "signedIn" ? UPKEEP_FRESH_MS : SIGN_IN_FRESH_MS;
 
 /** `RemoteHosts.checkSignIn`: one check of a machine at a time, its answer kept on `online`. */
 export const makeStatusCheck =

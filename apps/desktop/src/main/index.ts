@@ -284,7 +284,7 @@ const deviceHost = createDeviceHost({
         openBrowser: (url) => shell.openExternal(url),
         confirmServer: async (server) =>
           (await dialog.showMessageBox(confirmServerDialog(server))).response === 0,
-        ask: queue.ask,
+        ask: (request, withdrawn) => queue.ask(request, withdrawn),
         presence,
         bounds: {
           home: app.getPath("home"),

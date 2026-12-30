@@ -15,6 +15,7 @@ import { digestOf } from "@/orchestration/stream-model";
 
 import { AwaitingToolsProvider } from "./awaiting-tools";
 import { FileRefsProvider } from "./file-ref-link";
+import { useTranscriptView } from "./transcript-view";
 import { MessageBlock } from "./message-block";
 import { PrRefsProvider } from "./pr-ref-link";
 import type { MessageFold } from "./tool-group-model";
@@ -125,6 +126,11 @@ export const Row = memo(function Row({
       Date.now() - (message.metadata?.createdAt ?? 0) < ARRIVAL_MS,
   );
   const stream = useOrchestratorStreamContext();
+  const { conversationOnly } = useTranscriptView();
+  const extras = stream?.plan.extras.get(message.id);
+  const inline = conversationOnly ? undefined : extras?.afterPart;
+  const placed = inline && new Set(inline.values());
+  const trailing = placed && extras?.cards.filter((feature) => !placed.has(feature));
   const streamed = stream !== undefined && digestOf(message) !== undefined;
   return (
     <div className={arriving ? "gram-arrive" : undefined}>
@@ -142,9 +148,10 @@ export const Row = memo(function Row({
           foldOpen={foldOpen}
           closing={closing}
           ungrouped={ungrouped}
+          workerCards={inline}
         />
       )}
-      <StreamExtrasView messageId={message.id} />
+      <StreamExtrasView messageId={message.id} cards={trailing} />
     </div>
   );
 });

@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { AutomaticDreamDeferred } from "./automatic-dream.ts";
 import { type MemoryActivity, countActivity } from "./dream-recent-items.ts";
+import { newestUpdate } from "./dream-failure.ts";
 import { dreamWaitsForReview } from "./dream-recent.ts";
 
 const HOUR_MS = 3_600_000;
@@ -42,6 +43,8 @@ const holdOf = (state: WorkspaceState, dreams: ReadonlyArray<Dream>) => {
 export const makeMemoryUpdateSchedule = (deps: {
   readonly store: ThreadStoreShape;
   readonly discard: (dreamId: DreamId) => Effect.Effect<void, unknown>;
+  /** Tells whoever shows the workspace's updates that `status` answers otherwise now. */
+  readonly changed: (workspaceId: WorkspaceId) => Effect.Effect<void>;
   readonly gate: (state: WorkspaceState) => Effect.Effect<string | undefined>;
   readonly start: (
     state: WorkspaceState,
@@ -78,7 +81,7 @@ export const makeMemoryUpdateSchedule = (deps: {
     }
   });
   const tried = new Map<WorkspaceId, number>();
-  const refusedWhy = new Map<WorkspaceId, string>();
+  const refused = new Map<WorkspaceId, { readonly why: string; readonly at: number }>();
   const lastBegan = (id: WorkspaceId, dreams: ReadonlyArray<Dream>) =>
     Math.max(
       tried.get(id) ?? 0,
@@ -99,13 +102,18 @@ export const makeMemoryUpdateSchedule = (deps: {
         Effect.tap(() =>
           Effect.sync(() => {
             tried.set(id, now);
-            refusedWhy.delete(id);
+            refused.delete(id);
           }),
         ),
         Effect.catch((error) =>
           Effect.gen(function* () {
-            if (!(error instanceof AutomaticDreamDeferred)) tried.set(id, now);
-            refusedWhy.set(id, error.message ?? error._tag);
+            const why = error.message ?? error._tag;
+            const counts = !(error instanceof AutomaticDreamDeferred);
+            if (counts) tried.set(id, now);
+            const said = counts ? `${why} That counts as this update, so the next one waits.` : why;
+            const news = refused.get(id)?.why !== said;
+            refused.set(id, { why: said, at: now });
+            if (news) yield* deps.changed(id);
             yield* Effect.logDebug("scheduled memory update not started").pipe(
               Effect.annotateLogs({ workspaceId: id, why: error.message ?? error._tag }),
             );
@@ -123,6 +131,12 @@ export const makeMemoryUpdateSchedule = (deps: {
       const dreams = yield* store.listDreams(workspaceId);
       const last = lastBegan(workspaceId, dreams);
       const counted = yield* activity(state);
+      const newest = newestUpdate(dreams);
+      const refusal = refused.get(workspaceId);
+      const failed =
+        newest?.status === "failed"
+          ? `The last update failed, and counts for the time until the next one. ${newest.nextStep ?? "Update now tries it sooner."}`
+          : undefined;
       return {
         threshold: rule.minItems,
         completed: counted.total,
@@ -131,7 +145,10 @@ export const makeMemoryUpdateSchedule = (deps: {
         detail:
           holdOf(state, dreams) ??
           (yield* deps.gate(state)) ??
-          refusedWhy.get(workspaceId) ??
+          (refusal !== undefined && refusal.at >= (newest?.createdAt ?? 0)
+            ? refusal.why
+            : undefined) ??
+          failed ??
           (memoryUpdateModeOf(state.charter) === "auto"
             ? "Each update applies itself."
             : "Each update waits for your review."),

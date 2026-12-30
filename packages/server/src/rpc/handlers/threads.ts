@@ -356,6 +356,7 @@ export const threadHandlers = Effect.gen(function* () {
             ),
             Effect.asVoid,
           ),
+    "thread.whole": ({ threadId }) => store.getThread(threadId),
     "thread.savedDiff": ({ threadId }) =>
       Effect.gen(function* () {
         const thread = yield* store.getThread(threadId);

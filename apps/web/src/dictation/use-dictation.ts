@@ -9,8 +9,8 @@ import {
   SPEECH_MODEL_FOR_STOP,
   speechModeOf,
   speechPerformanceOf,
+  SpeechRefused,
   voiceInputOn,
-  type DesktopSpeech,
   type SpeechModelId,
   type SpeechPerformance,
   type ThreadId,
@@ -25,6 +25,7 @@ import { accurateStalled, type SpeechFetch } from "./fetch-state";
 import { lifecycleMark, lifecyclePending, lifecycleUnchanged } from "./lifecycle";
 import { postprocess, type PostprocessOptions } from "./postprocess";
 import { playTone } from "./sounds";
+import { hearLetGo, onHostedSpeech, speechBridge } from "./speech-place";
 import { useVocabularyIndex } from "./use-vocabulary";
 import { applyVocabulary } from "./vocabulary";
 import type { Api } from "@/api/types";
@@ -36,10 +37,6 @@ import {
   type DictationTarget,
   type Preflight,
 } from "./session";
-
-/** The desktop shell's speech process, or the mock API's stand-in; absent in a plain browser. */
-export const speechBridge = (): DesktopSpeech | undefined =>
-  window.gram?.speech ?? window.gramMock?.speechBridge;
 
 /**
  * Stops the speech process now rather than at its idle timeout, ending any session, for when voice
@@ -91,17 +88,25 @@ const STOPPED = {
 
 /**
  * The slider's stop if its model is installed; otherwise an installed variant at its own stop, so
- * dictation keeps working while a new stop's model downloads.
+ * dictation keeps working while a new stop's model downloads. An app older than a hosted page may
+ * know none of the page's models: its own words then say what to do.
  */
 export const installedTarget = async (
   api: Pick<Api, "speechStatus">,
   performance: SpeechPerformance,
 ): Promise<Preflight> => {
+  let unknown: SpeechRefused | undefined;
   for (const stop of [performance, ...STOPS.filter((other) => other !== performance)]) {
     const modelId = SPEECH_MODEL_FOR_STOP[stop];
-    if ((await api.speechStatus(modelId)).installed !== undefined)
-      return { ok: true, target: { modelId, performance: stop } };
+    try {
+      if ((await api.speechStatus(modelId)).installed !== undefined)
+        return { ok: true, target: { modelId, performance: stop } };
+    } catch (error) {
+      if (!(error instanceof SpeechRefused) || error.reason !== "unknown-model") throw error;
+      if (stop === performance) unknown = error;
+    }
   }
+  if (unknown !== undefined) return { ok: false, code: "unavailable", message: unknown.message };
   return {
     ok: false,
     code: "model-missing",
@@ -212,6 +217,7 @@ export function useDictation(
   useEffect(() => {
     if (bridge === undefined) return;
     target.current = rememberedTarget(api);
+    hearLetGo(bridge);
     let allowed = false;
     const fetchMissingModels = (wanted: DictationTarget) => {
       if (fetching.current !== undefined || lifecyclePending()) return;
@@ -255,6 +261,18 @@ export function useDictation(
           target.current.forget();
         });
     };
+    let gone = false;
+    const askThenFetch = (wanted: DictationTarget) => {
+      const ask = bridge.models?.ask;
+      if (ask === undefined) return fetchMissingModels(wanted);
+      const model = SPEECH_MODEL_FOR_STOP[wanted.performance ?? "balanced"];
+      void import("./model-fetch")
+        .then(({ askFirst }) => askFirst(api, ask, model, wanted.mode ?? DEFAULT_SPEECH_MODE))
+        .then((agreed) => {
+          if (!gone && agreed !== undefined) fetchMissingModels({ ...wanted, mode: agreed });
+        })
+        .catch((error: unknown) => console.warn("dictation", error));
+    };
     const created = createDictation(
       {
         preflight: async (wanted) => {
@@ -263,10 +281,11 @@ export function useDictation(
           if (mine !== startGenerationForLatePreflights.current) return ready;
           const missing = !ready.ok && ready.code === "model-missing";
           if (missing || (ready.ok && accurateStalled(lastFetch.current))) {
-            if (tones.current.confirmed) fetchMissingModels(wanted);
+            const fetchThem = missing ? askThenFetch : fetchMissingModels;
+            if (tones.current.confirmed) fetchThem(wanted);
             else
               fetchAwaitingConfirm.current = {
-                run: () => fetchMissingModels(wanted),
+                run: () => fetchThem(wanted),
                 holdsStart: missing,
               };
           }
@@ -314,6 +333,7 @@ export function useDictation(
     );
     dictation.current = created;
     return () => {
+      gone = true;
       startGenerationForLatePreflights.current += 1;
       fetchAwaitingConfirm.current = undefined;
       created.cancel();
@@ -392,7 +412,7 @@ export function useDictation(
             : undefined,
         )
         .catch((error: unknown) => console.warn("dictation", error));
-      if (keepReady)
+      if (keepReady && !onHostedSpeech())
         void bridge
           .microphoneAccess()
           .then((access) => {

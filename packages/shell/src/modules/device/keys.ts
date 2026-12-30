@@ -12,6 +12,7 @@ import {
 import {
   DEVICE_CLOCK_SKEW_MS,
   DEVICE_GRANT_TTL_MS,
+  DEVICE_QUEUE_WAIT_MOST_MS,
   type DeviceApproval,
   type DeviceDial,
   DeviceId,
@@ -133,16 +134,25 @@ export const mintTurnGrant = (
   return { grant, signature: signText(key, turnGrantBytes(grant)) };
 };
 
+/** What of a server's word on how long a message waited is added to its grant's time. */
+export const waitCounted = (waitedMs: number | undefined): number =>
+  waitedMs === undefined || !Number.isSafeInteger(waitedMs) || waitedMs < 0
+    ? 0
+    : Math.min(waitedMs, DEVICE_QUEUE_WAIT_MOST_MS);
+
 /**
  * Whether a request's grant is one this device signed, for this server, workspace and thread, and
  * still in its time. Its lifetime is the device's own constant, whatever the grant says, and a
- * grant issued in the future is refused, so nothing a server sends can stretch one.
+ * grant issued in the future is refused, so nothing a server sends can stretch one but `waitedMs`,
+ * the server's word on how long the message waited in its queue, which counts for an hour at most
+ * (`DEVICE_QUEUE_WAIT_MOST_MS`).
  */
 export const turnGrantHolds = (
   publicKey: KeyObject,
   signed: SignedTurnGrant,
   expected: { readonly origin: string; readonly workspace: string; readonly thread: string },
   now: number,
+  waitedMs = 0,
 ): boolean => {
   const grant = signed?.grant;
   if (typeof grant !== "object" || grant === null || grant.v !== 1) return false;
@@ -151,7 +161,8 @@ export const turnGrantHolds = (
   if (grant.thread !== expected.thread) return false;
   if (grant.expiresAt !== grant.issuedAt + DEVICE_GRANT_TTL_MS) return false;
   if (!Number.isSafeInteger(now) || !Number.isSafeInteger(grant.issuedAt)) return false;
-  if (grant.issuedAt < 0 || !(now >= grant.issuedAt && now < grant.expiresAt)) return false;
+  const until = grant.expiresAt + waitCounted(waitedMs);
+  if (grant.issuedAt < 0 || !(now >= grant.issuedAt && now < until)) return false;
   try {
     return verifyText(publicKey, turnGrantBytes(grant), signed.signature);
   } catch {

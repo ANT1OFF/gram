@@ -25,12 +25,14 @@ import { cn } from "@/lib/utils";
 import { DrawnCheck, Swap } from "@/motion";
 import { useDraftStore } from "@/stores/drafts";
 import { feedMessages } from "@/stores/feeds";
+import { useOutgoingStore } from "@/stores/outgoing";
 import { useThreadsStore } from "@/stores/threads";
 import { useFlash } from "@/lib/timers";
 
 import { COPIED_MS, copyMarkdown } from "./copy-command";
 import { messageMarkdown, turnMarkdown, turnMessages } from "./copy-markdown";
 import { ForkDialog } from "./fork-dialog";
+import { OutgoingLine } from "./outgoing-line";
 import { ReplyTokens } from "./reply-tokens";
 import { useForkAvailability, useForkThread, WORKTREE_NOTICE } from "./use-fork";
 import { useReadOnlyTranscript } from "./read-only-transcript";
@@ -108,6 +110,33 @@ export function MessageActions({
       {!isUser && <SentAt message={message} />}
       {!isUser && plain === undefined && <ReplyTokens message={message} />}
     </div>
+  );
+}
+
+/**
+ * Where a message's actions will be, while it is on its way (`OutgoingLine`): the same room, so
+ * nothing moves when the server's copy takes its place. A steer says it a line higher, where
+ * "Steered" will stand.
+ */
+export function OutgoingActions({ id, floating = false }: { id: string; floating?: boolean }) {
+  const steers = useOutgoingStore((s) =>
+    s.all.some((each) => each.id === id && each.how !== "send"),
+  );
+  const line = <OutgoingLine id={id} className="justify-end" />;
+  return (
+    <>
+      {steers && line}
+      <div
+        className={cn(
+          "-mt-1 flex min-h-7 flex-wrap items-center justify-end gap-1 [@media(pointer:coarse)]:min-h-9",
+          floating &&
+            "float-actions:absolute float-actions:mt-0 float-actions:w-max float-actions:max-w-48",
+          floating && FLOAT_USER,
+        )}
+      >
+        {!steers && line}
+      </div>
+    </>
   );
 }
 

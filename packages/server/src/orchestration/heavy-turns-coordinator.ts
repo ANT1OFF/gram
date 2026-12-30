@@ -13,6 +13,8 @@ import {
   GRANTED_MINUTES,
   type HeavyAsk,
   type HeavyHold,
+  JOB_START_MINUTES,
+  JOB_TURN_MINUTES,
   LARGER_SIZE,
   live,
   type MachineTurns,
@@ -46,7 +48,46 @@ export type HeavyAnswer =
       readonly said: string;
       /** Epoch ms the hold it has ends at. */
       readonly until: number;
+    }
+  | {
+      /** On a machine whose size is fixed (`TurnsMachine.fixed`): a turn, and no more memory. */
+      readonly kind: "turn";
+      readonly machine: string;
+      readonly said: string;
+      /** Epoch ms the turn ends at; absent once it was given back. */
+      readonly until?: number;
     };
+
+/** A machine heavy steps take turns on. */
+export interface TurnsMachine {
+  readonly name: string;
+  /** It keeps the size it has, so an ask there is for a turn alone. */
+  readonly fixed: boolean;
+}
+
+const jobHoldsIt = (machine: string) =>
+  `Your job holds the turn on ${machine}, and gives it back when it ends.`;
+
+/** What `start_job` is told when it asks for a turn for a job. */
+export type JobTurn =
+  | { readonly kind: "run" }
+  | {
+      readonly kind: "queued";
+      readonly position: number;
+      readonly said: string;
+      readonly askAgainAt: number;
+    }
+  | { readonly kind: "refused"; readonly said: string };
+
+/** Turns as `start_job` takes them: one that lasts as long as the job. */
+export interface JobTurns {
+  /** Takes a turn for `job`, or a place in line. `run` where the machine has no turns. */
+  readonly take: (caller: ThreadId, job: string, reason: string) => Effect.Effect<JobTurn>;
+  /** The job ended, or never started: its turn goes to the next in line. */
+  readonly ended: (caller: ThreadId, job: string) => Effect.Effect<void>;
+}
+
+const FIXED_SIZE = "its size is fixed";
 
 const ASK_AGAIN_AFTER_LAST_HOLD_MS = 2 * 60_000;
 
@@ -57,17 +98,20 @@ export interface ResizeInput {
 }
 
 export interface HeavyTurnsDeps {
-  /** The machine `caller` works on, by name; undefined where it has none of a worker's own. */
-  readonly machineOf: (caller: ThreadId) => Effect.Effect<string | undefined>;
+  /** The hosted machine `caller` works on; undefined where it is on none. */
+  readonly machineOf: (caller: ThreadId) => Effect.Effect<TurnsMachine | undefined>;
   /** What heavy steps do on `caller`'s machine (its workspace's `heavySteps`). */
   readonly charterOf: (
     caller: ThreadId,
   ) => Effect.Effect<Parameters<typeof heavyStepsOf>[0] | undefined>;
-  /** Has `caller`'s machine hold `input.size` (or go back, for `default`), as the worker. */
+  /**
+   * Has `caller`'s machine hold `input.size` (or go back, for `default`), as the worker. Never
+   * asked of a machine whose size is fixed.
+   */
   readonly resize: (caller: ThreadId, input: ResizeInput) => Effect.Effect<Answered, AppToolError>;
   readonly runtimes: Pick<ThreadRuntimesShape, "sendNotice">;
-  /** A thread's title, for telling a worker who holds the room it waits for. */
-  readonly titleOf: (thread: ThreadId) => Effect.Effect<string | undefined>;
+  /** The title of a thread that holds the room, where `reader` may be told it. */
+  readonly titleOf: (thread: ThreadId, reader: ThreadId) => Effect.Effect<string | undefined>;
   /**
    * A wake for a waiting worker that outlives a restart of the server, at `at` (epoch ms), and its
    * cancel: what tells it to ask again if its turn's note never comes. Its id, or undefined.
@@ -79,25 +123,31 @@ export interface HeavyTurnsDeps {
 }
 
 /**
- * The turn a worker holds after its ask was answered, whatever the answer: the turn guards the
- * machine's memory, not the resize. It lasts the minutes asked, or the provider's hold if that
- * ends first (a provider can keep a shared machine's size far longer than one worker's step), and
- * counts at the size grown only once the machine holds it.
+ * A manual turn lasts at most as long as the provider's hold. A job keeps its turn until it
+ * ends or times out, even where the provider caps the resize. Count extra slots only when the
+ * machine has grown and can keep that size for the turn.
  */
 export const turnOf = (
   thread: ThreadId,
   answered: Answered,
-  minutes: number | undefined,
+  input: ResizeInput,
   now: number,
-) =>
-  ({
+  job?: string,
+): HeavyHold => {
+  const askedUntil = now + (input.minutes ?? GRANTED_MINUTES) * 60_000;
+  const heldUntil = (answered.kind === "resized" ? answered.until : undefined) ?? askedUntil;
+  const until = job === undefined ? Math.min(askedUntil, heldUntil) : askedUntil;
+  return {
     thread,
-    size: answered.kind === "resized" && answered.state === "grown" ? (answered.size ?? "") : "",
-    until: Math.min(
-      now + (minutes ?? GRANTED_MINUTES) * 60_000,
-      (answered.kind === "resized" ? answered.until : undefined) ?? Number.POSITIVE_INFINITY,
-    ),
-  }) satisfies HeavyHold;
+    requestedSize: input.size,
+    ...(job === undefined ? {} : { job }),
+    size:
+      answered.kind === "resized" && answered.state === "grown" && heldUntil >= until
+        ? (answered.size ?? "")
+        : "",
+    until,
+  };
+};
 
 const grown = (answered: Answered): boolean =>
   answered.kind === "resized" && answered.state === "grown";
@@ -118,6 +168,7 @@ export const makeHeavyTurns = (
       caller: ThreadId,
       input: ResizeInput,
     ) => Effect.Effect<HeavyAnswer, AppToolError>;
+    readonly jobs: JobTurns;
     readonly memoryKilled: (
       machine: string,
       at: number,
@@ -149,15 +200,22 @@ export const makeHeavyTurns = (
         ),
       );
 
-  const whoHolds = (holders: ReadonlyArray<HeavyHold>) =>
+  const whoHolds = (holders: ReadonlyArray<HeavyHold>, reader: ThreadId) =>
     Effect.gen(function* () {
       const named: Array<string> = [];
       for (const hold of holders) {
-        const title = yield* deps.titleOf(hold.thread);
+        const title = yield* deps.titleOf(hold.thread, reader);
         named.push(`${title ?? "another worker"} until ${time(hold.until)} UTC`);
       }
       return named.join(", ");
     });
+
+  const resize = (caller: ThreadId, input: ResizeInput): Effect.Effect<Answered, AppToolError> =>
+    Effect.flatMap(deps.machineOf(caller), (machine) =>
+      machine?.fixed === true
+        ? Effect.succeed({ kind: "refused", message: FIXED_SIZE, machine: machine.name })
+        : deps.resize(caller, input),
+    );
 
   return Effect.gen(function* () {
     const machines = new Map<string, MachineTurns>();
@@ -214,14 +272,17 @@ export const makeHeavyTurns = (
           const [next] = dueTurns(turnsOf(machine), now);
           if (next === undefined) return;
           yield* dropWake(next.thread);
-          const answered = yield* deps
-            .resize(next.thread, { size: next.size, minutes: next.minutes, reason: next.reason })
-            .pipe(
-              Effect.catch((error) =>
-                Effect.succeed<Answered>({ kind: "refused", message: error.message, machine }),
-              ),
-            );
-          const turn = turnOf(next.thread, answered, next.minutes, now);
+          const input = {
+            size: next.size,
+            minutes: next.forJob === true ? JOB_START_MINUTES : next.minutes,
+            reason: next.reason,
+          };
+          const answered = yield* resize(next.thread, input).pipe(
+            Effect.catch((error) =>
+              Effect.succeed<Answered>({ kind: "refused", message: error.message, machine }),
+            ),
+          );
+          const turn = turnOf(next.thread, answered, input, now);
           keep(machine, granted(turnsOf(machine), turn, now));
           const told = yield* tell(
             next.thread,
@@ -230,41 +291,56 @@ export const makeHeavyTurns = (
               (holds(answered)
                 ? `: it holds ${next.size} for you, and the turn is yours until ${time(turn.until)} UTC.`
                 : `, until ${time(turn.until)} UTC, though the machine couldn't hold ${next.size} (${answered.kind === "refused" ? answered.message : "it can't hold that size"}): run it at the size it has, with less in parallel.`) +
-              ` Run it now, and give the room back with request_resources size "default" when it is done.`,
+              (next.forJob === true
+                ? " Call start_job with heavy again now: the turn is given back when the job ends."
+                : ` Run it now, and give the room back with request_resources size "default" when it is done.`),
           );
           if (!told) {
-            yield* deps.resize(next.thread, { size: "default" }).pipe(Effect.ignore);
+            yield* resize(next.thread, { size: "default" }).pipe(Effect.ignore);
             keep(machine, gaveBack(turnsOf(machine), next.thread, now));
           }
         }
       });
 
-    const ask = (caller: ThreadId, input: ResizeInput) =>
+    const giveBackUnderLock = (caller: ThreadId, machine: string, input: ResizeInput) =>
       Effect.gen(function* () {
-        const machine = yield* deps.machineOf(caller);
+        const answered = yield* Effect.exit(resize(caller, input));
+        const now = yield* Clock.currentTimeMillis;
+        yield* dropWake(caller);
+        keep(machine, gaveBack(turnsOf(machine), caller, now));
+        yield* promoteUnderLock(machine);
+        return answered;
+      });
+    const holdOf = (machine: string, caller: ThreadId, now: number) =>
+      live(turnsOf(machine), now).holds.find((hold) => hold.thread === caller);
+
+    const askOn = (on: TurnsMachine, caller: ThreadId, input: ResizeInput, job?: string) =>
+      Effect.gen(function* () {
         const wanted = input.size.trim();
-        const notAWorkersMachine = machine === undefined;
-        if (notAWorkersMachine) return yield* deps.resize(caller, input);
-        if (wanted === "default") {
-          const answered = yield* Effect.exit(deps.resize(caller, input));
-          const now = yield* Clock.currentTimeMillis;
-          yield* underLock(machine)(
-            Effect.andThen(
-              Effect.andThen(
-                dropWake(caller),
-                Effect.sync(() => keep(machine, gaveBack(turnsOf(machine), caller, now))),
-              ),
-              promoteUnderLock(machine),
-            ),
-          );
-          return yield* answered;
-        }
+        const { name: machine, fixed } = on;
         return yield* underLock(machine)(
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;
             const standing = live(turnsOf(machine), now);
             const own = standing.holds.find((hold) => hold.thread === caller);
-            if (own !== undefined && standing.waiting.length > 0)
+            if (own?.job !== undefined)
+              return {
+                kind: "notExtended" as const,
+                machine,
+                until: own.until,
+                said: jobHoldsIt(machine),
+              };
+            if (wanted === "default") {
+              const answered = yield* giveBackUnderLock(caller, machine, input);
+              if (fixed)
+                return {
+                  kind: "turn" as const,
+                  machine,
+                  said: `Your turn on ${machine} is given back.`,
+                };
+              return yield* answered;
+            }
+            if (own !== undefined && job === undefined && standing.waiting.length > 0)
               return {
                 kind: "notExtended" as const,
                 machine,
@@ -277,16 +353,26 @@ export const makeHeavyTurns = (
               minutes: input.minutes,
               reason: input.reason,
               at: now,
+              forJob: job !== undefined,
             };
             const { turns, verdict } = askTurn(turnsOf(machine), asked, now);
             keep(machine, turns);
             if (verdict.kind === "admit") {
               yield* dropWake(caller);
-              const answered = yield* deps.resize(caller, input);
-              keep(
-                machine,
-                granted(turnsOf(machine), turnOf(caller, answered, input.minutes, now), now),
-              );
+              const request =
+                job !== undefined && own?.requestedSize !== undefined
+                  ? { ...input, size: own.requestedSize }
+                  : input;
+              const answered = yield* resize(caller, request);
+              const turn = turnOf(caller, answered, request, now, job);
+              keep(machine, granted(turnsOf(machine), turn, now));
+              if (fixed)
+                return {
+                  kind: "turn" as const,
+                  machine,
+                  until: turn.until,
+                  said: `It is your turn for a heavy step on ${machine} until ${time(turn.until)} UTC. The machine keeps the size it has, so run one heavy step at a time, now, and give the turn back with size "default" when it is done.`,
+                };
               return answered;
             }
             let notGrown: string | undefined;
@@ -294,10 +380,12 @@ export const makeHeavyTurns = (
             if (
               heavyStepsOf(yield* deps.charterOf(caller)) === "grow" &&
               wanted !== LARGER_SIZE &&
+              !fixed &&
               !machineGrown
             ) {
+              const growth = { ...input, size: LARGER_SIZE };
               const larger = yield* deps
-                .resize(caller, { ...input, size: LARGER_SIZE })
+                .resize(caller, growth)
                 .pipe(
                   Effect.catch((error) =>
                     Effect.succeed<Answered>({ kind: "refused", message: error.message, machine }),
@@ -307,10 +395,12 @@ export const makeHeavyTurns = (
                 yield* dropWake(caller);
                 keep(
                   machine,
-                  granted(turnsOf(machine), turnOf(caller, larger, input.minutes, now), now),
+                  granted(turnsOf(machine), turnOf(caller, larger, growth, now, job), now),
                 );
                 return larger;
               }
+              if (job !== undefined && larger.kind === "resized" && larger.state === "waiting")
+                yield* resize(caller, { size: "default" }).pipe(Effect.ignore);
               notGrown =
                 larger.kind === "refused"
                   ? larger.message
@@ -318,7 +408,7 @@ export const makeHeavyTurns = (
                     ? `its node has no room for ${LARGER_SIZE} yet`
                     : `it can't hold ${LARGER_SIZE}`;
             }
-            const holders = yield* whoHolds(verdict.holders);
+            const holders = yield* whoHolds(verdict.holders, caller);
             const askAgainAt =
               Math.max(now, ...verdict.holders.map((hold) => hold.until)) +
               ASK_AGAIN_AFTER_LAST_HOLD_MS;
@@ -346,6 +436,53 @@ export const makeHeavyTurns = (
         );
       });
 
+    const ask = (caller: ThreadId, input: ResizeInput) =>
+      Effect.gen(function* () {
+        const on = yield* deps.machineOf(caller);
+        return on === undefined
+          ? yield* deps.resize(caller, input)
+          : yield* askOn(on, caller, input);
+      });
+
+    const takeForJob = (
+      caller: ThreadId,
+      job: string,
+      reason: string,
+    ): Effect.Effect<JobTurn, AppToolError> =>
+      Effect.gen(function* (): Effect.fn.Return<JobTurn, AppToolError> {
+        const on = yield* deps.machineOf(caller);
+        if (on === undefined) return { kind: "run" };
+        const answer = yield* askOn(
+          on,
+          caller,
+          { size: "large", minutes: JOB_TURN_MINUTES, reason },
+          job,
+        );
+        if (answer.kind === "queued") return answer;
+        if (answer.kind === "notExtended") return { kind: "refused", said: answer.said };
+        return { kind: "run" };
+      });
+
+    const jobs: JobTurns = {
+      take: (caller, job, reason) =>
+        takeForJob(caller, job, reason).pipe(
+          Effect.catch((error) =>
+            Effect.succeed<JobTurn>({ kind: "refused", said: error.message }),
+          ),
+        ),
+      ended: (caller, job) =>
+        Effect.gen(function* () {
+          for (const [machine, turns] of machines)
+            if (turns.holds.some((hold) => hold.thread === caller && hold.job === job))
+              yield* underLock(machine)(
+                Effect.gen(function* () {
+                  if (holdOf(machine, caller, yield* Clock.currentTimeMillis)?.job === job)
+                    yield* giveBackUnderLock(caller, machine, { size: "default" });
+                }),
+              );
+        }),
+    };
+
     const memoryKilledOn = (machine: string, reportedAt: number, busy?: ReadonlyArray<ThreadId>) =>
       underLock(machine)(
         Effect.gen(function* () {
@@ -356,22 +493,30 @@ export const makeHeavyTurns = (
             Effect.annotateLogs({ machine, escalate: escalate ?? "none" }),
           );
           if (escalate === undefined) return;
-          const answered = yield* deps
-            .resize(escalate, {
-              size: LARGER_SIZE,
-              minutes: GRANTED_MINUTES,
-              reason:
-                "killed for memory twice within an hour with no other worker's command running",
-            })
-            .pipe(
-              Effect.catch((error) =>
-                Effect.succeed<Answered>({ kind: "refused", message: error.message, machine }),
-              ),
-            );
+          const before = yield* Clock.currentTimeMillis;
+          const current = holdOf(machine, escalate, before);
+          const input = {
+            size: LARGER_SIZE,
+            minutes:
+              current?.job === undefined
+                ? GRANTED_MINUTES
+                : Math.ceil((current.until - before) / 60_000),
+            reason: "killed for memory twice within an hour with no other worker's command running",
+          };
+          const answered = yield* resize(escalate, input).pipe(
+            Effect.catch((error) =>
+              Effect.succeed<Answered>({ kind: "refused", message: error.message, machine }),
+            ),
+          );
           const now = yield* Clock.currentTimeMillis;
           if (holds(answered)) {
-            const hold = turnOf(escalate, answered, GRANTED_MINUTES, now);
-            if (grown(answered)) keep(machine, granted(turnsOf(machine), hold, now));
+            const hold = turnOf(escalate, answered, input, now);
+            const standing = holdOf(machine, escalate, now);
+            const kept =
+              standing?.job === undefined
+                ? hold
+                : { ...standing, size: hold.size || standing.size };
+            if (grown(answered)) keep(machine, granted(turnsOf(machine), kept, now));
             yield* tell(
               escalate,
               `Your heavy step on ${machine} was killed for memory twice within an hour while no other worker's command ran there, so it needs more than the machine held. Gram asked for ${LARGER_SIZE} for it: it holds ${LARGER_SIZE} until ${time(hold.until)} UTC${answered.kind === "resized" && answered.state === "waiting" ? ", once its node has room" : ""}. Check what the killed step left, then run it again.`,
@@ -404,6 +549,6 @@ export const makeHeavyTurns = (
         return last === undefined ? undefined : { lastHour: kills.length, last };
       });
 
-    return { ask, memoryKilled: memoryKilledOn, killsOn };
+    return { ask, jobs, memoryKilled: memoryKilledOn, killsOn };
   });
 };

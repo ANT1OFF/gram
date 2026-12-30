@@ -20,6 +20,7 @@ import {
   type ProjectId,
   type ReasoningVariant,
   resolveSessionModel,
+  type OrchestratorCharter,
   type Thread,
   type ThreadId,
   type WorkspaceId,
@@ -29,7 +30,8 @@ import { profileFilesOf } from "@gram/contracts/server";
 import { OWNERS_DIFFER, sameOwner } from "../../host/ownership.ts";
 import { samePath } from "@gram/git";
 import * as Clock from "effect/Clock";
-import { briefInput } from "../brief-input.ts";
+import { briefInput, briefWordsNow } from "../brief-input.ts";
+import { makeJoinGroup } from "./join-group.ts";
 import * as Effect from "effect/Effect";
 import { heldCheckoutPaths } from "../../runtime/create-in-checkout.ts";
 import { workerBrowserProblem } from "../../runtime/browser-status.ts";
@@ -41,6 +43,7 @@ import type { WorkerAdmitting } from "./worker-admitting.ts";
 import type { RouteOffer } from "../limit-pause.ts";
 import { ASKED_BY_LOOK_BACK, askedByOf } from "../asked-by.ts";
 import { findUserMessages } from "../../persistence/thread-store.ts";
+import { FOOTER, routineText } from "../../persistence/workspace-texts.ts";
 import { emptyWorkerMemo, withNotes, workerThreadId, type WorkerMemo } from "../outbox.ts";
 import {
   budgetVerdict,
@@ -48,7 +51,6 @@ import {
   featureSlug,
   gateOfAutonomy,
   refusal,
-  regroup,
   scopeOverlap,
   startModeFor,
   workerModelLabel,
@@ -75,9 +77,10 @@ import type {
   OrchestrationShape,
 } from "./shape.ts";
 import type { LedgerWatch } from "./ledger-watch.ts";
+import { SIGN_IN_FRESH_MS } from "../../host/status-check.ts";
 import { admitMachineAcp, admitMachineCodex, admitMachineOpenCode } from "./machine-admission.ts";
 import type { Projects } from "./projects.ts";
-import type { HeldSpawns } from "./held-spawns.ts";
+import type { HeldSpawns, HeldSpawnsDeps } from "./held-spawns.ts";
 import { spawnRecheckRefusal } from "./spawn-recheck.ts";
 import { type HomeWorker, readHomeProfile } from "../../thread-profiles/home.ts";
 import { makeOwnFolder } from "../../thread-profiles/own-folder.ts";
@@ -363,27 +366,38 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
           ),
         );
     });
+  const admittedModel = (
+    tool: string,
+    thread: Thread,
+    charter: OrchestratorCharter,
+    hostId: HostId | undefined,
+    named: string | undefined,
+  ) =>
+    Effect.gen(function* () {
+      const picked = yield* workerModel(
+        tool,
+        thread,
+        charter,
+        named,
+        yield* workerModelsHere(thread, charter, hostId),
+      );
+      if (relayed(hostId) && picked.instead !== undefined)
+        return yield* toolError(tool, refusal("not_admitted", sandboxSwapWords(picked.instead)));
+      const pinned = relayedPinRefusal(hostId, named, picked.model);
+      if (pinned !== undefined) return yield* toolError(tool, refusal("not_admitted", pinned));
+      yield* admitMachineModel(tool, hostId, picked.model);
+      return picked;
+    }).pipe(
+      Effect.tapError(() =>
+        hostId === undefined ? Effect.void : Effect.sync(() => joinedMachines(SIGN_IN_FRESH_MS)),
+      ),
+    );
   const checkSpawnMachine: OrchestrationShape["checkSpawnMachine"] = (callerId, input) =>
     Effect.gen(function* () {
       const { thread, state } = yield* requireAuthority("spawn_worker", callerId);
       const hostId = yield* placedMachine("spawn_worker", input.machine, thread);
       if (hostId === undefined) return;
-      const chosen = yield* workerModel(
-        "spawn_worker",
-        thread,
-        state.charter,
-        input.model,
-        yield* workerModelsHere(thread, state.charter, hostId),
-      );
-      if (relayed(hostId) && chosen.instead !== undefined)
-        return yield* toolError(
-          "spawn_worker",
-          refusal("not_admitted", sandboxSwapWords(chosen.instead)),
-        );
-      const pinned = relayedPinRefusal(hostId, input.model, chosen.model);
-      if (pinned !== undefined)
-        return yield* toolError("spawn_worker", refusal("not_admitted", pinned));
-      yield* admitMachineModel("spawn_worker", hostId, chosen.model);
+      yield* admittedModel("spawn_worker", thread, state.charter, hostId, input.model);
     });
   const spawnModel: OrchestrationShape["spawnModel"] = (callerId, model) =>
     Effect.gen(function* () {
@@ -509,10 +523,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
       routineAdmission = admit;
     });
 
-  const spawnFor = (
-    callerId: ThreadId,
-    given: SpawnWorkerInput,
-  ): Effect.Effect<SpawnedWorker, AppToolError> => {
+  const spawnFor: HeldSpawnsDeps["spawnFor"] = (callerId, given, heldBrief) => {
     let recorded: { key: string; id: ThreadId; workspaceId: WorkspaceId } | undefined;
     let input = given;
     return underKeysOf(
@@ -539,9 +550,15 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
                 refusal("routine_changed", "Routines haven't started yet, so no worker started."),
               );
             }
-            const admitted = yield* routineAdmission(state, input);
+            const admitted = yield* routineAdmission(state, input, heldBrief);
             if ("refuse" in admitted) {
-              return yield* toolError(tool, refusal("routine_changed", admitted.refuse));
+              return yield* toolError(
+                tool,
+                refusal(
+                  admitted.unanswered ? "routine_unanswered" : "routine_changed",
+                  admitted.refuse,
+                ),
+              );
             }
             input = admitted;
           }
@@ -560,7 +577,13 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
                   }),
                 )
               : undefined;
-          const brief = briefInput(input, caller, askedBy);
+          const writers = yield* store.textWriters(state, [
+            FOOTER,
+            ...(input.routine === undefined ? [] : [routineText(input.routine.id)]),
+          ]);
+          const words =
+            input.routine === undefined ? input.briefWords : yield* briefWordsNow(store, caller.id);
+          const brief = briefInput(input, caller, askedBy, writers, words);
           const existing = requestedId === undefined ? undefined : yield* findThread(requestedId);
           if (existing !== undefined) {
             if (existing.spawnedBy === undefined || existing.workspaceId !== workspaceId) {
@@ -659,7 +682,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
               yield* joinWorkspace(state, caller.id, held);
               const group = input.group === undefined ? undefined : featureSlug(input.group);
               if (group !== undefined) {
-                yield* joinGroup(workspaceId, existing.spawnedBy.feature, group);
+                yield* joinGroup(state, caller.id, existing.spawnedBy.feature, group);
               }
               const briefed =
                 (yield* store.hasMessages(existing.id, "user")) ||
@@ -798,22 +821,8 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
           const found = yield* survey(state, true);
           const settings = yield* store.getSettings;
           const hostId = yield* placedMachine(tool, input.machine, caller);
-          const picked = yield* workerModel(
-            tool,
-            caller,
-            state.charter,
-            input.model,
-            yield* workerModelsHere(caller, state.charter, hostId),
-          );
+          const picked = yield* admittedModel(tool, caller, state.charter, hostId, input.model);
           const chosen = picked.model;
-          if (relayed(hostId) && picked.instead !== undefined)
-            return yield* toolError(
-              tool,
-              refusal("not_admitted", sandboxSwapWords(picked.instead)),
-            );
-          const pinned = relayedPinRefusal(hostId, input.model, chosen);
-          if (pinned !== undefined) return yield* toolError(tool, refusal("not_admitted", pinned));
-          yield* admitMachineModel(tool, hostId, chosen);
           const gate = gateOfAutonomy(autonomyOf(state.charter));
           const mode = startModeFor(
             chosen.agent,
@@ -1132,7 +1141,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
             ];
           });
           yield* joinWorkspace(state, caller.id, [project, ...others]);
-          if (group !== undefined) yield* joinGroup(workspaceId, slug, group);
+          if (group !== undefined) yield* joinGroup(state, caller.id, slug, group);
           yield* sampleExtras(worker);
           yield* store.appendOrchestrationEvent(workspaceId, {
             at: now,
@@ -1172,14 +1181,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
       });
     });
 
-  const joinGroup = (workspaceId: WorkspaceId, feature: string, group: string) =>
-    store
-      .updateWorkspace(workspaceId, (current) => {
-        const before = current.groups ?? {};
-        const groups = regroup(before, feature, group);
-        return groups === before ? current : { ...current, groups };
-      })
-      .pipe(Effect.ignore);
+  const joinGroup = makeJoinGroup(store);
 
   const spawnWorker: OrchestrationShape["spawnWorker"] = (callerId, given, carded, seatedOn) => {
     const asked: SpawnWorkerInput =
@@ -1231,11 +1233,13 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
     );
 
   const briefFooter: OrchestrationShape["briefFooter"] = (callerId) =>
-    authorityOf(callerId).pipe(
-      Effect.map((authority) =>
-        authority === undefined ? undefined : briefFooterOf(authority.state.charter),
-      ),
-    );
+    Effect.gen(function* () {
+      const authority = yield* authorityOf(callerId);
+      const footer = authority === undefined ? undefined : briefFooterOf(authority.state.charter);
+      return authority === undefined || footer === undefined
+        ? { writers: [] }
+        : { footer, writers: yield* store.textWriters(authority.state, [FOOTER]) };
+    });
 
   return {
     setRoutineAdmission,

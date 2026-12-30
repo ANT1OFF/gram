@@ -1,27 +1,18 @@
 import type { WorkspaceId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
-import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import type { FakeSession } from "../runtime/fake-agent.ts";
 import {
   completeTurn,
-  makeWorld,
   openOrchestrator,
   outboxOf,
   settle,
   spawn,
   waitSent,
-  withServer,
-  type Server,
   type World,
 } from "./test-harness.ts";
 
-/** Runs `body` in a server over a fresh world. */
-export const inServer = <A, E>(body: (world: World) => Effect.Effect<A, E, Server | Scope.Scope>) =>
-  Effect.gen(function* () {
-    const world = yield* makeWorld;
-    return yield* withServer(world, body(world));
-  });
+export { inLocalWorkerServer as inServer } from "./test-local-workers.ts";
 
 /** A worker's question with two options and a recommendation. */
 export const QUESTION = {

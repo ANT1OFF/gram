@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HostId } from "@gram/contracts";
+import { HostId } from "@gram/contracts/core";
 import { makeComputeIncidents } from "./compute-incidents.ts";
 import type { HostConnection } from "./protocol.ts";
 

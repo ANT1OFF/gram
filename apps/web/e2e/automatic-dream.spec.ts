@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { shot } from "./shots";
 
-test("automatic memory updates start on for a new workspace, wait for both time and new items, and save across route remounts", async ({
+test("automatic memory updates start off for a new workspace and, turned on, wait for both time and new items, and save across route remounts", async ({
   page,
 }) => {
   await page.goto("/settings/general");
@@ -28,8 +28,9 @@ test("automatic memory updates start on for a new workspace, wait for both time 
   // Dream sits under More options on the workspace's own settings page.
   const section = page.getByTestId("workspace-page");
   const toggle = section.getByRole("switch", { name: "Update memory automatically" });
-  // A new workspace starts with them on, at the defaults (`NEW_WORKSPACE_CHOICES`).
-  await expect(toggle).toBeChecked();
+  // A new workspace updates when asked (`NEW_WORKSPACE_CHOICES`); turned on, at the defaults.
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
   const threshold = section.getByRole("spinbutton", { name: "New items per update" });
   const hours = section.getByRole("spinbutton", { name: "Hours between updates" });
   await expect(threshold).toHaveValue("50");

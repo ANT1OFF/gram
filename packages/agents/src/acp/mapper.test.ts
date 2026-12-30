@@ -1,4 +1,4 @@
-import { MessageId, type AgentEvent } from "@gram/contracts";
+import { MessageId, type AgentEvent } from "@gram/contracts/core";
 import v8 from "node:v8";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";

@@ -7,6 +7,7 @@ import type {
   ReviewRound,
   ReviewVerdict,
   ServerEvent,
+  Thread,
   ThreadId,
   ThreadPlan,
   ThreadSummary,
@@ -98,6 +99,12 @@ export const rateLimitTitle = (
 export interface ThreadsState {
   /** False until the first `threads.snapshot`. */
   ready: boolean;
+  /**
+   * Whether the list is the one the connection open now began with. False while a list is on its
+   * way: after a mount or a lost connection the rows are the last known ones, and a thread missing
+   * from them may well exist.
+   */
+  current: boolean;
   /** Each thread's summary, its `usage` left out: that lives in `usage`. */
   byId: Readonly<Record<string, ThreadSummary>>;
   /** Stable thread identity/title/workspace fields; unaffected by status, git or activity ticks. */
@@ -121,6 +128,10 @@ export interface ThreadsState {
   showPanel: ShowPanel | undefined;
 
   applyEvent(event: ApiServerEvent): void;
+  /** The connection the list came over is closed or lost: its rows stay, as the last known. */
+  outdated(): void;
+  /** Shows one thread, fetched by itself, while the list isn't `current`; nothing once it is. */
+  showBeforeList(summary: ThreadSummary): void;
   setQueue(threadId: ThreadId, queue: readonly QueuedInput[]): void;
   /**
    * Sets many threads' manual positions in one update (`undefined` unplaces one), so a reorder shows
@@ -146,6 +157,11 @@ const appendBackgroundOutput = (
     -BACKGROUND_OUTPUTS_KEPT,
   );
 
+const withWhole = ({ light: _was, ...summary }: ThreadSummary, thread: Thread): ThreadSummary => ({
+  ...summary,
+  thread,
+});
+
 const patch = (
   byId: ThreadsState["byId"],
   threadId: string,
@@ -162,6 +178,7 @@ export const createThreadsSlice = (
   get?: () => ThreadsState,
 ): ThreadsState => ({
   ready: false,
+  current: false,
   byId: {},
   meta: {},
   runtime: {},
@@ -171,6 +188,24 @@ export const createThreadsSlice = (
   plans: {},
   notifications: [],
   showPanel: undefined,
+
+  outdated() {
+    set((s) => (s.current ? { current: false } : s));
+  },
+
+  showBeforeList({ usage, turnPlan, ...summary }) {
+    const { id } = summary.thread;
+    set((s) => {
+      if (s.current) return s;
+      const byId = { ...s.byId, [id]: summary };
+      return {
+        byId,
+        ...reconcileSlicesFromById(s, byId),
+        ...(usage === undefined ? {} : { usage: { ...s.usage, [id]: usage } }),
+        ...(turnPlan === undefined ? {} : { plans: { ...s.plans, [id]: turnPlan } }),
+      };
+    });
+  },
 
   applyEvent(event) {
     switch (event.type) {
@@ -187,6 +222,7 @@ export const createThreadsSlice = (
           );
           return {
             ready: true,
+            current: true,
             statusDetail: {},
             byId,
             ...reconcileSlicesFromById(s, byId),
@@ -207,7 +243,7 @@ export const createThreadsSlice = (
           const revision = event.thread.revision;
           if (held !== undefined && revision !== undefined && revision < held) return s;
           const next: ThreadSummary = current
-            ? { ...current, thread: event.thread }
+            ? withWhole(current, event.thread)
             : { thread: event.thread, status: "cold", pendingRequests: [], queue: [] };
           const meta = upsertMeta(s.meta, event.thread);
           const runtime = current

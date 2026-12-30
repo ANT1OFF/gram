@@ -106,7 +106,14 @@ import {
   unconfinedServers,
   tmpConfig,
 } from "./thread-config.ts";
-import { CodexServers, SERVER_WIDE, type CodexServer, type CodexServersConfig } from "./servers.ts";
+import { logCompactionEnd, recoverIdleTurn } from "./idle-turn.ts";
+import {
+  type CodexListener,
+  CodexServers,
+  SERVER_WIDE,
+  type CodexServer,
+  type CodexServersConfig,
+} from "./servers.ts";
 import { toCodexTranscript } from "./transcript.ts";
 import { codexAutoReviewSupported } from "./version.ts";
 
@@ -1050,7 +1057,7 @@ export const makeCodexHost = (
       };
 
       yield* Effect.addFinalizer(() => Effect.sync(() => Queue.endUnsafe(events)));
-      yield* server.subscribe(threadId, {
+      const listener: CodexListener = {
         message: (message) => {
           if (isServerRequest(message)) return handleRequest(message);
           if (message.method === "thread/settings/updated") {
@@ -1071,18 +1078,7 @@ export const makeCodexHost = (
           if (message.method === "turn/completed") {
             if (message.params.turn.id === compactionTurnId) {
               compactionTurnId = undefined;
-              run(
-                Effect.logInfo("codex compaction").pipe(
-                  Effect.annotateLogs({
-                    threadId: o.threadId,
-                    codexThreadId: threadId,
-                    turnId: message.params.turn.id,
-                    phase: "turnCompleted",
-                    at: Date.now(),
-                    outcome: message.params.turn.status,
-                  }),
-                ),
-              );
+              run(logCompactionEnd(o.threadId, threadId, message.params.turn));
             }
             completedTurnId = message.params.turn.id;
             if (completedTurnId === turnId) turnId = undefined;
@@ -1099,7 +1095,11 @@ export const makeCodexHost = (
           emit(cliEnded("Codex app-server", signal));
           Queue.endUnsafe(events);
         },
-      });
+      };
+      yield* server.subscribe(
+        threadId,
+        recoverIdleTurn(rpc, threadId, () => turnId, run, listener),
+      );
 
       const skills = yield* rpc.request("skills/list", { cwds: [o.cwd] }).pipe(
         Effect.flatMap((listed) =>

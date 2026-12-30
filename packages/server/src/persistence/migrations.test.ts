@@ -97,6 +97,8 @@ describe("migration ordering gate", () => {
         [32, "side_chats"],
         [33, "side_answers"],
         [34, "thread_words"],
+        [35, "words_sources"],
+        [36, "own_stages"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -244,6 +246,7 @@ describe("the baseline", () => {
         "table profiles",
         "table projects",
         "table queue_items",
+        "table removed_texts",
         "table schema_migrations",
         "table session_leases",
         "table settings",
@@ -266,7 +269,9 @@ describe("the baseline", () => {
         "table usage_limits",
         "table wait_items",
         "table wait_wake_stops",
+        "table words_for_later",
         "table worker_reports",
+        "table workspace_acts",
         "table workspace_holders",
         "table workspaces",
         "trigger closed_messages_usage_insert",

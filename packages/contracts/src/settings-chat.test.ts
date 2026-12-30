@@ -905,11 +905,18 @@ describe("settings by chat: where workers run by default", () => {
     ]);
     expect(charterAfter(set)).toMatchObject({ workerPacking: "shared", workersPerMachine: 2 });
     const packed = { ...world, workspace: { ...workspace, charter: charterAfter(set)! } };
-    // The orchestrator's own machine is what no setting means: it is stored as none.
-    for (const value of [null, "orchestrator"])
-      expect(
-        charterAfter(plan([{ op: "set", key: "workspace.workerPacking", value }], packed), packed),
-      ).not.toHaveProperty("workerPacking");
+    expect(
+      charterAfter(
+        plan([{ op: "set", key: "workspace.workerPacking", value: null }], packed),
+        packed,
+      ),
+    ).not.toHaveProperty("workerPacking");
+    expect(
+      charterAfter(
+        plan([{ op: "set", key: "workspace.workerPacking", value: "orchestrator" }], packed),
+        packed,
+      ),
+    ).toHaveProperty("workerPacking", "orchestrator");
     expect(
       charterAfter(
         plan([{ op: "set", key: "workspace.workersPerMachine", value: null }], packed),

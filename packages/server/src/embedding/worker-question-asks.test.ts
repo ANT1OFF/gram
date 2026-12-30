@@ -111,6 +111,7 @@ const fakeDeps = (found: WorkerQuestion | undefined, reach = true, fails?: strin
       appendActorEvents: () => Effect.succeed(0),
       listRequests: () => Effect.succeed([]),
       addThreadWords: () => Effect.void,
+      noteWorkspaceAct: () => Effect.void,
       getWorkspace: () => Effect.die("no workspace is read here"),
     },
     noteAnswer: (id, note) => Effect.sync(() => void notes.push([id, note])),
@@ -217,6 +218,7 @@ describe("answering a worker question's ask", () => {
           appendActorEvents: () => Effect.succeed(0),
           listRequests: () => Effect.succeed([]),
           addThreadWords: () => Effect.void,
+          noteWorkspaceAct: () => Effect.void,
           getWorkspace: () => Effect.die("no workspace is read here"),
         },
         noteAnswer: (id, note) =>

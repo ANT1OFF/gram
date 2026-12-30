@@ -48,3 +48,35 @@ export const visibleTimeClock = (
     stop: () => page.removeEventListener("visibilitychange", follow),
   };
 };
+
+/**
+ * `base` with its wall time stopped while `awaiting`, for `mostMs` at a stretch: a heartbeat timed
+ * on it waits that much longer for a frame that is known to be long.
+ */
+export const patientClock = (
+  base: Clock.Clock,
+  awaiting: () => boolean,
+  mostMs: number,
+): Clock.Clock => {
+  let since: number | undefined;
+  let waited = 0;
+  const millis = () => {
+    const now = base.currentTimeMillisUnsafe();
+    if (awaiting()) {
+      since ??= now;
+      return now - waited - Math.min(now - since, mostMs);
+    }
+    if (since !== undefined) waited += Math.min(now - since, mostMs);
+    since = undefined;
+    return now - waited;
+  };
+  return {
+    currentTimeMillisUnsafe: millis,
+    currentTimeMillis: Effect.sync(millis),
+    currentTimeNanosUnsafe: () => base.currentTimeNanosUnsafe(),
+    currentTimeNanos: base.currentTimeNanos,
+    monotonicTimeNanosUnsafe: () => base.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: base.monotonicTimeNanos,
+    sleep: (duration) => base.sleep(duration),
+  };
+};

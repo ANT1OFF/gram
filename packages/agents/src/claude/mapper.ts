@@ -61,6 +61,13 @@ export interface ClaudeMapper {
    */
   setSessionModel(model: string): void;
   /**
+   * The size Claude Code compacts the conversation against, as its context report gave it while the
+   * session was on `model`. The context meter counts against it where it is below the model's own
+   * window. `threshold` is the smaller size at which it starts, when auto-compact is on. Ignored
+   * once the session is on another model.
+   */
+  setCompactWindow(model: string, window: number, threshold?: number): void;
+  /**
    * The main agent's `PostCompact` hook ran: `compact_summary` is the only place the SDK hands over
    * what it now carries on from. It runs before its `compact_boundary`, which takes the summary along.
    */
@@ -1094,6 +1101,7 @@ export const makeMapper = (options: MapperOptions): ClaudeMapper => {
     },
     setAdvertisedRate: ledger.setAdvertisedRate,
     setSessionModel: ledger.setSessionModel,
+    setCompactWindow: ledger.setCompactWindow,
     compacting: (trigger) => {
       if (compaction === undefined || compaction.trigger === trigger) return [];
       compaction = { ...compaction, trigger };

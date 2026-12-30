@@ -38,6 +38,35 @@ describe("a dedicated machine", () => {
 });
 
 describe("a provider's packing policy", () => {
+  it.effect("uses a separate machine when required, even for a saved shared default", () =>
+    Effect.gen(function* () {
+      for (const charter of [{}, { workerPacking: "shared" as const }]) {
+        const { spawn, startsOf } = yield* setup({ charter, packing: { modes: ["dedicated"] } });
+        const planned = yield* spawn(undefined);
+        expect(Exit.isSuccess((yield* prepare(planned!)).ready)).toBe(true);
+        expect(startsOf()[0]?.body["sharing"]).toEqual({ mode: "dedicated" });
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("follows a personal default unless the workspace has its own allowed choice", () =>
+    Effect.gen(function* () {
+      const packing = { modes: ["dedicated", "follow-use"], default: "dedicated" };
+      const personal = yield* setup({ packing });
+      expect((yield* personal.spawn(undefined))?.placement.packing).toBe("dedicated");
+      const workspace = yield* setup({ packing, charter: { workerPacking: "shared" } });
+      expect((yield* workspace.spawn(undefined))?.placement.packing).toBe("shared");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stays on the orchestrator when no worker machine mode is offered", () =>
+    Effect.gen(function* () {
+      const { spawn, startsOf } = yield* setup({ packing: { modes: [] } });
+      expect(yield* spawn(undefined)).toBeUndefined();
+      expect(startsOf()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses a pick it doesn't allow before any machine is asked for", () =>
     Effect.gen(function* () {
       for (const [modes, sandbox] of [

@@ -3,6 +3,7 @@ import { samePath } from "@gram/git";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { heldCheckoutPaths } from "../../runtime/create-in-checkout.ts";
+import { ownWordsNow } from "../../persistence/words-sources.ts";
 import { steerOrSend } from "../../runtime/steer-or-send.ts";
 import { featureBranch, refusal } from "../rules.ts";
 import {
@@ -211,6 +212,7 @@ export const makeWorkerRepos = (kit: OrchestrationKit, deps: WorkerReposDeps) =>
               role: "orchestrator",
               mode: "steer",
             },
+            ...(yield* ownWordsNow(store, caller.id)),
           }).pipe(Effect.mapError((e) => toolError(tool, e.message)));
           yield* noteMessage(callerId, target.id);
           yield* store.appendOrchestrationEvent(workspaceId, {

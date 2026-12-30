@@ -31,7 +31,7 @@ import { PrReviews } from "../git/review.ts";
 import { removeDir, tempDir } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
-import { makeRuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
+import { ClonedRuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { BabysitLive } from "./service.ts";
 
@@ -173,7 +173,7 @@ export const GatedStopLayer = BabysitLive.pipe(
     ),
   ),
   Layer.provideMerge(FakePublisher),
-  Layer.provideMerge(makeRuntimeTestLayer()),
+  Layer.provideMerge(ClonedRuntimeTestLayer),
   Layer.provideMerge(
     gitPlatformTest({
       pr: MockPr,
@@ -186,7 +186,7 @@ export const GatedStopLayer = BabysitLive.pipe(
 export const TestLayer = BabysitLive.pipe(
   Layer.provide(FakeCommentReads),
   Layer.provideMerge(FakePublisher),
-  Layer.provideMerge(makeRuntimeTestLayer()),
+  Layer.provideMerge(ClonedRuntimeTestLayer),
   Layer.provideMerge(
     gitPlatformTest({
       pr: MockPr,

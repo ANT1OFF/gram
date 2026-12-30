@@ -28,6 +28,7 @@ import { companionThreads } from "./companion-threads.ts";
 export const COMPANION_RPCS: ReadonlySet<string> = new Set([
   "app.handshake",
   "events.subscribe",
+  "events.subscribeInParts",
   "settings.get",
   "settings.set",
   "palettes.list",

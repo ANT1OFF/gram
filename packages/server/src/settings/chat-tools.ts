@@ -17,6 +17,7 @@ import {
 } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
+import { ChangeHolds, ofThread } from "../persistence/words-sources.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -359,6 +360,7 @@ export const settingsAppToolsLayer = (options: SettingsToolsOptions = {}) =>
               const done = yield* orchestration!
                 .changeCharter(pinned!, proposed.writes, audit, proposed.requires)
                 .pipe(
+                  Effect.provideService(ChangeHolds, [ofThread(caller)]),
                   Effect.mapError((e) =>
                     e._tag === "InvalidState" && e.message === CHARTER_MOVED
                       ? moved()

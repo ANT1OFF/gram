@@ -20,6 +20,18 @@ export interface SpeechAccuratePaths {
   readonly vad: string;
 }
 
+/**
+ * What one session may take, for a shell whose page comes from a server rather than with the app.
+ * Such a page is told that the engine failed, never the engine's own words, which may name a file.
+ * Absent, a session is bounded by its page alone.
+ */
+export interface SpeechSessionLimits {
+  /** How long it listens at most; then it stops as if the page had asked, keeping what was heard. */
+  readonly maxMs: number;
+  /** How far audio may run ahead of the clock. Faster than that isn't a microphone: the session ends. */
+  readonly aheadMs: number;
+}
+
 /** Which engine a session on the speech process runs: the local recogniser. */
 export type SpeechSessionKind = "local";
 
@@ -29,7 +41,11 @@ export type SpeechSessionKind = "local";
  */
 export type SpeechHostMessage =
   | { readonly type: "probe"; readonly requestId: number }
-  | { readonly type: "shutdown" }
+  | {
+      readonly type: "shutdown";
+      /** What an open session's page is told; that voice input was turned off when absent. */
+      readonly why?: string | undefined;
+    }
   | { readonly type: "release" }
   | {
       readonly type: "prewarm";
@@ -47,6 +63,7 @@ export type SpeechHostMessage =
       readonly language?: string | undefined;
       /** Present in `accurate` mode: commit the offline model's text instead of the stream's. */
       readonly accurate?: SpeechAccuratePaths | undefined;
+      readonly limits?: SpeechSessionLimits | undefined;
     };
 
 /** Speech process → main. */

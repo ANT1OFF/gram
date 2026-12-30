@@ -46,10 +46,12 @@ import type * as Arr from "effect/Array";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 import type { ClosedWorker, SettingsAuditEntry } from "../../persistence/thread-store.ts";
+import type { WordsSource } from "../../persistence/words-sources.ts";
+import type { TextKey } from "../../persistence/workspace-texts.ts";
 import type { WakeInput } from "../../wakes/thread-wakes.ts";
 import type { CreateThreadInput } from "../../runtime/thread-runtimes.ts";
 import type { RouteAlternative, RouteOffer } from "../limit-pause.ts";
-import type { SentRequest } from "../outbox.ts";
+import type { BriefWords, SentRequest, StoredHeldBrief } from "../outbox.ts";
 import type { WorkerAdmissionHook } from "./worker-admitting.ts";
 import type { RosterEntry } from "../rules.ts";
 
@@ -83,7 +85,8 @@ export interface RoutineRef {
 export type RoutineAdmission = (
   state: WorkspaceState,
   input: SpawnWorkerInput,
-) => Effect.Effect<SpawnWorkerInput | { readonly refuse: string }>;
+  held?: StoredHeldBrief,
+) => Effect.Effect<SpawnWorkerInput | { readonly refuse: string; readonly unanswered?: true }>;
 
 /** `spawn_worker`'s input once the tool has decoded it. */
 export interface SpawnWorkerInput {
@@ -109,6 +112,8 @@ export interface SpawnWorkerInput {
    * pinned it before the card (`repoIdentity`); set by the tool's `resolve`, never by the agent.
    */
   readonly identities?: Readonly<Record<string, string>> | undefined;
+  /** Whose words `brief` holds, as the tool's `resolve` made it; never set by the agent. */
+  readonly briefWords?: BriefWords | undefined;
   /** The worker-machine provider's offered models (`OfferedModel`), set by `workerSandbox`. */
   readonly offeredModels?: ReadonlyArray<OfferedModel> | undefined;
   /** `low` may be held near a subscription limit until it resets (`HeldBrief`). */
@@ -767,9 +772,13 @@ export interface OrchestrationShape {
   ): Effect.Effect<SpawnedWorker | HeldSpawn | RouteOffer, AppToolError>;
   /**
    * The caller's workspace's worker brief footer (`briefFooterOf`), for `spawn_worker` to append
-   * to the brief; `undefined` without one, or for a thread that isn't the workspace's orchestrator.
+   * to the brief, and who wrote it; none without one, or for a thread that isn't the workspace's
+   * orchestrator.
    */
-  briefFooter(callerId: ThreadId): Effect.Effect<string | undefined>;
+  briefFooter(callerId: ThreadId): Effect.Effect<{
+    readonly footer?: string;
+    readonly writers: ReadonlyArray<WordsSource>;
+  }>;
   /** Manage only held briefs belonging to the current orchestrator; serialised with releases. */
   manageHeldSpawn(
     callerId: ThreadId,
@@ -932,7 +941,14 @@ export interface OrchestrationShape {
     callerId: ThreadId,
     tool: string,
     questionIds: ReadonlyArray<string>,
-  ): Effect.Effect<ReadonlyArray<WorkerQuestion>, AppToolError>;
+  ): Effect.Effect<
+    {
+      readonly answers: ReadonlyArray<WorkerQuestion>;
+      /** Whose words the questions and the answers are. */
+      readonly copied: ReadonlyArray<WordsSource>;
+    },
+    AppToolError
+  >;
   /**
    * `workerQuestion.answer`: the user's answer, to the worker now and to the orchestrator's next
    * digest. A repeat of an answer the user already gave is taken as that answer, unless
@@ -1022,13 +1038,15 @@ export interface OrchestrationShape {
   /**
    * Puts one line in the workspace's next digest and schedules it, whatever the ledger diff says;
    * how an adopted dream tells the orchestrator to re-read its memory. Kept with the other
-   * notes, so only the newest ten survive until a digest goes.
+   * notes, so only the newest ten survive until a digest goes. `holds` is whose words the note
+   * holds; left out, only Gram's own.
    */
   addNote(
     workspaceId: WorkspaceId,
     note: string,
     reason?: string,
     key?: string,
+    holds?: ReadonlyArray<WordsSource>,
   ): Effect.Effect<void>;
   /**
    * Runs `effect` while no held brief of the workspace is being released or cancelled: every release
@@ -1044,7 +1062,11 @@ export interface OrchestrationShape {
    * Puts one line in the workspace's next digest without waking anyone: it goes whenever the next
    * digest does. How worktree cleanups are told, one line per pass rather than a notice a thread.
    */
-  noteQuietly(workspaceId: WorkspaceId, note: string): Effect.Effect<void>;
+  noteQuietly(
+    workspaceId: WorkspaceId,
+    note: string,
+    tells: ReadonlyArray<TextKey>,
+  ): Effect.Effect<void>;
   /**
    * Runs `effect` while the workspace exists and can't be removed: removal waits for it, and one
    * already done makes it `NotFound`. A dream's row and thread are made inside it, so a removal

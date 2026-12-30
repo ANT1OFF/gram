@@ -159,7 +159,7 @@ describe.skipIf(!hasGit)("sandbox from an embedder's host provider", () => {
             workerModels: [{ agent: "claude", model: "fake-opus", default: true }],
           });
           // A worker on the model failed to start: the breaker holds the next spawns on it.
-          const failed = yield* spawn(session, { feature: "failed" });
+          const failed = yield* spawn(session, { feature: "failed", sandbox: { own: false } });
           yield* fail(failed.session, failed.thread.id);
           yield* onItsMachine(thread.id);
           const result = yield* session

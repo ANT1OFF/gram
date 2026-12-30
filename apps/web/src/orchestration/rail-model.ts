@@ -231,7 +231,8 @@ export type RailDraw = "shown" | "unarchived" | "all";
 /**
  * The workspace's feature lines, in the cards' order with finished lines last, each drawing its
  * workers by `draw`. A line none of whose workers shows and with no brief held has left the Work list
- * for Done (`settled`); a feature whose workers are all archived has no line unless all are drawn.
+ * for Done (`settled`); a feature whose workers are all archived has no line unless all are drawn or
+ * one of them runs or asks.
  *
  * A line is named by its only worker's title, or by its feature when it draws several.
  */
@@ -253,9 +254,16 @@ export const railRows = (
   }
   const shownFacts = { running, asking: facts.asking, over: facts.over };
   const rows = cards.flatMap((card): RailRow[] => {
-    const workers =
-      draw === "all" ? card.workers : card.workers.filter((worker) => worker.state !== "archived");
     const shown = card.workers.filter((worker) => workerShown(worker, shownFacts));
+    const atWork = new Set(
+      shown.flatMap((worker) => (worker.state === "archived" ? [worker.threadId] : [])),
+    );
+    const workers =
+      draw === "all"
+        ? card.workers
+        : card.workers.filter(
+            (worker) => worker.state !== "archived" || atWork.has(worker.threadId),
+          );
     const drawn = draw === "shown" ? shown : workers;
     const held = card.held ?? [];
     if (workers.length === 0 && held.length === 0) return [];
@@ -294,6 +302,7 @@ export const railRows = (
       workers.every(
         (worker) =>
           DONE.has(worker.state) &&
+          !atWork.has(worker.threadId) &&
           !facts.jobs?.has(worker.threadId) &&
           facts.ongoing?.has(worker.threadId) !== true &&
           facts.over?.get(worker.threadId) !== false,

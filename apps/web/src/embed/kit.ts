@@ -17,6 +17,7 @@ export {
   type AvatarRowTagLook,
   type AvatarRowTone,
 } from "@/components/avatar-row";
+export { DeviceAskPlace, type DeviceAskPlaceProps } from "@/desktop/device-ask-place";
 export { EmptyState, type EmptyAction, type EmptyIcon } from "@/components/empty-state";
 export { Hint } from "@/components/hint";
 export { namedMachines, readableNames } from "@/lib/machine-names";
@@ -88,6 +89,7 @@ export { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 export { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 export { Shimmer } from "@/motion/shimmer";
 export { Field, OptionGroup, SettingRow, Toggle, type OptionGroupOption } from "@/settings/fields";
+export { WorkerMachinesRow } from "@/settings/worker-machines-row";
 export { SettingsGroup } from "@/settings/settings-group";
 export { TitlebarPopover as Popover } from "@/shell/titlebar-popover";
 export { DialogShell as Dialog, Sheet } from "@/thread/dialog-shell";

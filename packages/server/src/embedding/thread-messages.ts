@@ -209,10 +209,11 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
                 },
               }),
         };
+        const keyed: UserInput = { ...input, clientMessageId: key };
         const deliver =
           mode === "queue"
-            ? runtimes.send(id, input)
-            : steerKept(runtimes, id, input, mode === "interrupt");
+            ? runtimes.send(id, keyed)
+            : steerKept(runtimes, id, keyed, mode === "interrupt");
         const { quotesOthers: _typed, ...same } = input;
         const received = store.messageReceipt(
           id,

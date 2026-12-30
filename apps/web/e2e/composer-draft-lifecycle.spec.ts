@@ -201,6 +201,8 @@ test("late failed send recovers files to the original thread and retry retains e
   await expect(field).toHaveValue("Separate draft B");
   await expect(page.getByRole("button", { name: "Remove other.txt" })).toBeVisible();
   await switchTo(page, "t-deps");
+  await expect(field).toHaveValue("Newer draft A");
+  await page.getByRole("button", { name: "Put back in the box" }).click();
   await expect(field).toHaveValue("First draft A\n\nNewer draft A");
   const receipt = await evidence(page, info, "late-send-result");
   expect(receipt.chips.map((chip) => chip.path).toSorted()).toEqual(

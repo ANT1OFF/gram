@@ -208,6 +208,15 @@ export interface ProvisionedHost {
   readonly origin: string;
 }
 
+const keptKey = (home: string): ReturnType<typeof generateHostKey> | undefined => {
+  const privateKeyPem = readHostKey(home);
+  if (privateKeyPem === undefined) return undefined;
+  return {
+    privateKeyPem,
+    publicKey: publicKeyText(createPublicKey(privateKeyFrom(privateKeyPem))),
+  };
+};
+
 const describeHost = (config: HostConfig, publicKey: string): ProvisionedHost => ({
   hostId: config.hostId,
   name: config.name,
@@ -221,7 +230,8 @@ const describeHost = (config: HostConfig, publicKey: string): ProvisionedHost =>
  * Makes this host's key and keeps the address it will dial, without a join link and without
  * reaching that address: the control plane that starts the host registers the public key printed
  * here, and the main Gram takes its dials from then on. The private key never leaves `home`. A
- * host already provisioned for the same address answers with the key it has; one that joined
+ * host already provisioned for the same address answers with the key it has, and so does a home
+ * left with its key but no config, since a new key would be another machine; one that joined
  * with a link, or was provisioned for another address, is refused until it leaves.
  */
 export const provisionHere = (
@@ -247,7 +257,7 @@ export const provisionHere = (
   const name = given.name ?? defaultName();
   if (!HOST_NAME.test(name) || namesThisMachine(name))
     throw new Error("That name isn't one a host can have.");
-  const key = generateHostKey();
+  const key = keptKey(home) ?? generateHostKey();
   const config: HostConfig = {
     version: 1,
     origin,

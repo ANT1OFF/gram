@@ -14,7 +14,8 @@ import * as Stream from "effect/Stream";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { OwnEvent } from "../events/event-hub.ts";
-import { answerOrchestratorQuestion, type AskAnswerDeps } from "./ask-answer.ts";
+import { HttpServerRequest } from "../platform/unstable.ts";
+import { answerAsk, answerOrchestratorQuestion, type AskAnswerDeps } from "./ask-answer.ts";
 import type { AnswerProof } from "./answer-proof.ts";
 import { type AnswerNote, makeEventSink } from "./event-sink.ts";
 import { parseOrchestratorQuestionAskId } from "./orchestrator-question-asks.ts";
@@ -52,6 +53,7 @@ describe("an orchestrator question's ask id", () => {
 
 const fakeDeps = (found: MemoryQuestion | undefined, reach = true, on = threadId) => {
   const answered: Array<{ questionId: string; question: string; answer: string }> = [];
+  const apps: Array<unknown> = [];
   const notes: Array<[string, AnswerNote | undefined]> = [];
   const deps: AskAnswerDeps = {
     runtimes: { respond: () => Effect.die("not a harness ask") },
@@ -59,14 +61,16 @@ const fakeDeps = (found: MemoryQuestion | undefined, reach = true, on = threadId
       appendActorEvents: () => Effect.succeed(0),
       listRequests: () => Effect.succeed([]),
       addThreadWords: () => Effect.void,
-      getWorkspace: () => Effect.die("no workspace is read here"),
+      noteWorkspaceAct: () => Effect.void,
+      getWorkspace: () => Effect.succeed({ workspace: {} } as never),
     },
     noteAnswer: (id, note) => Effect.sync(() => void notes.push([id, note])),
     orchestratorQuestions: {
       find: () =>
         Effect.succeed(found === undefined ? undefined : { question: found, threadId: on }),
-      answer: (input, options) =>
+      answer: (input, options, app) =>
         Effect.gen(function* () {
+          apps.push(app);
           expect(options.own).toBe(true);
           yield* options.beforeSend;
           answered.push(input);
@@ -75,7 +79,7 @@ const fakeDeps = (found: MemoryQuestion | undefined, reach = true, on = threadId
       mayReach: () => Effect.succeed(reach),
     },
   };
-  return { deps, answered, notes };
+  return { deps, answered, apps, notes };
 };
 
 describe("answering an orchestrator question's ask", () => {
@@ -91,6 +95,35 @@ describe("answering an orchestrator question's ask", () => {
         { workspaceId, questionId: "Q1", question: "Which colour?", answer: "blue" },
       ]);
       expect(notes).toEqual([["oq:ws-1:Q1", { answeredBy: "ada", proof }]]);
+    }),
+  );
+
+  it.effect("passes on the desktop app's signed note, and nothing where there is none", () =>
+    Effect.gen(function* () {
+      const deviceGrant = {
+        grant: {
+          v: 1,
+          origin: "https://gram.example.com",
+          workspace: "w1",
+          thread: threadId,
+          nonce: "a".repeat(22),
+          issuedAt: 1,
+          expiresAt: 2,
+        },
+        signature: "s".repeat(86),
+      };
+      const { apps, deps } = fakeDeps(entry());
+      const post = (more: object) => {
+        const body = JSON.stringify({ threadId, requestId: "oq:ws-1:Q1", answer, ...more });
+        const request = HttpServerRequest.fromWeb(
+          new Request("http://127.0.0.1/asks/answer", { method: "POST", body }),
+        );
+        return answerAsk(deps, request, { id: "ada", name: "Ada", role: "member" }, "signed");
+      };
+      expect((yield* post({ deviceGrant })).status).toBe(200);
+      expect((yield* post({})).status).toBe(200);
+      expect((yield* post({ deviceGrant: { signature: "x" } })).status).toBe(400);
+      expect(apps).toEqual([{ deviceGrant }, {}]);
     }),
   );
 

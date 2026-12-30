@@ -49,12 +49,14 @@ import { SharedProxyTokens, sharedThroughProxyWith } from "../connectors/shared-
 import { ServerConfig } from "../config.ts";
 import { TurnActivity } from "./turn-activity.ts";
 import { makeCostLedger } from "./cost-ledger.ts";
+import { stillToSend } from "./queued-as.ts";
 import { takeUpKeptSessions } from "./take-up-kept.ts";
 import { ClaudeAiSeen } from "../connectors/claude-ai-seen.ts";
 import { HttpServer } from "../platform/unstable.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { ThreadPlans } from "../plans/service.ts";
 import { ThreadWaits } from "../waits/service.ts";
+import { type SnapshotItems, threadSnapshots } from "./thread-snapshots.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ActivityTracker } from "./activity.ts";
 import { makeSideChats } from "./side-chats.ts";
@@ -367,7 +369,7 @@ const make = Effect.gen(function* () {
           if (raced !== undefined) return raced;
           const thread = yield* store.getThread(threadId);
           const usage = yield* store.lastTurnUsage(threadId);
-          const listed = yield* store.listQueue(threadId);
+          const listed = yield* stillToSend(store, thread);
           const stored: Array<(typeof listed)[number]> = [];
           for (const item of listed) {
             const may = yield* asRecorded(fromStored(item.actor))(
@@ -527,6 +529,7 @@ const make = Effect.gen(function* () {
     stampTurnEnd,
     setRetrying: (rt, retrying, detail) => setRetrying(rt, retrying, detail),
     clearPendingRequests: (rt, reason) => clearPendingRequests(rt, reason),
+    keepLooking: (rt) => keepLooking(rt),
     restoreGate,
     outward: whileRunning(outwardTurns, () => shuttingDown),
     ...(remoteHosts === undefined
@@ -690,6 +693,8 @@ const make = Effect.gen(function* () {
     drainQueue,
     withSession,
     refuseMissingFolder,
+    holdSteers,
+    keepLooking,
   } = makeMessageQueue({
     store,
     hub,
@@ -1199,10 +1204,11 @@ const make = Effect.gen(function* () {
   const updateThread: ThreadRuntimesShape["updateThread"] = (threadId, f, ...forwarded) =>
     afterEdit(threadId, f, (edit) => store.updateThread(threadId, edit, ...forwarded));
 
-  const summary = (thread: Thread) =>
+  const summary = (thread: Thread, stored?: SnapshotItems) =>
     Effect.gen(function* () {
       const rt = runtimes.get(thread.id);
-      const pendingRequests = yield* store.listRequests(thread.id);
+      const items = rt === undefined ? stored : undefined;
+      const pendingRequests = items?.ledger.requests ?? (yield* store.listRequests(thread.id));
       const hostCapabilities =
         rt?.capabilities ??
         (yield* hosts.get(thread.model.agent).pipe(
@@ -1213,7 +1219,7 @@ const make = Effect.gen(function* () {
         rt === undefined
           ? {
               status: "cold" as const,
-              queue: yield* store.listQueue(thread.id),
+              queue: items?.queued === 0 ? [] : yield* store.listQueue(thread.id),
               capabilities: hostCapabilities,
               identity: undefined,
               usage: undefined,
@@ -1244,10 +1250,13 @@ const make = Effect.gen(function* () {
               })),
             );
       const activity = live.activity;
-      const usage = live.usage ?? (yield* store.lastTurnUsage(thread.id));
-      const { plan, turnPlan } = yield* plans.record(thread.id);
-      const openWaits = yield* store.listWaits(thread.id);
-      const helperResolved = yield* waits.helperResolved(thread.id);
+      const usage =
+        items === undefined
+          ? (live.usage ?? (yield* store.lastTurnUsage(thread.id)))
+          : items.ledger.usage;
+      const { plan, turnPlan } = items?.ledger.plan ?? (yield* plans.record(thread.id));
+      const openWaits = items?.waits === 0 ? [] : yield* store.listWaits(thread.id);
+      const helperResolved = items?.waits === 0 ? [] : yield* waits.helperResolved(thread.id);
       const result: ThreadSummary = {
         thread,
         status: live.status,
@@ -1318,6 +1327,7 @@ const make = Effect.gen(function* () {
     refuseMissingFolder,
     steerNow,
     withQueue,
+    withdrawMessage,
     switchHold,
     pumpDeliveries,
     scheduleAccount,
@@ -1593,6 +1603,7 @@ const make = Effect.gen(function* () {
     settleCutAtBoot: Effect.sync(() => cutRecord.settle()),
     continuationBudget,
     ...queueMethods,
+    holdSteers,
     sendQueuedAtBoot: agentSwitch.handOverOwed.pipe(Effect.andThen(queueMethods.sendQueuedAtBoot)),
     create,
     stopTask,
@@ -1883,14 +1894,7 @@ const make = Effect.gen(function* () {
           ),
         ),
       ),
-    snapshot: store.listThreads.pipe(Effect.flatMap((threads) => Effect.forEach(threads, summary))),
-    summaryOf: (threadId) =>
-      store.getThread(threadId).pipe(
-        Effect.option,
-        Effect.flatMap((thread) =>
-          Option.isNone(thread) ? Effect.succeed(undefined) : summary(thread.value),
-        ),
-      ),
+    ...threadSnapshots(store, runtimes, summary),
     unreadInput: unreadInputOf(store, runtimes),
     ...makeWorkingThreads(runtimes, sideChats),
     shutdown: Effect.suspend(() => {

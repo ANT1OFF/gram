@@ -21,6 +21,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
+import { carrying, ofThread, wakeWords, wordsOfOpenTurn } from "../persistence/words-sources.ts";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
@@ -234,8 +235,14 @@ export const ThreadWakesLive = Layer.effect(
                 : wake.onPr === undefined
                   ? wakeDueText(wake)
                   : prWakeText({ ...wake, onPr: wake.onPr }, fired);
+            const holds = (yield* store.wordsKeptFor(wakeWords(wake.id))) ?? [
+              ofThread(wake.threadId),
+            ];
             const delivered = yield* runtimes
-              .sendNotice(wake.threadId, `wake:${wake.id}`, { text, wordsFrom: [] })
+              .sendNotice(wake.threadId, `wake:${wake.id}`, {
+                text,
+                ...carrying(holds, wake.threadId),
+              })
               .pipe(
                 Effect.as(true),
                 Effect.catch((e) =>
@@ -248,6 +255,7 @@ export const ThreadWakesLive = Layer.effect(
             if (!delivered) return yield* arm(wake, THREAD_WAKE_RETRY, fired);
           }
           yield* store.removeThreadWakes(wake.threadId, wake.id);
+          yield* store.keepWordsFor(wakeWords(wake.id), undefined);
           armed.delete(wake.id);
           if (wake.conditionState && !met) yield* conditions.nudge(wake.conditionState.spec.kind);
           yield* changed;
@@ -414,6 +422,7 @@ export const ThreadWakesLive = Layer.effect(
           setAt: now,
           ...prWakeFields(input),
         };
+        yield* store.keepWordsFor(wakeWords(wake.id), yield* wordsOfOpenTurn(store, threadId));
         if (!(yield* store.addThreadWake(wake, WAKES_PER_THREAD_MAX - elsewhere))) {
           return yield* toolError(
             tool,

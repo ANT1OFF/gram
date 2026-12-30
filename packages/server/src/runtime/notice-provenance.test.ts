@@ -166,7 +166,8 @@ describe("notice provenance", () => {
           "run 2 finished": "server",
           "run 3 finished, edited": "server",
         });
-        const brief = yield* attachUserWords(store, "spawn_worker", threadId, "Brief.", 5);
+        const given = yield* attachUserWords(store, "spawn_worker", threadId, "Brief.", 5);
+        const brief = given.text;
         expect(brief).toContain(
           "Everything below this line is the user's:\n\nSet up the cart API.",
         );

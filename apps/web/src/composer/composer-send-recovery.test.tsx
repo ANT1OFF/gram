@@ -10,6 +10,7 @@ import { useDraftStore } from "@/stores/drafts";
 import { useThreadsStore } from "@/stores/threads";
 
 import { Composer } from "./composer";
+import { putBack, resetOutgoing } from "./outgoing-kit";
 
 const THREAD = "t-send-recovery" as ThreadId;
 const OTHER = "t-other-draft" as ThreadId;
@@ -80,6 +81,7 @@ const newDraft = () => {
 };
 afterEach(() => {
   cleanup();
+  resetOutgoing();
   useDraftStore.setState({ text: {}, edits: {} });
   useThreadsStore.setState({ byId: {} });
   vi.restoreAllMocks();
@@ -100,6 +102,9 @@ describe("failed send draft recovery", () => {
     fireEvent.change(textarea, { target: { value: "Newer direction" } });
     await paste("newer.txt");
     await act(async () => pending.reject(new Error("synthetic offline refusal")));
+    // What is being written stays as it is until the person asks for the failed one back.
+    expect(textarea.value).toBe("Newer direction");
+    await putBack("synthetic offline refusal");
     expect(textarea.value).toBe("First direction\n\nNewer direction");
     expect(screen.getAllByTestId("attachment-chip")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Remove first.txt" })).toBeTruthy();
@@ -130,9 +135,7 @@ describe("failed send draft recovery", () => {
       .mockRejectedValueOnce(new Error("synthetic rewind refusal"));
     await paste("only.txt");
     queue();
-    await waitFor(() =>
-      expect(screen.getByText(/Couldn't send: synthetic rewind refusal/)).toBeTruthy(),
-    );
+    await putBack("synthetic rewind refusal");
     expect(rewind).toHaveBeenCalledTimes(1);
     expect(send).not.toHaveBeenCalled();
     expect(textarea.value).toBe("");
@@ -143,6 +146,12 @@ describe("failed send draft recovery", () => {
   it("sends what the desktop app says for a message, mid-turn and queued alike", async () => {
     const { send, steer, textarea } = await setup();
     const grant = { grant: {}, signature: "s" } as never;
+    const withGrant = {
+      deviceGrant: grant,
+      clientMessageId: expect.any(String),
+      arrivesAs: expect.any(Function),
+      once: true,
+    };
     vi.stubGlobal("gramHostedSite", {
       turnGrant: async () => null,
       turnNote: async () => ({ grant }),
@@ -151,11 +160,11 @@ describe("failed send draft recovery", () => {
       fireEvent.change(textarea, { target: { value: "try it on my computer" } });
       fireEvent.click(screen.getByRole("button", { name: "Steer" }));
       await waitFor(() => expect(steer).toHaveBeenCalledOnce());
-      expect(steer.mock.lastCall).toEqual([THREAD, expect.anything(), { deviceGrant: grant }]);
+      expect(steer.mock.lastCall).toEqual([THREAD, expect.anything(), withGrant]);
       fireEvent.change(textarea, { target: { value: "and this after" } });
       queue();
       await waitFor(() => expect(send).toHaveBeenCalledOnce());
-      expect(send.mock.lastCall).toEqual([THREAD, expect.anything(), { deviceGrant: grant }]);
+      expect(send.mock.lastCall).toEqual([THREAD, expect.anything(), withGrant]);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -166,7 +175,7 @@ describe("failed send draft recovery", () => {
     steer.mockRejectedValueOnce(new Error("synthetic steer refusal"));
     await paste("steer.txt");
     fireEvent.click(screen.getByRole("button", { name: "Steer" }));
-    await waitFor(() => expect(screen.getByText(/Couldn't steer/)).toBeTruthy());
+    await putBack("synthetic steer refusal");
     expect(screen.getAllByTestId("attachment-chip")).toHaveLength(1);
     expect(steer.mock.calls[0]![1].attachments).toHaveLength(1);
   });
@@ -177,9 +186,7 @@ describe("failed send draft recovery", () => {
     fireEvent.change(textarea, { target: { value: "Keep this draft" } });
     await paste("keep.txt");
     newDraft();
-    await waitFor(() =>
-      expect(screen.getByText(/Couldn't send: synthetic send refusal/)).toBeTruthy(),
-    );
+    await putBack("synthetic send refusal");
     expect(router.state.location.pathname).toBe(`/t/${THREAD}`);
     expect(textarea.value).toBe("Keep this draft");
     expect(screen.getByRole("button", { name: "Remove keep.txt" })).toBeTruthy();

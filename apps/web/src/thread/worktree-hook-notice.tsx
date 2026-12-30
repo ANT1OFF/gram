@@ -3,6 +3,7 @@ import { ChevronRight, CircleCheck, CircleMinus, CircleX } from "lucide-react";
 import { PendingRing } from "@/motion";
 import { cn } from "@/lib/utils";
 import { basename } from "./parts";
+import { useWholeThread } from "./use-whole-thread";
 
 const display = {
   running: { icon: PendingRing, label: "running", tone: "text-status-working" },
@@ -13,6 +14,7 @@ const display = {
 };
 
 export function WorktreeHookNotice({ thread }: { thread: Thread }) {
+  const partial = useWholeThread(thread.id);
   const items = (thread.worktreeHooks ?? []).filter((hook) => hook.result.status !== "absent");
   if (items.length === 0) return null;
   const checkouts = [thread.checkout, ...(thread.extraCheckouts ?? [])];
@@ -69,7 +71,8 @@ export function WorktreeHookNotice({ thread }: { thread: Thread }) {
             <div className="space-y-1 px-2 pb-2 text-meta">
               {path !== undefined && <p className="font-mono text-muted-foreground">{path}</p>}
               {result.reason !== undefined && <p>{result.reason}</p>}
-              {result.log !== "" && (
+              {partial && <p role="status">Loading the log…</p>}
+              {!partial && result.log !== "" && (
                 <pre
                   aria-label={`${phase} log`}
                   className="max-h-48 overflow-auto rounded-sm bg-muted p-2 font-mono whitespace-pre-wrap [overflow-wrap:anywhere]"

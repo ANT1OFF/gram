@@ -21,6 +21,8 @@ export interface Microphone {
   keepReady(on: boolean): void;
   /** With `keepReady` on, opens the microphone, or holds it for longer, for `KEEP_READY_MS`. */
   ready(): void;
+  /** Closes the microphone at once, held or in use. The next `start` opens it again. */
+  letGo(): void;
   /**
    * Calls `onFrame` with each 100 ms of mono audio at 16 kHz, a ready microphone's pre-roll first.
    * Rejects with the `getUserMedia` error.
@@ -186,6 +188,10 @@ export function createMicrophone(): Microphone {
       if (!keeping || sink !== undefined) return;
       hold();
       acquire().catch((error: unknown) => console.warn("dictation", error));
+    },
+    letGo: () => {
+      sink = undefined;
+      letGo();
     },
     start: async (deliver) => {
       clearTimeout(holdTimer);

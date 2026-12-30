@@ -1,7 +1,7 @@
 // Whether another person wrote in a thread, or in any thread on a machine, as the platform in front
 // asks it: yes wherever it can't be told.
 import { describe, expect, it } from "@effect/vitest";
-import type { HostId, Thread, ThreadId } from "@gram/contracts";
+import { CLOSED_THREADS_LIMIT, type HostId, type Thread, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { SqlClient } from "../platform/unstable.ts";
@@ -12,7 +12,8 @@ import { ThreadWritersInboundLive } from "./thread-writers.ts";
 const HERE = "ada-1" as ThreadId;
 const BESIDE = "ada-2" as ThreadId;
 const MACHINE = "machine-1";
-const WROTE = { status: 200, body: { othersWrote: true } };
+const WROTE = { status: 200, body: { othersWrote: true, why: "wrote" } };
+const UNTOLD = { status: 200, body: { othersWrote: true, why: "untold" } };
 const NOBODY_ELSE = { status: 200, body: { othersWrote: false } };
 
 const make = (id: ThreadId, hostId = MACHINE, more: Partial<Thread> = {}) =>
@@ -69,6 +70,8 @@ describe("whether another person wrote", () => {
         expect(yield* ask({ threadId: HERE, person: "bo" })).toEqual(WROTE);
         expect(yield* ask({ threadId: BESIDE })).toEqual(WROTE);
         yield* store.addThreadWords(HERE, { people: [undefined] });
+        expect(yield* ask({ threadId: HERE })).toEqual(UNTOLD);
+        yield* store.addThreadWords(HERE, { people: ["bo"] });
         expect(yield* ask({ threadId: HERE })).toEqual(WROTE);
       }),
     ),
@@ -78,8 +81,8 @@ describe("whether another person wrote", () => {
     asked((ask) =>
       Effect.gen(function* () {
         yield* make(HERE);
-        expect(yield* ask({ threadId: "gone" })).toEqual(WROTE);
-        expect(yield* ask({ machineId: "machine-2" })).toEqual(WROTE);
+        expect(yield* ask({ threadId: "gone" })).toEqual(UNTOLD);
+        expect(yield* ask({ machineId: "machine-2" })).toEqual(UNTOLD);
       }),
     ),
   );
@@ -94,12 +97,85 @@ describe("whether another person wrote", () => {
         yield* store.addThreadWords("elsewhere" as ThreadId, { people: ["bo"] });
         expect(yield* ask({ machineId: MACHINE })).toEqual(NOBODY_ELSE);
 
+        yield* store.addThreadWords(HERE, { people: [undefined] });
+        expect(yield* ask({ machineId: MACHINE })).toEqual(UNTOLD);
         yield* store.addThreadWords(BESIDE, { people: ["bo"] });
         expect(yield* ask({ machineId: MACHINE })).toEqual(WROTE);
         yield* store.closeThread(BESIDE, 2);
         expect(yield* ask({ machineId: MACHINE })).toEqual(WROTE);
         yield* store.eraseClosed(BESIDE);
-        expect(yield* ask({ machineId: MACHINE })).toEqual(NOBODY_ELSE);
+        expect(yield* ask({ machineId: MACHINE })).toEqual(UNTOLD);
+      }),
+    ),
+  );
+
+  it.effect("on a machine that started afresh: not in threads closed before that", () =>
+    asked((ask) =>
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const sql = yield* SqlClient.SqlClient;
+        yield* make(HERE);
+        for (const [id, at] of [
+          ["old-bo", 100],
+          ["old-broken", 200],
+        ] as const) {
+          yield* make(id as ThreadId);
+          yield* store.addThreadWords(id as ThreadId, { people: ["bo"] });
+          yield* store.closeThread(id as ThreadId, at);
+        }
+        yield* sql`UPDATE closed_threads SET data = '{' WHERE thread_id = 'old-broken'`;
+        expect(yield* ask({ machineId: MACHINE })).toEqual(UNTOLD);
+        expect(yield* ask({ machineId: MACHINE, startedAt: 200 })).toEqual(UNTOLD);
+        expect(yield* ask({ machineId: MACHINE, startedAt: 201 })).toEqual(NOBODY_ELSE);
+        yield* sql`DELETE FROM closed_threads WHERE thread_id = 'old-broken'`;
+        expect(yield* ask({ machineId: MACHINE, startedAt: 100 })).toEqual(WROTE);
+        expect(yield* ask({ machineId: MACHINE, startedAt: 101 })).toEqual(NOBODY_ELSE);
+        // One that is open counts, however long it has rested.
+        yield* make(BESIDE);
+        yield* store.addThreadWords(BESIDE, { people: ["bo"] });
+        expect(yield* ask({ machineId: MACHINE, startedAt: Number.MAX_SAFE_INTEGER })).toEqual(
+          WROTE,
+        );
+      }),
+    ),
+  );
+
+  it.effect("on a machine while a thread closed since it started may be forgotten", () =>
+    asked((ask) =>
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        yield* make(HERE);
+        yield* make(BESIDE);
+        yield* store.addThreadWords(BESIDE, { people: ["bo"] });
+        yield* store.closeThread(BESIDE, 100);
+        for (let i = 1; i < CLOSED_THREADS_LIMIT; i++) {
+          yield* make(`more-${i}` as ThreadId, "machine-2");
+          yield* store.closeThread(`more-${i}` as ThreadId, 100 + i);
+        }
+        // The list is full and none on it is from before: one more may have been there.
+        expect(yield* ask({ machineId: MACHINE, startedAt: 100 })).toEqual(UNTOLD);
+        expect(yield* ask({ machineId: MACHINE, startedAt: 101 })).toEqual(NOBODY_ELSE);
+        // One more, and the colleague's is gone from the list for good.
+        yield* make("last" as ThreadId, "machine-2");
+        yield* store.closeThread("last" as ThreadId, 200);
+        for (const startedAt of [undefined, 100, 101])
+          expect(yield* ask({ machineId: MACHINE, startedAt })).toEqual(UNTOLD);
+        expect(yield* ask({ machineId: MACHINE, startedAt: 102 })).toEqual(NOBODY_ELSE);
+        expect(yield* ask({ threadId: HERE })).toEqual(NOBODY_ELSE);
+      }),
+    ),
+  );
+
+  it.effect("on a machine where it keeps a folder, though it works somewhere else now", () =>
+    asked((ask) =>
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        yield* make(HERE);
+        const elsewhere = { kind: "main", path: "/other", hostId: "machine-2" as HostId } as const;
+        yield* make(BESIDE, MACHINE, { currentCheckout: elsewhere });
+        yield* store.addThreadWords(BESIDE, { people: ["bo"] });
+        expect(yield* ask({ machineId: MACHINE })).toEqual(WROTE);
+        expect(yield* ask({ machineId: "machine-2" })).toEqual(WROTE);
       }),
     ),
   );
@@ -150,7 +226,7 @@ describe("whether another person wrote", () => {
             yield* store.closeThread(BESIDE, 2);
             yield* sql`UPDATE closed_threads SET data = '{' WHERE thread_id = ${BESIDE}`;
           } else yield* sql`UPDATE threads SET thread_json = '{' WHERE id = ${BESIDE}`;
-          expect(yield* ask({ machineId: MACHINE })).toEqual(WROTE);
+          expect(yield* ask({ machineId: MACHINE })).toEqual(UNTOLD);
         }),
       ),
   );
@@ -175,6 +251,8 @@ describe("whether another person wrote", () => {
           { threadId: HERE, machineId: MACHINE },
           { threadId: "a/b" },
           { machineId: 7 },
+          { machineId: MACHINE, startedAt: "yesterday" },
+          { threadId: HERE, startedAt: 1 },
           { threadId: HERE, person: "" },
           { threadId: HERE, person: undefined },
         ])

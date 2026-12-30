@@ -146,6 +146,16 @@ export const WaitItem = Schema.Struct({
 });
 export type WaitItem = typeof WaitItem.Type;
 
+/** The start of the ask id of every item of Waiting on you. */
+export const WAIT_ASK_PREFIX = "wt:";
+
+/**
+ * The ask id of `item` of `threadId`'s Waiting on you: `wt:<threadId>:w-1a2b3c4d`, and with
+ * `.<n>` after it once the item was opened again `n` times (`WaitItem.reopened`).
+ */
+export const waitAskId = (threadId: ThreadId, item: Pick<WaitItem, "id" | "reopened">): string =>
+  `${WAIT_ASK_PREFIX}${threadId}:${item.id}${item.reopened === undefined ? "" : `.${item.reopened}`}`;
+
 /** What `item` says now, as a `WaitChange.from` keeps it. */
 export const waitContentOf = (item: WaitItem): WaitContent => ({
   kind: item.kind,

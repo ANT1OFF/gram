@@ -255,12 +255,7 @@ const replySoFar = (rt: Runtime, turn: Turn) => {
   const ahead = rt.turn === turn ? storedAhead(rt) : undefined;
   if (ahead !== undefined) return ahead;
   const open = turn.reply === undefined ? undefined : rt.open.get(turn.reply);
-  return open !== undefined &&
-    !open.finished &&
-    !open.nested &&
-    open.accumulator.snapshot().parts.some((part) => part.type !== "step-start")
-    ? open.messageId
-    : undefined;
+  return open !== undefined && !open.finished && !open.nested ? open.messageId : undefined;
 };
 
 const unconfirmed = (message: GramUIMessage): GramUIMessage => ({
@@ -295,7 +290,7 @@ export const saveSteer = (
 
 /**
  * Records a steer of `sent` the agent took into `turn`: the turn's unread steers, and its message,
- * which goes after the turn's reply so far when that reply shows something. One it may or may not
+ * which goes after the turn's open reply, even if it has only just started. One it may or may not
  * have `taken` is kept as `unconfirmed`, so its text is somewhere once it is off the queue; it
  * counts as unread, but not as input the turn's next request starts after.
  */

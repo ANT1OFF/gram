@@ -86,6 +86,7 @@ import { ApprovalReceiptLine, useApprovalReceipts } from "./approval-receipt";
 import { AlwaysRules } from "./always-rules";
 import { useApprovalSlots } from "./approval-slots";
 import { LazyAgentFormCard, usePreloadAgentFormCard } from "./lazy-agent-form-card";
+import { LazyDeviceAskCard } from "./lazy-device-ask-card";
 import { PlanModeChoice, planModesOf } from "./plan-modes";
 import { RequestArrival } from "./request-arrival";
 import { approvalTitle, PLAN_TITLE, QUESTION_TITLE } from "./request-title";
@@ -1114,12 +1115,7 @@ function BrowserAskBody({ request, ask }: { request: ApprovalRequest; ask: Brows
   );
 }
 
-export function ApprovalCard({
-  threadId,
-  request,
-  active,
-  canAnswer,
-}: {
+interface ApprovalCardProps {
   threadId: ThreadId;
   request: ApprovalRequest;
   active: boolean;
@@ -1129,7 +1125,16 @@ export function ApprovalCard({
    * alone decides, as above the composer.
    */
   canAnswer?: (() => boolean) | undefined;
-}) {
+}
+
+export function ApprovalCard(props: ApprovalCardProps) {
+  const small = useContext(CompactContext);
+  const { onDevice } = props.request;
+  if (onDevice === undefined) return <AnswerableApproval {...props} />;
+  return <LazyDeviceAskCard {...props} onDevice={onDevice} small={small} />;
+}
+
+function AnswerableApproval({ threadId, request, active, canAnswer }: ApprovalCardProps) {
   const { respond, pending } = useRespond(threadId, request);
   const compact = useContext(CompactContext);
   const summary = appToolSummary(request);

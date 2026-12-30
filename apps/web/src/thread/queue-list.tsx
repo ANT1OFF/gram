@@ -23,7 +23,9 @@ import { PresenceItem, PresenceList } from "@/motion";
 import { queueOps, useThreadsStore } from "@/stores/threads";
 
 import { WAIT_WORDS } from "./awaiting-machine-model";
+import { OutgoingLine } from "./outgoing-line";
 import { ROLE_ICON } from "./role-chip";
+import { useOutgoing } from "./use-outgoing";
 
 const EMPTY: readonly QueuedInput[] = [];
 
@@ -216,7 +218,17 @@ export function QueueList({ threadId }: { threadId: ThreadId }) {
   const api = useApi();
   const held = useThreadsStore((s) => s.byId[threadId]?.thread.awaitingMachine !== undefined);
   const all = useThreadsStore((s) => s.byId[threadId]?.queue ?? EMPTY);
-  const queue = useMemo(() => (held ? all.slice(1) : all), [all, held]);
+  const outgoing = useOutgoing(threadId);
+  const queue = useMemo(
+    () =>
+      (held ? all.slice(1) : all).filter(
+        ({ input }) =>
+          input.clientMessageId === undefined || !outgoing.held.has(input.clientMessageId),
+      ),
+    [all, held, outgoing.held],
+  );
+  const firstInConversation = held && all.length === 0;
+  const sending = firstInConversation ? outgoing.queue.slice(1) : outgoing.queue;
   const blocked = useThreadsStore((s) => {
     const summary = s.byId[threadId];
     return steerBlocked(summary?.status, summary?.capabilities?.steer, summary?.thread.model.agent);
@@ -254,7 +266,7 @@ export function QueueList({ threadId }: { threadId: ThreadId }) {
           </p>
         </PresenceItem>
       )}
-      {queue.length > 0 && (
+      {(queue.length > 0 || sending.length > 0) && (
         <PresenceItem key="queue" className="my-2">
           <section
             data-testid="queue"
@@ -276,7 +288,7 @@ export function QueueList({ threadId }: { threadId: ThreadId }) {
                     <PresenceItem
                       as="li"
                       glide
-                      key={item.id}
+                      key={item.input.clientMessageId ?? item.id}
                       data-testid="queue-item"
                       className="@container rounded-(--radius-sm) border border-edge bg-card/40 px-2 py-1"
                     >
@@ -417,6 +429,32 @@ export function QueueList({ threadId }: { threadId: ThreadId }) {
                             </div>
                           </>
                         )}
+                      </div>
+                    </PresenceItem>
+                  ))}
+                  {sending.map(({ id, arrivesAs, input }) => (
+                    <PresenceItem
+                      as="li"
+                      glide
+                      key={arrivesAs ?? id}
+                      data-testid="queue-item"
+                      data-outgoing="true"
+                      className="@container rounded-(--radius-sm) border border-edge bg-card/40 px-2 py-1"
+                    >
+                      <div className="flex items-start gap-2 @max-xs:flex-col-reverse @max-xs:items-stretch @max-xs:gap-0">
+                        <div className="min-w-0 flex-1">
+                          <ScrollFade
+                            data-testid="queue-text"
+                            className="max-h-[min(8rem,20vh,calc(var(--pane-height,100vh)*0.2))] whitespace-pre-wrap wrap-anywhere"
+                          >
+                            {input.text}
+                            <AttachmentCount n={input.attachments?.length ?? 0} />
+                          </ScrollFade>
+                        </div>
+                        <OutgoingLine
+                          id={id}
+                          className="min-h-7 max-w-[60%] shrink-0 justify-end @max-xs:max-w-full"
+                        />
                       </div>
                     </PresenceItem>
                   ))}

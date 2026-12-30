@@ -16,6 +16,7 @@ import {
 } from "./headless.ts";
 import { RoutedFor } from "./ownership.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
+import { SIGN_IN_FRESH_MS } from "./status-check.ts";
 import type { WorkerHost } from "./worker-host.ts";
 
 const machine = (
@@ -232,6 +233,29 @@ describe("headlessAgentHosts", () => {
       expect(yield* Effect.flip(quiet.listModels())).toMatchObject({
         message: expect.stringContaining("build box hasn't said which models"),
       });
+    }),
+  );
+
+  it.effect("asks the machines again when an agent there couldn't list its models", () =>
+    Effect.gen(function* () {
+      const fresh: Array<number | undefined> = [];
+      const signedOut = machine("m-first", {
+        name: "build box",
+        onlineSince: 1,
+        models: MODELS,
+        claudeSignInCheckedAt: 1,
+        grok: { found: true },
+      });
+      const hosts = headlessAgentHosts({
+        list: (_access: unknown, freshMs?: number) => {
+          fresh.push(freshMs);
+          return [signedOut];
+        },
+      } as unknown as Pick<RemoteHostsShape, "list">);
+      expect(yield* (yield* hosts.get("claude")).listModels()).toEqual(MODELS);
+      expect(fresh).toEqual([undefined]);
+      yield* Effect.flip((yield* hosts.get("grok")).listModels());
+      expect(fresh).toEqual([undefined, undefined, SIGN_IN_FRESH_MS]);
     }),
   );
 

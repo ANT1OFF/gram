@@ -16,6 +16,7 @@ export const publicQuestion = (stored: StoredWorkerQuestion): WorkerQuestion => 
     cardMessageId: _card,
     deliveryOwed: _owed,
     closedFor: _for,
+    closedIn: _in,
     ...question
   } = stored;
   return question;

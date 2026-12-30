@@ -50,11 +50,13 @@ export const TYPES = [
   "components/ui/switch",
   "components/ui/tabs",
   "components/ui/tooltip",
+  "desktop/device-ask-place",
   "lib/machine-names",
   "motion/shimmer",
   "settings/field-frame",
   "settings/fields",
   "settings/settings-group",
+  "settings/worker-machines-row",
   "shell/titlebar-popover",
   "thread/dialog-shell",
 ];
@@ -165,6 +167,19 @@ export function writeDeclarations(outDir) {
       "export declare const look: LookHandle;",
       "/** The part of Settings → Appearance that belongs to the person's browser. */",
       "export declare const LookSettings: () => ReactElement;",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(outDir, "gram-web-dictation.d.ts"),
+    [
+      'import type { ReactElement } from "react";',
+      'import type { PromptDictationProps, ShellVoice } from "./types/embed/contract.js";',
+      "",
+      "/** Dictation for a prompt box of your own: its microphone button, and its words under the box. */",
+      "export declare const PromptDictation: (props: PromptDictationProps) => ReactElement | null;",
+      "/** Settings → Voice, for a page that shows it without the app. */",
+      "export declare const VoiceSettings: (props: { readonly voice: ShellVoice }) => ReactElement;",
       "",
     ].join("\n"),
   );

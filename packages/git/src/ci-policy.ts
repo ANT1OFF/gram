@@ -57,17 +57,29 @@ const pathLanes = (path: string): "docs" | ReadonlyArray<CiLane> => {
  * `docs` when every path is prose, else the lanes the paths can affect. Both rename paths and modes
  * matter; malformed, empty or unknown input always selects every lane.
  */
-export function ciLanes(raw: string): "docs" | ReadonlySet<CiLane> {
-  const all = new Set(CI_LANES);
+export function ciPlan(raw: string): {
+  lanes: "docs" | ReadonlySet<CiLane>;
+  focused: boolean;
+} {
+  const all = { lanes: new Set(CI_LANES), focused: false };
   if (raw === "" || !raw.endsWith("\0")) return all;
   const fields = raw.slice(0, -1).split("\0");
   const lanes = new Set<CiLane>();
   let docs = true;
+  let focused = true;
   const add = (path: string | undefined) => {
     if (path === undefined || path === "") return false;
     const selected = pathLanes(path);
     if (selected === "docs") return true;
     docs = false;
+    if (
+      !ordinaryPath(path) ||
+      !/^(apps\/(desktop|web)|packages\/(agents|contracts|git|server|shell|themes))\/src\//.test(
+        path,
+      ) ||
+      /^packages\/git\/src\/(ci-|merge-ci)/.test(path)
+    )
+      focused = false;
     for (const lane of selected) lanes.add(lane);
     return true;
   };
@@ -92,7 +104,38 @@ export function ciLanes(raw: string): "docs" | ReadonlySet<CiLane> {
       if (Number(status.slice(1)) > 100 || !add(fields[i++])) return all;
     }
   }
-  return docs ? "docs" : lanes;
+  return { lanes: docs ? "docs" : lanes, focused: focused && lanes.has("e2e") };
+}
+
+export function focusedBrowser(
+  headRef: string | undefined,
+  workflow: {
+    path: string;
+    event: string;
+    jobs: ReadonlyArray<string>;
+    focusedBrowser?: boolean;
+    laneJobs?: { e2e?: ReadonlyArray<string> };
+  },
+) {
+  const slots = workflow.laneJobs?.e2e;
+  return (
+    !!headRef &&
+    !headRef.startsWith("release-please--") &&
+    workflow.focusedBrowser === true &&
+    workflow.path === ".github/workflows/check.yml" &&
+    workflow.event === "pull_request" &&
+    Array.isArray(workflow.jobs) &&
+    Array.isArray(slots) &&
+    slots.length === 8 &&
+    slots.every(
+      (name, index) =>
+        typeof name === "string" && name === `e2e ${index + 1}/8` && workflow.jobs.includes(name),
+    )
+  );
+}
+
+export function ciLanes(raw: string): "docs" | ReadonlySet<CiLane> {
+  return ciPlan(raw).lanes;
 }
 
 /** `docs` when every changed path is prose; anything else, including malformed input, is full. */

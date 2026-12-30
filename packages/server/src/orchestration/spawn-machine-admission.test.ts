@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
+import { SIGN_IN_FRESH_MS } from "../host/status-check.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { FakeAgentAdapter } from "../runtime/fake-agent.ts";
 import { AppToolRegistry, bindAppTools } from "../app-tools/registry.ts";
@@ -105,9 +106,13 @@ describe("spawn admission on a joined machine", () => {
     it.effect(`refuses ${model.agent} ${why} before making a checkout or thread`, () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
+        const fresh: Array<number | undefined> = [];
         const machines = Layer.succeed(RemoteHosts, {
           ...NO_LINKS,
-          list: () => [machine],
+          list: (_access: unknown, freshMs?: number) => {
+            fresh.push(freshMs);
+            return [machine];
+          },
         } as unknown as RemoteHostsShape);
         const context = yield* Layer.build(
           serverLayer(world, {}, agents).pipe(Layer.provide(machines)),
@@ -142,6 +147,8 @@ describe("spawn admission on a joined machine", () => {
             _tag: "Failure",
             failure: { message: expect.stringMatching(says) },
           });
+          // The next try has the machine's word of now, not of up to an hour ago.
+          expect(fresh.at(-1)).toBe(SIGN_IN_FRESH_MS);
           // Even a call whose class always asks must be refused before its card is raised.
           let approvals = 0;
           const registry = yield* AppToolRegistry;

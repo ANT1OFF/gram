@@ -1,5 +1,6 @@
 import {
   DEVICE_ASK_WAIT_MS,
+  type DeviceAllowedAs,
   type DeviceApproval,
   type DeviceAppResult,
   type DeviceExecEvent,
@@ -23,6 +24,7 @@ import {
 } from "./folders.ts";
 import { approvalHash, sameHash } from "./keys.ts";
 import { type CommandResult, runCommand } from "./runner.ts";
+import { makeAsking } from "./gate-asking.ts";
 import { makeGateLog } from "./gate-log.ts";
 import { askFields, fingerprint, type RequestBy } from "./request-by.ts";
 import type {
@@ -48,9 +50,9 @@ export * from "./gate-types.ts";
  * person, in a window the main process owns. What the person allowed is bound to a hash of what
  * the window showed, and what runs or is read is checked against it again just before.
  *
- * A folder the person allowed beforehand for when they are away (`beforehand`) is the one
- * exception: a request the server says may ask that way needs neither a grant, nor the person
- * there, nor their answer. Everything else is checked the same.
+ * A request in a folder from a thread the server says works for the person (`standing`) needs no
+ * grant. Where they allowed it beforehand (`beforehand`) it needs neither them there nor their
+ * answer, and where they didn't, both. Everything else is checked the same.
  *
  * Nothing here draws a window or holds a connection: `ask` is the window, and the caller serves
  * `DeviceRpcs` over the dial and hands each request in.
@@ -81,6 +83,15 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
   const askWaitMs = options.askWaitMs ?? DEVICE_ASK_WAIT_MS;
   const stoppedWith = new WeakMap<AbortSignal, "away" | "paused">();
   const allowedBeforehand = new WeakSet<AbortSignal>();
+  const allowedAs = new WeakMap<AbortSignal, DeviceAllowedAs>();
+  const asking = makeAsking((id) => {
+    const request = requests.get(id);
+    return request === undefined ? undefined : request.done ? "over" : "running";
+  });
+  const howAllowed = (signal: AbortSignal, allowance: Allowance | undefined) => ({
+    ...(allowance === undefined ? {} : { standing: true as const }),
+    allowed: allowance === undefined ? (allowedAs.get(signal) ?? "once") : ("beforehand" as const),
+  });
 
   const takenBack = (signal: AbortSignal): Refusal | "withdrawn" => {
     const why = stoppedWith.get(signal);
@@ -118,6 +129,8 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
       if (options.awake?.() !== true) return refusal("away");
     } else if (how === "said-yes") {
       if (!unlocked()) return refusal("away");
+    } else if (kind !== "app" && payload.standing === true) {
+      if (!options.present()) return refusal("nobody-there");
     } else {
       if (payload.grant === undefined) return refusal("nobody-there");
       if (!options.present()) return refusal("away");
@@ -126,7 +139,8 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
         workspace: options.workspace,
         thread: payload.thread.id,
       };
-      if (!options.grants.holds(payload.grant, thread)) return refusal("no-grant");
+      if (!options.grants.holds(payload.grant, thread, payload.waitedMs))
+        return refusal("no-grant");
     }
     if (kind === "exec" && !options.capabilities().includes("exec")) return refusal("read-only");
     if (!options.capabilities().includes("read")) return refusal("read-only");
@@ -140,7 +154,17 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
   };
 
   const triesBeforehand = (payload: RequestBy): boolean =>
-    options.beforehand !== undefined && payload.standing === true && payload.othersWrote !== true;
+    options.beforehand !== undefined && payload.standing === true;
+
+  const wroteAt = (payload: RequestBy): number =>
+    payload.grant !== undefined &&
+    options.grants.holds(
+      payload.grant,
+      { origin: options.origin, workspace: options.workspace, thread: payload.thread.id },
+      payload.waitedMs,
+    )
+      ? payload.grant.grant.issuedAt
+      : 0;
 
   const mayGoOn = async (
     payload: FolderRequest,
@@ -152,22 +176,35 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     if (tries) allowedBeforehand.add(signal);
     const early = whoAndWhen(payload, kind, tries ? "beforehand" : "asked");
     if (early !== undefined) return early;
-    const admitted = admit(payload);
-    if (!("settle" in admitted) || !tries || beforehand === undefined)
-      return "settle" in admitted ? { admitted } : admitted;
     const folder = options.folders().get(payload.folderId);
-    const allowance =
-      folder === undefined
-        ? undefined
-        : await beforehand
-            .allow(options.workspace, { id: payload.folderId, path: folder.path })
-            .catch(() => undefined);
-    if (allowance !== undefined) return { admitted, allowance };
-    allowedBeforehand.delete(signal);
-    const attended = whoAndWhen(payload, kind);
-    if (attended === undefined) return { admitted };
-    admitted.settle("unasked");
-    return attended;
+    if (tries && beforehand !== undefined && folder !== undefined) {
+      const allowance = await beforehand
+        .allow(
+          options.workspace,
+          { id: payload.folderId, path: folder.path },
+          { id: payload.thread.id },
+        )
+        .catch(() => undefined);
+      if (allowance !== undefined) {
+        const over = kind === "exec" ? options.limits.runUnasked() : () => undefined;
+        if (over === undefined) {
+          allowance.release();
+          return refusal("too-many-requests");
+        }
+        const release = () => {
+          over();
+          allowance.release();
+        };
+        return { admitted: { settle: () => undefined }, allowance: { ...allowance, release } };
+      }
+    }
+    if (tries) {
+      allowedBeforehand.delete(signal);
+      const attended = whoAndWhen(payload, kind);
+      if (attended !== undefined) return attended;
+    }
+    const admitted = admit(payload);
+    return "settle" in admitted ? { admitted } : admitted;
   };
 
   const stillAllowed = (
@@ -222,7 +259,11 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     try {
       const result = await Promise.race([
         Promise.resolve()
-          .then(() => options.ask(request, withdrawn.signal))
+          .then(() =>
+            options.ask(request, withdrawn.signal, () => {
+              if (!withdrawn.signal.aborted) asking.starts(request.approval.requestId);
+            }),
+          )
           .catch((): AskAnswer => ({ allowed: false })),
         late,
         aborted,
@@ -240,11 +281,13 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
       ) {
         outcome = "allowed";
         answer = "allowed";
+        if (result.as !== undefined) allowedAs.set(signal, result.as);
       }
     } finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
       withdrawn.abort();
+      asking.over(request.approval.requestId);
       admitted.settle(outcome);
     }
     return answer;
@@ -302,6 +345,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     join(entry, left);
     const answer = start(controller.signal).finally(() => {
       entry.done = true;
+      asking.over(payload.requestId);
       if (!keeps) entry.answer = Promise.resolve(changed());
       forget();
     });
@@ -322,7 +366,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     fetch: (
       folder: GateFolder,
       target: { readonly path: string; readonly size?: number },
-      standing: { readonly standing?: true },
+      how: ReturnType<typeof howAllowed>,
     ) => Promise<A | Refusal>,
   ): Promise<A | Refusal> =>
     (async () => {
@@ -354,7 +398,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
           folderLabel: folder.label,
           display: displayCommand(target.path),
           ...(target.size === undefined ? {} : { size: target.size }),
-          ...askFields(payload),
+          ...askFields(payload, wroteAt(payload)),
         },
         admitted,
         signal,
@@ -372,11 +416,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
         );
         return after === "withdrawn" ? refusal("not-answered") : after;
       }
-      const fetched = await fetch(
-        folder,
-        target,
-        allowance === undefined ? {} : { standing: true },
-      );
+      const fetched = await fetch(folder, target, howAllowed(signal, allowance));
       void record(
         payload,
         kind,
@@ -400,12 +440,12 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
           payload,
           signal,
           (folder) => resolveLentFolder(folder, payload.path),
-          async (folder, target, standing): Promise<DeviceListResult> => {
+          async (folder, target, how): Promise<DeviceListResult> => {
             const listed = await listLentFolder(folder, payload.path, payload.limit, target.path);
             return listed.ok
               ? {
                   kind: "listed",
-                  ...standing,
+                  ...how,
                   entries: [...listed.entries],
                   truncated: listed.truncated,
                 }
@@ -426,15 +466,14 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
           payload,
           signal,
           (folder) => resolveLentFile(folder, payload.path),
-          async (folder, target, standing): Promise<DeviceReadResult> => {
+          async (folder, target, how): Promise<DeviceReadResult> => {
             const most = Math.min(payload.maxBytes, target.size ?? payload.maxBytes);
-            if (most === 0)
-              return { kind: "read", ...standing, data: "", truncated: target.size === 0 };
+            if (most === 0) return { kind: "read", ...how, data: "", truncated: target.size === 0 };
             const file = await readLentFile(folder, payload.path, most, target.path);
             return file.ok
               ? {
                   kind: "read",
-                  ...standing,
+                  ...how,
                   data: file.data.toString("base64"),
                   truncated: file.truncated,
                 }
@@ -489,6 +528,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
       await work;
     } finally {
       entry.done = true;
+      asking.over(payload.requestId);
       listeners.clear();
       forget();
     }
@@ -568,7 +608,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
         hash,
         folderLabel: folder.label,
         display: displayCommand(payload.command),
-        ...askFields(payload),
+        ...askFields(payload, wroteAt(payload)),
       },
       admitted,
       signal,
@@ -595,7 +635,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
       return;
     }
     const { env, secrets } = options.environment();
-    send({ kind: "started", ...(allowance === undefined ? {} : { standing: true }) });
+    send({ kind: "started", ...howAllowed(signal, allowance) });
     let result: CommandResult;
     try {
       result = await run({
@@ -671,6 +711,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     list,
     read,
     app,
+    asked: asking.asked,
     usingAnApp: () => appUse?.inUse() === true,
     cancel: (requestId) => {
       requests.get(requestId)?.controller.abort();

@@ -286,10 +286,14 @@ describe("threads readable by one person", () => {
 
         // Its transcript, and any call that names it, is Ada's alone, a viewer's read included.
         expect(JSON.stringify(yield* feed(adaClient, PRIVATE))).toContain("the secret plan");
+        expect((yield* adaClient["thread.summary"]({ threadId: PRIVATE })).thread.id).toBe(PRIVATE);
         expect(JSON.stringify(yield* feed(moClient, OPEN))).toContain("the open plan");
         for (const who of [moClient, veraClient]) {
           expect(yield* outcome(feed(who, PRIVATE))).toContain(NOT_READABLE);
           expect(yield* outcome(who["thread.listWaits"]({ threadId: PRIVATE }))).toContain(
+            NOT_READABLE,
+          );
+          expect(yield* outcome(who["thread.summary"]({ threadId: PRIVATE }))).toContain(
             NOT_READABLE,
           );
           expect(

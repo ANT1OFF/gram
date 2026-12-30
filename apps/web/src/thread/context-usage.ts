@@ -4,7 +4,7 @@ import type { UsageSummary } from "@gram/contracts";
 export interface ContextUsage {
   /** The latest request's whole prompt. */
   tokens?: number;
-  /** The model's window; a zero window is unknown, not empty. */
+  /** The model's window, or the smaller size the agent compacts at; a zero window is unknown, not empty. */
   window?: number;
   /** Whole percent of `window` that `tokens` fill, at most 100. */
   percent?: number;

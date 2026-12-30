@@ -62,15 +62,15 @@ Where `sandbox` is offered (`worker_machines` shows each machine, its room and w
 
 | The work                                                                                          | `sandbox`                                                                     |
 | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| A large build, a long test suite, tests on the other processor                                    | `{own: true}`, with the size, architecture, isolation or environment it needs |
+| A different processor or environment                                                              | `{own: true}`, with the size, architecture, isolation or environment it needs |
 | Reads what outsiders wrote (web pages, other people's issues or pull requests), or holds a secret | `{own: true, exclusive: true}`                                                |
-| Light work that should start in seconds                                                           | `{shared: true}`                                                              |
+| Ordinary work, including builds and tests                                                         | Leave out `sandbox`                                                           |
 | A reviewer that reads its author's worktree                                                       | `{shareWith: "<author's threadId>"}`                                          |
-| Nothing heavy                                                                                     | `{own: false}`, your machine                                                  |
+| The user asks to run on your machine                                                              | `{own: false}`, your machine                                                  |
 
 Give `reason` in one sentence: the user reads it on the worker's row. A machine takes only so many
 workers, and those on one can read each other's files and share its memory and ports. Left out,
-`sandbox` is the workspace's default: your machine unless the user set another. Over your total, the
+`sandbox` is the workspace's default: workers share a hosted machine when offered, subject to saved choices and organisation rules. Over your total, the
 `over_total` refusal says what is in use and what you can do.
 
 ## When a spawn doesn't start

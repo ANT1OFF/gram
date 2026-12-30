@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ApiProvider } from "@/api/context";
+import { servedAllBut } from "@/api/served";
 import type { Api } from "@/api/types";
 import { renderInRouter } from "@/panels/test-utils";
 import { useThreadsStore } from "@/stores/threads";
@@ -57,7 +58,7 @@ const fakeApi = () => {
     queueRemove: vi.fn(async () => {}),
     queueSteer: vi.fn(async () => {}),
   };
-  return { api: ops as unknown as Api, ops };
+  return { api: { ...ops, served: servedAllBut() } as unknown as Api, ops };
 };
 
 const seed = (patch: Partial<ThreadSummary> = {}) =>

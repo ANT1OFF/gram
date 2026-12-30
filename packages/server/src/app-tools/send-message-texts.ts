@@ -1,4 +1,4 @@
-import type { GramUIMessage, MessageOrigin, PendingRequest } from "@gram/contracts";
+import type { GramUIMessage, MessageOrigin, PendingRequest, UserInput } from "@gram/contracts";
 import type { JoinQueued } from "../runtime/thread-runtimes.ts";
 
 /** How `send_message` words what it delivers: messages it joins, and why one waits. */
@@ -19,14 +19,44 @@ const clockTime = (ms: number) => `${new Date(ms).toISOString().slice(11, 16)} U
 const messageDivider = (n: number, at: number | undefined) =>
   `── Message ${n}${at === undefined ? "" : `, sent ${clockTime(at)}`} ──`;
 
+const union = <T>(one: ReadonlyArray<T> = [], other: ReadonlyArray<T> = []) => [
+  ...new Set([...one, ...other]),
+];
+
+/**
+ * Whose words two messages of one sender hold together. They are its agent's own only where both are,
+ * and then with the record of the later: that only grows, so it holds all that the earlier one's did.
+ */
+export const joinedWords = (
+  earlier: UserInput,
+  next: UserInput,
+): Pick<UserInput, "ownWords" | "wordsBy" | "wordsFrom"> => {
+  const sender = earlier.origin?.threadId;
+  const its = ({ ownWords = [] }: UserInput) => ownWords.find(({ of }) => of === sender);
+  const others = [...(earlier.ownWords ?? []), ...(next.ownWords ?? [])].filter(
+    ({ of }) => of !== sender,
+  );
+  const last = its(earlier) === undefined ? undefined : its(next);
+  const ownWords = last === undefined ? others : [last, ...others];
+  const wordsBy = union(earlier.wordsBy, next.wordsBy);
+  const wordsFrom = union(earlier.wordsFrom, next.wordsFrom);
+  return {
+    ...(ownWords.length === 0 ? {} : { ownWords }),
+    ...(wordsBy.length === 0 ? {} : { wordsBy }),
+    ...(wordsFrom.length === 0 ? {} : { wordsFrom }),
+  };
+};
+
 /**
  * A message from the same sender folded into its queued one, each marked as a message of its own
  * and in the order they were sent. The queued item's origin stays, less a `mode` the new message
  * doesn't share: the card would otherwise give the whole row the first one's reason for waiting.
- * How many it holds comes from the runtime, never from the text, which is the agent's and may look
- * like a joined item.
+ * It carries whose words either holds (`joinedWords`). How many it holds comes from the runtime, never
+ * from the text, which is the agent's and may look like a joined item.
  */
-export const joinMessages: JoinQueued = ({ input, queuedAt, messages }, next, now) => {
+export const joinMessages: JoinQueued = ({ input: earlier, queuedAt, messages }, next, now) => {
+  const { ownWords: _own, wordsBy: _by, wordsFrom: _from, ...rest } = earlier;
+  const input = { ...rest, ...joinedWords(earlier, next) };
   const body =
     messages > 1
       ? input.text

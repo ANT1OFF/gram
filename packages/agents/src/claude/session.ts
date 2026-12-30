@@ -67,7 +67,7 @@ import { givenCarryValues, givenServers } from "./given-servers.ts";
 import { gateAsks, gateLevel } from "../outward.ts";
 import { outwardLogFor } from "../outward-log.ts";
 import { asReadOnly, READ_ONLY_REFUSAL, READ_ONLY_TOOLS } from "../read-only.ts";
-import { CONFINED_DISALLOWED, CONFINED_MCP, deniedCall } from "./confined.ts";
+import { CONFINED_DISALLOWED, CONFINED_MCP, deniedCall, sessionEnv } from "./confined.ts";
 export { CONFINED_DISALLOWED, CONFINED_MCP };
 export { TOOL_GATE_REASON } from "./hook-verdicts.ts";
 import {
@@ -103,14 +103,9 @@ import {
   toConnectorStatus,
   type SeenServer,
 } from "./connectors.ts";
-import {
-  PEER_MESSAGING_SWITCH,
-  REFUSE_PEER_MESSAGES,
-  spawnEnvFor,
-  toolSearchOn,
-  withPeerMessaging,
-} from "./env.ts";
+import { PEER_MESSAGING_SWITCH, REFUSE_PEER_MESSAGES, spawnEnvFor, toolSearchOn } from "./env.ts";
 import { ClaudeEnvironment, signedInAccount } from "./environment.ts";
+import { OPERATOR_ENDED, OPERATOR_START_FAILED, withoutItsWords } from "./operator-sign-in.ts";
 import {
   gatewayChildEnv,
   gatewayModelEnv,
@@ -532,16 +527,16 @@ export const makeClaudeHost = (
               gateway.key,
               gatewayModelEnv(gateway.profile.models, o.model?.model),
             );
+      const operator =
+        gateway === undefined && environment.keyAuth === true && o.dreamFilesOnly === true
+          ? environment.operatorSignIn
+          : undefined;
       const noToolSearch = o.mcpNoneWithoutToolSearch === true && !toolSearchOn(childEnv);
       const lists: OpenSessionOptions = noToolSearch ? { ...o, mcpAllowlist: [] } : o;
       const whole = gateway === undefined && o.confineWrites !== true && !narrowsMcp(lists);
       const seen = (detailed: boolean, connectors: ReadonlyArray<ConnectorStatus>) =>
         o.onConnectorsSeen?.({ detailed, whole, connectors });
-      const env = {
-        ...(o.peerMessaging === true ? withPeerMessaging(childEnv) : childEnv),
-        ...(o.pinCwd === true ? { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1" } : {}),
-        ...(o.confineWrites === true ? CONFINED_MCP.env : {}),
-      };
+      const env = sessionEnv(childEnv, o, operator?.baseUrl);
       const widened =
         o.confineWrites !== true && lists.mcpAllowlist !== undefined
           ? widenedEntries(
@@ -573,7 +568,7 @@ export const makeClaudeHost = (
 
       const events = yield* Queue.unbounded<AgentEvent, Cause.Done>();
       const emit = (event: AgentEvent): void => {
-        Queue.offerUnsafe(events, event);
+        Queue.offerUnsafe(events, operator === undefined ? event : withoutItsWords(event));
       };
       const rates = learnedRates.get(profileId ?? "") ?? new Map<string, number>();
       learnedRates.set(profileId ?? "", rates);
@@ -976,6 +971,7 @@ export const makeClaudeHost = (
           ...(o.confineWrites === true
             ? { allowedMcpServers: [...CONFINED_MCP.allowedMcpServers] }
             : mcpListSettings(lists, widened)),
+          ...(operator === undefined ? {} : { apiKeyHelper: operator.apiKeyHelper }),
           ...(speed === undefined ? {} : { fastMode: speed === "fast" }),
           ...denied,
           ...REFUSE_PEER_MESSAGES,
@@ -1034,7 +1030,10 @@ export const makeClaudeHost = (
               o.resumeId !== undefined && /No conversation found/i.test(detail)
                 ? "session-not-found"
                 : "startup-failed",
-            message: `Claude Code didn't start: ${detail}`,
+            message:
+              operator === undefined || cwdGone
+                ? `Claude Code didn't start: ${detail}`
+                : OPERATOR_START_FAILED,
           });
         }),
       );
@@ -1119,6 +1118,12 @@ export const makeClaudeHost = (
         }
       };
 
+      const readCompactWindowInTurn = async (model: string): Promise<void> => {
+        const usage = await q.getContextUsage({ detail: "summary" }).catch(() => undefined);
+        if (usage !== undefined)
+          mapper.setCompactWindow(model, usage.rawMaxTokens, usage.autoCompactThreshold);
+      };
+
       const onMessage = (message: SDKMessage): void => {
         if ("fast_mode_state" in message || "fast_mode_disabled_reason" in message)
           reportSpeed(message);
@@ -1156,6 +1161,8 @@ export const makeClaudeHost = (
           });
         }
         trackBackgroundTask(message);
+        if (message.type === "system" && message.subtype === "init")
+          void readCompactWindowInTurn(message.model);
         if (
           message.type === "system" &&
           message.subtype === "init" &&
@@ -1299,7 +1306,8 @@ export const makeClaudeHost = (
       }).pipe(
         Effect.catch((error) =>
           Effect.sync(() => {
-            endedReason ??= `error: ${describeError(error)}`;
+            endedReason ??=
+              operator === undefined ? `error: ${describeError(error)}` : OPERATOR_ENDED;
           }),
         ),
         Effect.andThen(

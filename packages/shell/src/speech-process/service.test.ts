@@ -1,5 +1,5 @@
 import type { SpeechServerMessage } from "@gram/contracts";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createUtterance, planClip } from "./accurate.ts";
 import type { SpeechAccuratePaths, SpeechModelPaths, SpeechProcessMessage } from "./protocol.ts";
@@ -111,7 +111,125 @@ const setup = (runtime: () => SpeechRuntime = () => fakeRuntime()) => {
 const speech = () => new Float32Array(1_600).fill(1);
 const silence = () => new Float32Array(1_600);
 
+const limited = () => {
+  vi.useFakeTimers();
+  const service = createSpeechService({
+    loadRuntime: () => fakeRuntime(),
+    send: () => {},
+    log: () => {},
+    now: () => Date.now(),
+    exit: () => {},
+  });
+  const port = fakePort();
+  service.receive(
+    {
+      type: "open",
+      sessionId: "s1",
+      model: MODEL,
+      threads: 2,
+      limits: { maxMs: 60_000, aheadMs: 1_000 },
+    },
+    [port.port],
+  );
+  return port;
+};
+
+const failsToLoad = () => {
+  throw new Error("Failed to load model: /Users/ada/encoder.int8.onnx");
+};
+
+describe("a session with limits", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("stops at its longest and keeps what was heard", () => {
+    const port = limited();
+    port.send({ type: "audio", samples: speech() });
+    vi.advanceTimersByTime(59_999);
+    expect(port.closed()).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(port.sent.at(-1)).toEqual({ type: "final", text: "word", reason: "stop" });
+    expect(port.closed()).toBe(true);
+  });
+
+  it("takes audio as fast as it is spoken, and ends a session fed faster", () => {
+    const port = limited();
+    for (let i = 0; i < 100; i++) {
+      port.send({ type: "audio", samples: speech() });
+      vi.advanceTimersByTime(100);
+    }
+    expect(port.closed()).toBe(false);
+    for (let i = 0; i < 12; i++) port.send({ type: "audio", samples: speech() });
+    expect(port.sent.at(-1)).toMatchObject({ type: "error", code: "invalid-message" });
+    expect(port.closed()).toBe(true);
+  });
+
+  it("counts what isn't sound at all, while the engine is busy", async () => {
+    const { pass, transcribing } = heldPass();
+    vi.useFakeTimers();
+    const service = createSpeechService({
+      loadRuntime: () => ({ ...fakeRuntime(), loadAccurate: async () => pass }),
+      send: () => {},
+      log: () => {},
+      now: () => Date.now(),
+      exit: () => {},
+    });
+    const port = fakePort();
+    const limits = { maxMs: 60_000, aheadMs: 1_000 };
+    service.receive(
+      { type: "open", sessionId: "s1", model: MODEL, threads: 2, accurate: ACCURATE, limits },
+      [port.port],
+    );
+    port.send({ type: "audio", samples: speech() });
+    port.send({ type: "audio", samples: silence() });
+    await transcribing;
+    expect(port.closed()).toBe(false);
+    port.send({ type: "audio", samples: "not sound" });
+    expect(port.closed()).toBe(true);
+  });
+
+  it("hears that the engine failed, not in the engine's words, which may name a file", () => {
+    const { service } = setup(() => ({ ...fakeRuntime(), load: failsToLoad }));
+    const open = (limits?: { maxMs: number; aheadMs: number }) => {
+      const port = fakePort();
+      service.receive(
+        { type: "open", sessionId: "s", model: MODEL, threads: 2, ...(limits && { limits }) },
+        [port.port],
+      );
+      return port.sent;
+    };
+    expect(open({ maxMs: 1, aheadMs: 1 })).toEqual([
+      { type: "error", code: "model-load-failed", message: "The speech engine couldn't start." },
+    ]);
+    expect(open()).toEqual([
+      expect.objectContaining({ message: expect.stringContaining("encoder.int8.onnx") }),
+    ]);
+  });
+
+  it("counts a flood of the smallest frames too", () => {
+    const port = limited();
+    for (let i = 0; i < 101; i++) port.send({ type: "audio", samples: new Float32Array(1) });
+    expect(port.closed()).toBe(true);
+  });
+});
+
 describe("speech service", () => {
+  it("tells an open session why the process stops, when it is given a reason", () => {
+    const { service, open } = setup();
+    const port = open();
+    service.receive({ type: "shutdown", why: "the computer went to sleep" }, []);
+    expect(port.sent.at(-1)).toEqual({
+      type: "error",
+      code: "stopped",
+      message: "the computer went to sleep",
+    });
+  });
+
+  it("without limits, takes audio at any rate", () => {
+    const port = setup().open();
+    for (let i = 0; i < 1_000; i++) port.send({ type: "audio", samples: speech() });
+    expect(port.closed()).toBe(false);
+  });
+
   it("streams partials, commits on an endpoint and on stop, then closes", () => {
     const { open, toMain } = setup();
     const port = open();

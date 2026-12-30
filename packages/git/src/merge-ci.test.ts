@@ -425,6 +425,53 @@ describe("lanes at the independent merge gate", () => {
   const ran = [job("classify"), job("qualification"), job("check static"), job("check tests 1/1")];
   const skipped = [job("macos package", "skipped"), ...e2e.map((name) => job(name, "skipped"))];
 
+  it.effect("allows only reported skips of browser slots 2–8 for an ordinary source PR", () =>
+    Effect.gen(function* () {
+      const slots = Array.from({ length: 8 }, (_, i) => `e2e ${i + 1}/8`);
+      const workflow = laned.workflows[0]!;
+      const declared = {
+        ...laned,
+        workflows: [
+          {
+            ...workflow,
+            focusedBrowser: true,
+            jobs: [...workflow.jobs.filter((name) => !name.startsWith("e2e ")), ...slots],
+            laneJobs: { ...workflow.laneJobs, e2e: slots },
+            alwaysJobs: slots,
+          },
+        ],
+      };
+      const jobs = [
+        ...ran,
+        job("macos package"),
+        ...slots.map((name, i) => job(name, i === 0 ? "success" : "skipped")),
+      ];
+      const source = "apps/web/src/main.tsx";
+      expect(yield* verify(source, jobs, declared)).toMatchObject({ success: "passing" });
+      expect(yield* verify(source, jobs.slice(0, -1), declared)).toMatchObject({
+        success: "pending",
+      });
+      expect(
+        yield* verify(source, jobs.with(jobs.length - 8, job("e2e 1/8", "skipped")), declared),
+      ).toMatchObject({ success: "failing" });
+      expect(
+        yield* verify(source, jobs.with(jobs.length - 1, job("e2e 8/8", "failure")), declared),
+      ).toMatchObject({ success: "failing" });
+      const complete = jobs.map(({ name }) => job(name));
+      for (const changed of [
+        ".github/workflows/check.yml",
+        ".gram/merge-ci.json",
+        "apps/web/e2e/smoke.spec.ts",
+      ]) {
+        expect(yield* verify(changed, complete.slice(0, -1), declared)).toMatchObject({
+          success: "pending",
+        });
+        expect(yield* verify(changed, jobs, declared)).toMatchObject({ success: "failing" });
+        expect(yield* verify(changed, complete, declared)).toMatchObject({ success: "passing" });
+      }
+    }),
+  );
+
   it.effect("needs none of the jobs of a lane the diff can't affect, by its own reproduction", () =>
     Effect.gen(function* () {
       const test = "packages/server/src/a.test.ts";

@@ -290,7 +290,7 @@ export const gitHandlers = Effect.gen(function* () {
         if (orchestration !== undefined && cleaned.length > 0) {
           const notes = cleanupNotes(cleaned, yield* store.listWorkspaces, sources.projects);
           for (const { workspaceId, note } of notes) {
-            yield* orchestration.noteQuietly(workspaceId, note);
+            yield* orchestration.noteQuietly(workspaceId, note, []);
           }
         }
         return result;

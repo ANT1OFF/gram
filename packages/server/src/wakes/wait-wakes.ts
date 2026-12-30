@@ -1,7 +1,9 @@
 import {
+  isSpendCap,
   THREAD_ERROR_TEXT_MAX,
   type ThreadError,
   type ThreadId,
+  type TurnId,
   type UserInput,
   type WaitId,
 } from "@gram/contracts";
@@ -61,6 +63,9 @@ const withGaveUp = (error: ThreadError): ThreadError =>
         text: `${excerpt(error.text, THREAD_ERROR_TEXT_MAX - WAIT_WAKE_GAVE_UP.length - 1)} ${WAIT_WAKE_GAVE_UP}`,
       };
 
+const refusedAtCap = (error: ThreadError | undefined, turnId: TurnId | undefined): boolean =>
+  error !== undefined && isSpendCap(error) && turnId !== undefined && error.turnId === turnId;
+
 interface Failing {
   readonly ids: ReadonlySet<WaitId>;
   readonly tries: number;
@@ -110,7 +115,9 @@ const owedStillDue = (store: ThreadStoreShape, threadId: ThreadId) =>
  * what it owed, and then nothing is sent. An orchestrator is never woken: its digest tells it.
  * What is owed is stored, so a restart arms it again. A delivery that fails is tried again after each
  * of `WAIT_WAKE_RETRIES`, then given up; the tries are counted anew for an item settled since, and
- * after a restart, when a machine may still be on its way back. The wait between tries isn't
+ * after a restart, when a machine may still be on its way back. One whose own turn was refused over a spend cap
+ * (`isSpendCap`) isn't tried again: only a person raises it, and the news then goes with the next
+ * message. The wait between tries isn't
  * registered with an outside scheduler, so a stopped server isn't started for one.
  */
 export const makeWaitWakes = ({
@@ -186,10 +193,17 @@ export const makeWaitWakes = ({
     const failed = (
       threadId: ThreadId,
       tried: ReadonlySet<WaitId>,
+      turnId: TurnId | undefined,
       reason: SystemDeliveryFailure,
     ) =>
       Effect.gen(function* () {
         if (reason === "limited") return yield* retry(threadId);
+        const thread = yield* store.getThread(threadId).pipe(Effect.option);
+        if (thread._tag === "Some" && refusedAtCap(thread.value.lastError, turnId)) {
+          failing.delete(threadId);
+          yield* store.clearWaitWakes(threadId, [...tried]);
+          return yield* arm(threadId);
+        }
         const now = yield* Clock.currentTimeMillis;
         const before = failing.get(threadId);
         const again =
@@ -222,7 +236,7 @@ export const makeWaitWakes = ({
           return { text: WAIT_NEWS_TEXT, wordsFrom: [] } satisfies UserInput;
         }),
       accepted: () => Effect.sync(() => void failing.delete(threadId)),
-      failed: (_turnId, reason) => failed(threadId, tried, reason),
+      failed: (turnId, reason) => failed(threadId, tried, turnId, reason),
     });
 
     const tell = (threadId: ThreadId): Effect.Effect<void> =>

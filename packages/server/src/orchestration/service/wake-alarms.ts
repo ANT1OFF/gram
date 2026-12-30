@@ -23,6 +23,7 @@ import {
   preWakeKey,
   type MachinePreWakeShape,
 } from "../../host/pre-wake.ts";
+import { carrying, ofThread, wakeWords, wordsOfOpenTurn } from "../../persistence/words-sources.ts";
 import { withoutWakes, type StoredWake } from "../outbox.ts";
 export { preWakeOrOff } from "../../host/pre-wake.ts";
 import {
@@ -234,6 +235,7 @@ export const makeWakeAlarms = (kit: OrchestrationKit, deps: WakeAlarmsDeps) => {
         setAt: now,
         ...prWakeFields(input),
       };
+      yield* store.keepWordsFor(wakeWords(alarm.id), yield* wordsOfOpenTurn(store, callerId));
       const taken = yield* updateOutbox(workspaceId, (outbox) => {
         const wakes = outbox.wakes ?? [];
         const pending = wakes.filter((each) => each.threadId === callerId).length + elsewhere;
@@ -348,8 +350,9 @@ export const makeWakeAlarms = (kit: OrchestrationKit, deps: WakeAlarmsDeps) => {
               : alarm.onPr === undefined
                 ? wakeDueText(alarm)
                 : prWakeText({ ...alarm, onPr: alarm.onPr }, fired);
+          const holds = (yield* store.wordsKeptFor(wakeWords(alarm.id))) ?? [ofThread(thread.id)];
           const delivered = yield* runtimes
-            .sendNotice(thread.id, `wake:${alarm.id}`, { text, wordsFrom: [] })
+            .sendNotice(thread.id, `wake:${alarm.id}`, { text, ...carrying(holds, thread.id) })
             .pipe(
               Effect.as(true),
               Effect.catch((e) =>
@@ -360,6 +363,7 @@ export const makeWakeAlarms = (kit: OrchestrationKit, deps: WakeAlarmsDeps) => {
               ),
             );
           if (!delivered) return yield* armAlarm(workspaceId, alarm, WAKE_RETRY, fired);
+          yield* store.keepWordsFor(wakeWords(alarm.id), undefined);
         }
         yield* updateOutbox(workspaceId, (outbox) => [withoutWakes(outbox, [alarm]), undefined]);
         if (condition && !condition.fired) yield* kit.conditions.nudge(condition.spec.kind);

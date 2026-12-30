@@ -12,6 +12,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
@@ -59,6 +60,10 @@ const HELLO_TIMEOUT = Duration.seconds(5);
  * within this.
  */
 export const DEVICE_CONNECTION_MOST_MS = 15 * 60_000;
+/** A connection younger than this isn't renewed: a new one would hold hardly longer. */
+export const DEVICE_RENEW_AFTER_MS = 60_000;
+/** How long a device may take to dial in again after its connection was ended to renew it. */
+export const DEVICE_BACK_WITHIN_MS = 20_000;
 
 /** A dial the front sent and this side checked, not yet connected. */
 export interface AdmittedDevice {
@@ -105,6 +110,13 @@ export interface OnlineDevice {
   readonly client: DeviceClient;
 }
 
+/** A connection chosen for a request (`Devices.lasting`). */
+export interface LastingConnection {
+  readonly device: OnlineDevice;
+  readonly leftMs: number;
+  readonly usedApps: boolean;
+}
+
 /** What is said of a device to anyone but its own requests: no client, no key. */
 export interface DeviceSummary {
   readonly deviceId: DeviceId;
@@ -122,6 +134,8 @@ export interface DevicesOptions {
   readonly sink?: EventSinkShape;
   readonly pingEveryMs?: number;
   readonly connectionMostMs?: number;
+  readonly renewAfterMs?: number;
+  readonly backWithinMs?: number;
   /**
    * Whether devices may still be reached, asked at each ping: once it says no (the decision hook
    * or hosted features went off, or sign-in through the front did), every connection ends.
@@ -152,6 +166,16 @@ const refused = (status: 401 | 403 | 503, message: string): DeviceAdmission => (
   message,
 });
 
+const summary = ({ device }: { device: OnlineDevice }): DeviceSummary => ({
+  deviceId: device.deviceId,
+  owner: device.owner.id,
+  workspace: device.workspace,
+  platform: device.hello.platform,
+  capabilities: device.hello.capabilities,
+  folders: device.hello.folders,
+  since: device.since,
+});
+
 export const makeDevices = (options: DevicesOptions = {}) => {
   const now = options.now ?? Date.now;
   const pingEveryMs = options.pingEveryMs ?? DEVICE_PING_EVERY_MS;
@@ -163,7 +187,25 @@ export const makeDevices = (options: DevicesOptions = {}) => {
   });
   const personDials = new Map<string, number[]>();
   const allowed = options.allowed ?? Effect.succeed(true);
-  const online = new Map<string, { device: OnlineDevice; close: (why: string) => void }>();
+  const renewAfterMs = options.renewAfterMs ?? DEVICE_RENEW_AFTER_MS;
+  const backWithinMs = options.backWithinMs ?? DEVICE_BACK_WITHIN_MS;
+  interface Connection {
+    readonly device: OnlineDevice;
+    readonly close: (why: string) => void;
+    requests: number;
+    usedApps: boolean;
+  }
+  const online = new Map<string, Connection>();
+  const connectionOf = (device: OnlineDevice): Connection | undefined => {
+    const connection = online.get(keyOf(device.deviceId, device.workspace));
+    return connection?.device === device ? connection : undefined;
+  };
+  const counted = <A, E, R>(connection: Connection, request: Effect.Effect<A, E, R>) =>
+    Effect.suspend(() => {
+      connection.requests += 1;
+      return request.pipe(Effect.ensuring(Effect.sync(() => void (connection.requests -= 1))));
+    });
+  const leftOf = (device: OnlineDevice) => device.since + connectionMostMs - now();
   const record = (event: Parameters<EventSinkShape["record"]>[0]) =>
     options.sink === undefined ? Effect.void : options.sink.record(event);
 
@@ -260,7 +302,7 @@ export const makeDevices = (options: DevicesOptions = {}) => {
           since: now(),
           client,
         };
-        const entry = { device, close: end };
+        const entry: Connection = { device, close: end, requests: 0, usedApps: false };
         online.set(key, entry);
         yield* record({
           type: "device.connected",
@@ -299,16 +341,6 @@ export const makeDevices = (options: DevicesOptions = {}) => {
       }),
     );
 
-  const summary = ({ device }: { device: OnlineDevice }): DeviceSummary => ({
-    deviceId: device.deviceId,
-    owner: device.owner.id,
-    workspace: device.workspace,
-    platform: device.hello.platform,
-    capabilities: device.hello.capabilities,
-    folders: device.hello.folders,
-    since: device.since,
-  });
-
   return {
     /**
      * Checks a dial the front sent: the device it names is the key the front registered to this
@@ -335,11 +367,74 @@ export const makeDevices = (options: DevicesOptions = {}) => {
       const entry = online.get(keyOf(deviceId, workspace));
       return entry !== undefined && entry.device.owner.id === owner ? entry.device : undefined;
     },
+    /**
+     * Runs a request of `device`'s, so its connection isn't renewed under it. One that used an app
+     * isn't renewed at all, since the device lets its apps go with the connection.
+     */
+    during: <A, E, R>(
+      device: OnlineDevice,
+      kind: "exec" | "read" | "list" | "app",
+      request: Effect.Effect<A, E, R>,
+    ): Effect.Effect<A, E, R> =>
+      Effect.suspend(() => {
+        const connection = connectionOf(device);
+        if (connection === undefined) return request;
+        if (kind === "app") connection.usedApps = true;
+        return counted(connection, request);
+      }),
+    /**
+     * Calls `run` with `device` on a connection for a request of `ms`, how long that connection still
+     * lasts, and whether an app was used on it. It counts as in use from the moment it is chosen. One that ends before then is ended now, while nothing uses it: the device dials again with a
+     * fresh token, which the front checks as at any dial. In use, it stays as it is. Undefined when
+     * the device isn't connected, or doesn't come back in time.
+     */
+    lasting: <A, E, R>(
+      device: OnlineDevice,
+      ms: number,
+      run: (on: LastingConnection | undefined) => Effect.Effect<A, E, R>,
+    ): Effect.Effect<A, E, R> =>
+      Effect.gen(function* () {
+        const on = (connection: Connection) =>
+          counted(
+            connection,
+            run({
+              device: connection.device,
+              leftMs: leftOf(connection.device),
+              usedApps: connection.usedApps,
+            }),
+          );
+        const connection = connectionOf(device);
+        if (connection !== undefined) {
+          const holds = leftOf(device) >= Math.min(ms, connectionMostMs - renewAfterMs);
+          if (holds || connection.requests > 0 || connection.usedApps) return yield* on(connection);
+          connection.close("a request needs it for longer than it had left; it dials again");
+        }
+        const key = keyOf(device.deviceId, device.workspace);
+        const back = Effect.gen(function* () {
+          for (;;) {
+            const next = online.get(key);
+            if (
+              next !== undefined &&
+              next.device !== device &&
+              next.device.owner.id === device.owner.id
+            )
+              return next;
+            yield* Effect.sleep(Duration.millis(50));
+          }
+        });
+        const next = yield* back.pipe(Effect.timeoutOption(Duration.millis(backWithinMs)));
+        return yield* Option.isNone(next) ? run(undefined) : on(next.value);
+      }),
     /** `owner`'s devices dialled in now that know requests under a standing permission. */
     standingOf: (owner: string): ReadonlyArray<OnlineDevice> =>
       [...online.values()]
         .map((entry) => entry.device)
         .filter((device) => device.owner.id === owner && device.hello.standing === true),
+    /** `owner`'s devices dialled in now that take requests from any thread that works for them. */
+    anyThreadOf: (owner: string): ReadonlyArray<OnlineDevice> =>
+      [...online.values()]
+        .map((entry) => entry.device)
+        .filter((device) => device.owner.id === owner && device.hello.anyThread === true),
     /** Ends every connection, as hosted features turning off or the server stopping does. */
     closeAll: (why: string) => {
       for (const entry of online.values()) entry.close(why);

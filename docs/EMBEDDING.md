@@ -202,6 +202,19 @@ What to rely on:
 
 ### Routines
 
+With hosted features on and both an outside scheduler and a decision hook, the server checks each
+automatic run on a machine that names someone. It POSTs
+`{ "routineStart": { "threadId": "orc", "person": "ada" } }` to the decision hook with
+its usual bearer token. The thread is the workspace's orchestrator. The person is the
+machine's person if it has one, otherwise its owner. The host checks access in the
+workspace identified by the token. Reply with HTTP 200 and just `{ "mayRun": true }`
+or `{ "mayRun": false }`. A refusal appears in the routine's history. A missing or
+unreadable answer leaves the run due. The server asks again about once a minute for up
+to ten minutes, then records a failure if it still has no answer. It checks before waking a stopped
+machine and again at dispatch, including release of an automatic run's held brief.
+Run now, machines without an owner, and installations without either endpoint keep
+their existing behaviour.
+
 The server also tells the scheduler which routines it has, so a deployment can list them while the
 server is stopped, and can start it when a routine's event comes instead of every few minutes:
 
@@ -417,7 +430,15 @@ A headless server (`GRAM_HEADLESS=1`) keeps the network tier: PR badges and chec
 - The server serves a socket at `github-relay/gh.sock` in its data folder and points `gh` at it (`GH_CONFIG_DIR`, with `http_unix_socket`). `gh` is given a placeholder `GH_TOKEN`, which is never sent on.
 - Each request goes to `<url>/api<path>`, `<url>/uploads<path>` or `<url>/codeload<path>`, by the host `gh` asked for, with `Authorization: Bearer <token>` (the token file, when one is named, is read on every call) and `x-gram-upstream-host`. A redirect is handed back to `gh` as it came.
 - A call made for one thread (`merge_when_ready`'s merge, `set_auto_merge`) carries `x-gram-thread: <threadId>`, so the route can act for that thread's person and check what it may do. Every call names one: the relay answers a call that names none with a `403` of its own and sends nothing on.
+- A read (a `GET`, or GraphQL that names no mutation) carries `x-gram-can-wait: 1`, and over TLS also offers `x-gram-can-wait` as a protocol (ALPN) after `http/1.1`. A front that holds calls for a sleeping deployment may drop such a call instead of waking it: Gram reads again by itself. What changes something carries neither, nor do the reads a merge begins with and those of a run an agent waits on (`run_monitor`).
 - The route answers as GitHub would: `gh` reads the answer as GitHub's.
+- **A merge that wasn't made.** While Gram can't tell whether a merge went through, it launches no other merge into that base. A route that sent GitHub no merge answers `mergePullRequest` with a 4xx or 5xx status whose JSON body says so in `code`, beside `message`. What GitHub answered goes on in GitHub's own words, without a `code`. Of those Gram knows a short list that comes before any merge: not mergeable, a draft, a moved head, required checks or reviews missing, no permission. It then reads the pull request again, and the base is free only while that is still open at the same commit. Everything else stays unknown, "Merge already in progress" and a plain 4xx included.
+
+  | `code`                     | Means                                         | What Gram does                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+  | -------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `merge_not_made`           | The host refused, and sent GitHub nothing     | Tells the thread why, and tries again once the head moves                                                                                                                                                                                                                                                                                                                                                                                             |
+  | `merge_waits_for_approval` | A person was asked to approve this very merge | Keeps it armed and sends the same merge again after 2 minutes, then ever later up to every 10, for a day. A 5xx or a lost answer in between is tried again too, up to ten in a row, and while one of those may have merged the base stays held. A read of GitHub that fails, before the merge is sent, neither holds the base nor ends the wait. The route must find the same question then, not ask anew, and let the merge through once after a yes |
+
 - Adding a repository (`projects.clone`) is made for no thread, so it asks GitHub nothing: the origin is filed, and the route answers for the repository when the first thread's machine clones it.
 
 The route is refused on a server that runs work itself, which would hand its agents the same `gh`, and a route that is given and can't be used stops the server at start.
@@ -568,7 +589,7 @@ provider's own id for it; `isolation` is how strongly it is kept from other mach
 it already has (by machine name or a worker's thread id), `{shared: true}` packs it onto any of
 its shared machines with room ([several workers on one machine](#several-workers-on-one-machine)),
 and `{own: false}` keeps the worker on the orchestrator's machine. Left out, the workspace's
-default applies, which unset is the orchestrator's machine. `reason` says in a sentence why the
+default applies. Workers share a hosted worker machine unless a saved choice or policy says otherwise. `reason` says in a sentence why the
 work needs that machine; the worker keeps it with the machine, how it was packed and what was
 named as `spawnedBy.placement`, and `list_workers` gives it on the worker's row. This is the one path by which an agent, not a person's own request, starts a
 host, so the provider holds it to what the person and their organisation allow:
@@ -644,6 +665,15 @@ machine (`orchestration/heavy-turns.ts`; on an 8 GiB machine one step added 1.5 
 2.2 GiB three resting workers took), two while it holds `xlarge`, and one whatever its size for an
 hour after its host reports a memory kill (`orchestration/memory-kills.ts`).
 
+- A worker on its orchestrator's own hosted machine (`onDemand` `personal` or `thread`) takes turns
+  the same way, in one line per machine. That machine's size is fixed, so the provider is asked
+  nothing: the answer is `turn`, or `released` once given back. The holder's title is told only to
+  a worker of the same orchestrator. A machine somebody joined, or this computer, has no turns.
+- `start_job` with `heavy: true` takes a turn that lasts as long as its command: it is given back
+  when the job exits, is lost or fails to start, and after 120 minutes at the latest. While another
+  worker holds the turn it starts nothing and answers `queued`; once told its turn came, the worker
+  has five minutes to call again before the turn passes on. One heavy job per worker at a time. A
+  worker on a machine without turns just runs the job.
 - An ask past that answers `queued`, with who holds the room, until when, and `askAgainAt`, and
   asks the provider nothing. The waiting worker gets a wake of its own at `askAgainAt`, which
   outlives a restart of the server, telling it to ask again; the line itself is kept in memory, so
@@ -754,12 +784,14 @@ a minute, and a reviewer placed beside its author can read the author's worktree
 | `{shared: true, …}`                   | Any of the orchestrator's shared machines with room and the same picks; with none, a new shared machine. |
 | `{shareWith: <thread id or machine>}` | The machine named.                                                                                       |
 | `{own: false}`                        | The orchestrator's own machine, whatever the default says.                                               |
-| left out                              | The workspace's default (`workerPacking`): `orchestrator` unless the user set `shared` or `own`.         |
+| left out                              | The workspace's saved `workerPacking` or the provider's default, falling back to `shared`.               |
 
-- **Opt-in.** No worker goes on a machine another worker is on unless its spawn says so
-  (`shareWith`, `shared`) or the workspace's `workerPacking` does. A workspace that sets nothing
-  behaves exactly as before. With `shared` or `own` set and no provider offering machines, a spawn
-  with no `sandbox` runs on the orchestrator's machine as before.
+- **Default placement.** Together shares a hosted worker machine. One each starts a separate
+  machine for each worker. The provider's rules take precedence, including a requirement for
+  dedicated machines. Saved choices stay in the charter, including `own` and `orchestrator`.
+  Without a provider, a spawn naming no place runs on the orchestrator's machine. Older clients
+  stored the orchestrator option as an absent choice, so it follows the new default.
+  Saved `workersPerMachine` and `heavySteps` values still apply within provider limits.
 - **One decision.** Every way a worker comes to a workers' machine goes through one decision
   (`orchestration/worker-placement.ts`): each form of `sandbox`, `spawn_worker`'s `machine` naming
   such a machine, the making of the worker's folder there (so a held brief started later or a
@@ -1086,9 +1118,9 @@ to execution in the worktree. Setup preparation and artifact storage live with t
 
 ## Memory updates on a headless server
 
-A headless server runs memory updates as the desktop app does, from the same Settings, with Review
-as the default and automatic runs once enough time has passed and enough has happened. What differs is where the
-agent runs:
+A headless server runs memory updates as the desktop app does, from the same Settings: a new
+workspace updates when asked and in Auto, and automatic runs, once turned on, wait until enough time
+has passed and enough has happened. What differs is where the agent runs:
 
 - **Its session goes on the workspace's orchestrator's machine.** The memory update's folder (its
   snapshot of memory and transcripts, and the candidate it writes) stays in this server's data
@@ -1103,11 +1135,24 @@ agent runs:
   headless server refuses one and asks for a Claude Code model.
 - **Whose machine.** The orchestrator's machine's owner may read the workspace, and a memory update
   reads only threads everyone who sees the workspace may (`readableBy`), so nothing reaches a
-  machine whose owner couldn't read it. An automatic run is made for that owner: their machine's
-  models decide whether it can start, and its session waits for a stopped machine as any thread's
-  session there does. With
-  no orchestrator on a machine yet, a manual start is refused and an automatic one waits, keeping
-  its count.
+  machine whose owner couldn't read it. An automatic run is made for that owner, and checks
+  its model against the list this server offers them, which may be the one their machine last
+  reported. It waits while the orchestrator's machine is off, and never starts it: a machine that
+  goes off as the update starts, or before a restarted server sends its prompt, fails the update.
+  One asked for by hand waits for a stopped machine as any thread's session there does, except on a
+  Claude model family (`sonnet`) while the server has no model list from that machine: that is
+  refused, and an exact model or `default` waits. With no orchestrator on a machine yet, a manual start is refused and an automatic one waits, keeping
+  its count. So it is where the machine is online and says Claude Code isn't signed in or installed
+  there: the refusal, or the status line, says what to do.
+- **Signed in as that machine's other sessions.** Where the machine's Claude Code runs on its
+  operator's key (`GRAM_HOST_CLAUDE_KEY_AUTH=1` on a provisioned machine), start its host with
+  `GRAM_HOST_CLAUDE_KEY_HELPER` too, the command that prints the key, and with
+  `ANTHROPIC_BASE_URL` where the model's API is elsewhere. A memory update loads no settings file,
+  so it is given those two and nothing else, from the host's own start: what a session writes in
+  Claude's settings later doesn't change it. Without the helper it isn't signed in. The command
+  goes on Claude Code's command line, which any process there can read, so name where the key is
+  and never the key. Such an update that fails says what kind of failure it was, without Claude
+  Code's own words.
 - **The server needs `/usr/bin/python3`**, as the desktop app does, for the helper that reads and
   writes the memory update's files through directory handles. The control-plane image has it.
 
@@ -1237,7 +1282,7 @@ POST /embed/v1/conversation-files
 A platform whose model gateway caps what a thread may spend answers a call past the cap with **HTTP 402 Payment Required**, its reason in the error's message. Claude Code and Codex print a 402's message as it is and don't retry it; a 403 they read as a refused sign-in. Gram reads any 402 from the model API as a spend cap (`isSpendCap`: kind `costGuard`, `httpStatus` 402, not retryable):
 
 - **The thread** says "Spend cap reached", then the platform's own words, with the CLI's wrapping (`API Error: 402`, `unexpected status 402 …, url: …`) taken off. Nothing offers a retry or a sign-in.
-- **Where it is raised.** `GRAM_SPEND_CAP_URL` is an http(s) URL with `$threadId` for the thread's id. Given, the error carries it as `action: { label: "Raise cap", url }`, which the transcript, the Work list and the Inbox offer, and the thread puts one `action` item on its Waiting on you, which reaches the platform as an ask like any other (see Waiting on you as asks). A later refusal updates that item rather than adding one, and the thread's next completed turn settles it.
+- **Where it is raised.** `GRAM_SPEND_CAP_URL` is an http(s) URL with `$threadId` for the thread's id. Given, the error carries it as `action: { label: "Raise cap", url }`, which the transcript, the Work list and the Inbox offer, and the thread puts one `action` item on its Waiting on you, which reaches the platform as an ask like any other (see Waiting on you as asks). A later refusal updates that item rather than adding one, and the thread's next completed turn settles it. One the user settled isn't raised again by a refusal in the same words: their Done or Dismiss wakes the thread once, which carries on where the cap was raised, and otherwise stays stopped and says so.
 - **The orchestrator** reads "paused at spend cap" in its ledger and digests, never an error kind and status.
 - On the host protocol it is the `costGuard` kind every release already takes, so joined machines of older releases carry it as a spending limit.
 
@@ -1398,17 +1443,26 @@ right before it does:
 ```
 POST /embed/v1/thread-writers
 { "person": "user-7", "threadId": "..." }
-{ "person": "user-7", "machineId": "..." }
+{ "person": "user-7", "machineId": "...", "startedAt": 1798333754609 }
 → 200 { "othersWrote": false }
+→ 200 { "othersWrote": true, "why": "wrote" }
+→ 200 { "othersWrote": true, "why": "untold" }
 ```
 
 - `othersWrote` is `true` when a signed-in person other than `person` wrote in the thread, answered or changed something in it, or did so in a thread that sent it words. It is also `true` whenever that can't be told: a thread the server doesn't have, one moved here or from before this was kept, a record it can't read, and text the platform passed on without saying that the person typed it (`typed`).
+- `why` tells those apart, so that a person can be told: somebody `wrote`, or it is `untold`.
 - **Text from outside doesn't count:** a comment, review or issue on GitHub, what an event routine saw, and a message from a [conversation](#conversations), unless its writer typed it at the platform (`typed`).
-- `machineId` asks it of every thread placed on a machine, archived and closed ones too, for a caller that can't tell which of them asks. It is `true` for a machine no thread is placed on, and while any thread's record here can't be read. A thread that has moved off the machine, or is no longer kept, isn't counted.
+- `machineId` asks it of every thread placed on a machine, archived and closed ones too, for a caller that can't tell which of them asks. It is `true` for a machine no thread is placed on, and while any thread's record here can't be read. The server keeps its 20 last closed threads. While all 20 were closed since `startedAt`, one more may be forgotten, so it is `true` then too. A thread that has moved off the machine isn't counted. `startedAt` (epoch ms, optional) is the platform's own record of when the machine last started with nothing running: threads closed before it are left out, since nothing of theirs can run there any more. Leave it out where that isn't certain.
 - Never counted, since the agent fetched it: files, web pages, command output, other threads it looks up, memory, skills and settings, and the charter and routines a new orchestrator starts with, even where somebody else wrote them.
 - `person` is compared exactly with the id the proxy's statement and the platform's own calls gave each writer, so another id for the same person answers `true`. Don't ask it of a subject several people write as.
 - `400` for a body that isn't one. A server that predates it answers `404`: take that, and no answer, as `true`.
 - It is this server's word, not proof. Use it to hold an agent back, never as the only thing that lets it do something.
+
+## An approval on a person's own computer
+
+An approval that only a person's own computer can allow is raised while that computer asks them: `POST /asks/answer` takes that person's no and refuses a yes. Its `ask.opened` names them in `assignees`, and has `device`: `{requestId, place, machine, name?, target?, folder?}`. `name` is what that computer calls itself, for a person with several. `place` says that the computer's app draws the ask itself where your page keeps a place for it (`DeviceAskPlace`, [Embedded web app](EMBEDDED_WEB_APP.md)). `target` is the command, path or apps as this server has them. They are not in `command`, so a receiver that doesn't know `device` never offers a yes to them.
+
+`POST /asks/answer` also takes `deviceGrant`, the note a desktop app signed for an answer given on that computer. It is read where the answer goes to an orchestrator as the person's message, and checked as a typed message's is.
 
 ## Settings supplied from outside
 

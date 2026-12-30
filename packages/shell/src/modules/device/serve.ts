@@ -9,7 +9,7 @@ import * as Stream from "effect/Stream";
 import * as NetAddress from "effect/net/NetAddress";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
-import type * as Socket from "effect/socket/Socket";
+import * as Socket from "effect/socket/Socket";
 import * as SocketServer from "effect/socket/SocketServer";
 import type { DeviceGate } from "./gate.ts";
 
@@ -35,6 +35,16 @@ export type DeviceServeEnd = "closed" | "no-token";
 
 /** How long a fresh token may take before the connection ends without one. */
 export const DEVICE_TOKEN_WAIT_MS = 30_000;
+
+/**
+ * How long nothing at all may come from the control plane before the device takes the connection
+ * for dead. The control plane pings every 5 s and gives a device up after 20 s of silence, but a
+ * network that goes without a word tells the device nothing. Longer than the control plane's own
+ * limit, so one that is only slow keeps its device. Measured every second, by a clock that goes on
+ * while the machine sleeps: a timer can stand still then.
+ */
+export const DEVICE_SILENT_MS = 45_000;
+const SILENCE_CHECK_MS = 1_000;
 
 const sharedToken = (token: () => Promise<string | undefined>, waitMs: number) => {
   let pending: Promise<string | undefined> | undefined;
@@ -96,6 +106,10 @@ const handlersFor = (
       "device.files.read": (payload) =>
         Effect.promise((left) => connection.gate.read(payload, left)),
       "device.app": (payload) => Effect.promise((left) => connection.gate.app(payload, left)),
+      "device.asked": ({ requestId }) =>
+        Effect.promise((left) => connection.gate.asked(requestId, left)).pipe(
+          Effect.map((asking) => ({ asking })),
+        ),
       "device.cancel": ({ requestId }) => Effect.sync(() => connection.gate.cancel(requestId)),
       "device.token": () =>
         Effect.promise(freshToken).pipe(
@@ -109,15 +123,44 @@ const handlersFor = (
   );
 };
 
+const socketEndingOnSilence = (
+  socket: Socket.Socket,
+  elapsed: () => number,
+  silent: Effect.Effect<unknown>,
+  opened: Effect.Effect<void>,
+): Socket.Socket => {
+  const silence = Effect.gen(function* () {
+    const from = elapsed();
+    while (elapsed() - from < DEVICE_SILENT_MS) yield* Effect.sleep(SILENCE_CHECK_MS);
+    yield* silent;
+    return yield* Effect.never;
+  });
+  return Socket.make({
+    reader: socket.reader.pipe(
+      Effect.tap(() => opened),
+      Effect.map((reader) => ({ ...reader, pull: Effect.raceFirst(reader.pull, silence) })),
+    ),
+    writer: socket.writer,
+  });
+};
+
 /**
- * Serves until the other end closes the socket or the device can't renew its token. Interrupted,
- * it stops every ask and command under way.
+ * Serves until the connection ends, in whatever way, or the device can't renew its token. The RPC
+ * server takes only a close for an end: a refused dial, a reset or a cut is a defect to it, which
+ * `Effect.ignore` lets through. Interrupted, it stops every ask and command under way.
  */
 export const serveDevice = (
   socket: Socket.Socket,
   connection: DeviceConnection,
-  options: { readonly tokenWaitMs?: number } = {},
+  options: {
+    readonly tokenWaitMs?: number;
+    /** A clock that only goes forward, and goes on while the machine sleeps. */
+    readonly elapsed?: () => number;
+    /** The dial was taken: the connection is open. */
+    readonly onOpen?: () => void;
+  } = {},
 ): Effect.Effect<DeviceServeEnd> => {
+  const elapsed = options.elapsed ?? (() => performance.now());
   let stopped = false;
   const stopAll = Effect.sync(() => {
     if (stopped) return;
@@ -129,8 +172,15 @@ export const serveDevice = (
     const oneConnection = Layer.succeed(SocketServer.SocketServer, {
       address: NetAddress.unixPathAddress("device-stream"),
       run: (handler) =>
-        handler(socket).pipe(
-          Effect.ignore,
+        handler(
+          socketEndingOnSilence(
+            socket,
+            elapsed,
+            Deferred.succeed(end, "closed"),
+            Effect.sync(() => options.onOpen?.()),
+          ),
+        ).pipe(
+          Effect.exit,
           Effect.andThen(Deferred.succeed(end, "closed")),
           Effect.andThen(Effect.never),
         ),

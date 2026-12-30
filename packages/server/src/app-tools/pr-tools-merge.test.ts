@@ -1,8 +1,14 @@
 // merge_when_ready: arming, holds, policy and what invalidates an armed merge.
 import { describe, expect, it } from "@effect/vitest";
-import { initialBabysitState, type ThreadNotFound, type NotFound } from "@gram/contracts";
+import {
+  initialBabysitState,
+  type ThreadId,
+  type ThreadNotFound,
+  type NotFound,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { mergeWorld } from "../git/test-merge-world.ts";
 import { MergeWhenReady } from "../git/merge-when-ready.ts";
 import { hasGit, run } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -18,7 +24,7 @@ import {
   withServer,
 } from "../orchestration/test-harness.ts";
 import { cloneIdentityOf } from "../host/repos.ts";
-import { AppToolRegistry } from "./registry.ts";
+import { AppToolRegistry, type AppToolRegistryShape } from "./registry.ts";
 import {
   ready,
   armedWorkerBadge,
@@ -26,6 +32,25 @@ import {
   otherRecoveryRoot,
   otherRepoProject,
 } from "./pr-tools-kit.ts";
+
+const recovery = mergeWorld((world) =>
+  Effect.gen(function* () {
+    const { root, worker, input } = yield* approvedRecovery(world);
+    return {
+      root: {
+        thread: root.thread,
+        workspaceId: root.workspaceId,
+        project: root.project,
+        session: undefined,
+      },
+      worker: { thread: worker.thread },
+      input,
+    };
+  }),
+);
+
+const releaseTool = (registry: AppToolRegistryShape, id: ThreadId) =>
+  registry.forTransport(id, "orchestrator").find((t) => t.descriptor.name === "merge_when_ready")!;
 
 describe("merge_when_ready", () => {
   // A change only to the call (its input or its caller) leaves the thread as it was, so those share
@@ -46,14 +71,20 @@ describe("merge_when_ready", () => {
   ] as const) {
     it.effect.skipIf(!hasGit)(`invalidates approved recovery after ${changes.join(", ")}`, () =>
       Effect.gen(function* () {
-        const world = yield* makeWorld;
+        // Spawning a sibling needs the original live session. Opening another root may create
+        // worktrees, so keep those scenarios on their own writable checkout too.
+        const fresh = ["sibling", "different root", "workspace", "autonomy"].includes(changes[0]);
+        const snapshot = fresh ? undefined : yield* recovery;
+        const world = snapshot?.world ?? (yield* makeWorld);
         yield* withServer(
           world,
           Effect.gen(function* () {
             const store = yield* ThreadStore;
             const runtimes = yield* ThreadRuntimes;
             const registry = yield* AppToolRegistry;
-            const { root, worker, merge: rootMerge, input } = yield* approvedRecovery(world);
+            const { root, worker, input } = snapshot?.data ?? (yield* approvedRecovery(world));
+            const rootMerge = releaseTool(registry, root.thread.id);
+            expect(yield* rootMerge.delegatedAtFullAutonomy!(input)).toBe(true);
             for (const change of changes) {
               let merge = rootMerge;
               let callerId = root.thread.id;
@@ -63,10 +94,14 @@ describe("merge_when_ready", () => {
               if (change === "repo") changedInput = { ...input, pr: "foreign/app#12" };
               if (change === "scope") changedInput = { ...input, after: ["acme/app#13"] };
               if (change === "worker" || change === "sibling") {
-                const caller =
-                  change === "worker" ? worker : yield* spawn(root.session, { feature: "sibling" });
-                if (change === "sibling") yield* completeTurn(caller.session);
-                callerId = caller.thread.id;
+                callerId = worker.thread.id;
+                if (change === "sibling") {
+                  if (root.session === undefined)
+                    throw new Error("Expected the original orchestrator");
+                  const sibling = yield* spawn(root.session, { feature: "sibling" });
+                  yield* completeTurn(sibling.session);
+                  callerId = sibling.thread.id;
+                }
                 merge = registry
                   .forTransport(callerId, "worker")
                   .find((t) => t.descriptor.name === "merge_when_ready")!;
@@ -74,9 +109,7 @@ describe("merge_when_ready", () => {
               if (change === "different root") {
                 const other = yield* otherRecoveryRoot(root.project.id);
                 callerId = other.thread.id;
-                merge = registry
-                  .forTransport(callerId, "orchestrator")
-                  .find((t) => t.descriptor.name === "merge_when_ready")!;
+                merge = releaseTool(registry, callerId);
               }
               if (change === "workspace") {
                 const other = yield* otherRecoveryRoot(root.project.id);
@@ -193,13 +226,15 @@ describe("merge_when_ready", () => {
       `approved recovery atomically refuses a ${change} race at the write`,
       () =>
         Effect.gen(function* () {
-          const world = yield* makeWorld;
+          const {
+            world,
+            data: { root, worker, input },
+          } = yield* recovery;
           yield* withServer(
             world,
             Effect.gen(function* () {
               const store = yield* ThreadStore;
               const registry = yield* AppToolRegistry;
-              const { root, worker, input } = yield* approvedRecovery(world);
               const definition = registry.definitions.find(
                 (t) => t.descriptor.name === "merge_when_ready",
               )!;
@@ -207,7 +242,7 @@ describe("merge_when_ready", () => {
               expect(
                 yield* definition.delegatedAtFullAutonomy!(root.thread.id, input, target),
               ).toBe(true);
-              const other = yield* otherRepoProject(world);
+              const other = change === "project" ? yield* otherRepoProject(world) : undefined;
               const original = store.updateThread;
               const arming = store.updateThreadDeciding;
               // Inject the change at the persistence boundary, after handler lookups and merge lock.
@@ -227,7 +262,7 @@ describe("merge_when_ready", () => {
                         ...(change === "pause"
                           ? { paused: { reason: "user" as const, at: 1 } }
                           : {}),
-                        ...(change === "project"
+                        ...(other !== undefined
                           ? {
                               workspace: {
                                 ...state.workspace,
@@ -358,15 +393,19 @@ describe("merge_when_ready", () => {
   ] as const) {
     it.effect.skipIf(!hasGit)(`approved recovery launch refuses ${change} after provider I/O`, () =>
       Effect.gen(function* () {
-        const world = yield* makeWorld;
+        const {
+          world,
+          data: { root, worker, input },
+        } = yield* recovery;
         yield* withServer(
           world,
           Effect.gen(function* () {
             const store = yield* ThreadStore;
             const gate = yield* MergeWhenReady;
-            const { root, worker, merge, input } = yield* approvedRecovery(world);
+            const merge = releaseTool(yield* AppToolRegistry, root.thread.id);
             yield* merge.run(input);
-            const other = yield* otherRepoProject(world);
+            const other =
+              change === "identity project" ? yield* otherRepoProject(world) : undefined;
             let observed = false;
             const race = Effect.gen(function* () {
               world.prHeadRead = undefined;
@@ -382,7 +421,7 @@ describe("merge_when_ready", () => {
                 );
               if (change === "identity policy")
                 yield* store.updateSettings((settings) => ({ ...settings, reviewBots: [] }));
-              if (change === "identity project")
+              if (other !== undefined)
                 yield* store.updateWorkspace(root.workspaceId, (state) => ({
                   ...state,
                   workspace: {

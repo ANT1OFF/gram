@@ -26,7 +26,6 @@ import type { LocalCheck } from "../../git/local-checks.ts";
 import { redactText } from "../../logging/redact.ts";
 import {
   accrueCost,
-  contextPct,
   featuresOf,
   groupsOf,
   ledgerOf,
@@ -237,7 +236,6 @@ export const makeLedgerWatch = (
         limits: limitUses(limits, holds, now),
       });
       const lastActivityAt = new Map(workers.map((worker) => [worker.id, worker.lastActivityAt]));
-      const ownContextPct = contextPct(ownUsage);
       return {
         now,
         outbox,
@@ -250,7 +248,7 @@ export const makeLedgerWatch = (
         agents,
         holds,
         usage: usageNotes(usageWindows(readings, agents, now)),
-        ownContextPct,
+        ownUsage,
         interfaces,
       };
     });

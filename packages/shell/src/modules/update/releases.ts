@@ -1,4 +1,5 @@
-import { fieldsOf, type ReleaseInfo } from "@gram/contracts";
+import type { ReleaseInfo } from "@gram/contracts";
+import { fieldsOf } from "@gram/contracts/untyped-fields";
 
 import { compareVersions, formatVersion, parseVersion, type Version } from "./semver.ts";
 

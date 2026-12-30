@@ -13,13 +13,7 @@ import {
   type WorkerQuestion,
   type WorkspaceId,
 } from "@gram/contracts";
-import {
-  EMBEDDING_WIRE_VERSION,
-  SinkAck,
-  type SinkBatch,
-  type SinkEvent,
-  type SinkEventType,
-} from "@gram/contracts/server";
+import type { SinkEventType } from "@gram/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -28,7 +22,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { createHash } from "node:crypto";
@@ -37,10 +30,10 @@ import { join } from "node:path";
 import { ENDPOINT_UNUSABLE, type EndpointConfig, ServerConfig } from "../config.ts";
 import { EventHub, isOwnEvent, type OwnEvent } from "../events/event-hub.ts";
 import { type StoredMessage, ThreadStore } from "../persistence/thread-store.ts";
-import { askContent } from "./ask-content.ts";
-import { postJson } from "./endpoint.ts";
+import { askContent, deviceContent } from "./ask-content.ts";
 import { messageEvent } from "./message-event.ts";
 import { backfillPage } from "./backfill-page.ts";
+import { featureCardEvent } from "./feature-card-event.ts";
 import {
   isUsersQuestion,
   workerQuestionAsk,
@@ -60,6 +53,7 @@ import { cacheExpiresAtOf } from "../orchestration/idle-compact.ts";
 import { memoryHere } from "./memory-store.ts";
 import type { OpenAsk } from "./open-asks.ts";
 import { makeWaitAsks, type SinkWaits, type WaitAskRecord } from "./wait-ask-tracker.ts";
+import { sendOutbox, type SinkSend } from "./sink-sender.ts";
 import { storeSinkReaders } from "./sink-readers.ts";
 
 /** An event as server code records it: the sink adds when, and the outbox its number. */
@@ -136,8 +130,7 @@ const pauseData = (pause: OrchestrationPause): Record<string, unknown> => ({
   ...(pause.detail === undefined ? {} : { detail: pause.detail }),
 });
 
-/** How a batch is sent where it isn't POSTed to an endpoint here: its answer, as the ack's JSON. */
-export type SinkSend = (batch: SinkBatch) => Effect.Effect<unknown, { readonly message: string }>;
+export type { SinkSend };
 
 export interface EventSinkOptions {
   readonly endpoint: EndpointConfig | SinkSend;
@@ -242,8 +235,6 @@ const IDLE_STATUSES: ReadonlySet<string> = new Set(["idle", "cold"]);
 /** The detail of the `error` a cut turn that nothing carries on leaves its thread in. */
 export const LEFT_CUT_DETAIL =
   "The turn was cut off: Gram restarted while it was running. Send a message to go on.";
-
-const decodeAck = Schema.decodeUnknownOption(SinkAck);
 
 const noteKey = (id: string, threadId?: ThreadId) =>
   threadId === undefined ? id : JSON.stringify([threadId, id]);
@@ -660,6 +651,7 @@ export const makeEventSink = (
                 ...askContent(request),
                 ...(note === undefined ? {} : { decisionId: note.decisionId }),
                 ...(note?.assignees === undefined ? {} : { assignees: note.assignees }),
+                ...deviceContent(request),
               },
             },
           ];
@@ -843,85 +835,20 @@ export const makeEventSink = (
       );
     }
 
-    const sendOnce = Effect.gen(function* () {
-      const confirmed = outbox.confirmed();
-      const held: ReadonlyArray<SinkEvent> = outbox.after(confirmed, batchSize);
-      if (held.length === 0) return "empty" as const;
-      let events = held;
-      if (options.messages !== undefined || options.batchBytes !== undefined) {
-        let bytes = 0;
-        const fits = held.findIndex(
-          (event) => (bytes += JSON.stringify(event).length) > batchBytes,
-        );
-        if (fits !== -1) events = held.slice(0, Math.max(1, fits));
-      }
-      const source = outbox.source();
-      const batch: SinkBatch = { v: EMBEDDING_WIRE_VERSION, source, events };
-      const { endpoint } = options;
-      const sent =
-        typeof endpoint === "function"
-          ? endpoint(batch)
-          : postJson(endpoint, batch, options.timeoutMs ?? 30_000);
-      const answer = yield* sent.pipe(
-        Effect.map(decodeAck),
-        Effect.catch((error) =>
-          Effect.logWarning("event sink: a batch was not delivered").pipe(
-            Effect.annotateLogs({ reason: error.message, from: events[0]!.seq }),
-            Effect.as(Option.none<SinkAck>()),
-          ),
-        ),
-      );
-      if (Option.isNone(answer)) return "failed" as const;
-      const { ack } = answer.value;
-      if (outbox.source() !== source) return "failed" as const;
-      const sentTo = events.at(-1)!.seq;
-      if (ack > sentTo) {
-        yield* Effect.logWarning("event sink: the receiver acked past what it was sent").pipe(
-          Effect.annotateLogs({ ack, sentTo }),
-        );
-        return "failed" as const;
-      }
-      if (!outbox.confirm(ack)) {
-        yield* Effect.logError("event sink: the receiver's ack can't be answered; new source").pipe(
-          Effect.annotateLogs({ ack, last: outbox.last(), confirmed }),
-        );
-        yield* newSource("all");
-        return "failed" as const;
-      }
-      return ack > confirmed ? ("sent" as const) : ("failed" as const);
-    });
-
-    yield* Effect.gen(function* () {
-      let wait = retryBase;
-      while (true) {
-        const outcome = yield* Effect.gen(function* () {
-          if (!(yield* isOn)) return "off" as const;
-          return yield* sendOnce;
-        }).pipe(
-          Effect.catchCause((cause) =>
-            Cause.hasInterruptsOnly(cause)
-              ? Effect.failCause(cause)
-              : Effect.logError("event sink: a send could not be made", cause).pipe(
-                  Effect.as("failed" as const),
-                ),
-          ),
-        );
-        if (outcome === "off") {
-          yield* Queue.take(wake).pipe(Effect.timeoutOption(recheck));
-        } else if (outcome === "sent") {
-          wait = retryBase;
-        } else if (outcome === "empty") {
-          wait = retryBase;
-          yield* Queue.take(wake).pipe(Effect.timeoutOption(recheck));
-        } else {
-          yield* Effect.sleep(wait);
-          wait = Duration.min(Duration.times(wait, 2), retryMax);
-        }
-      }
-    }).pipe(
-      Effect.catchCause((cause) => Effect.logError("event sink: the sender stopped", cause)),
-      Effect.forkScoped,
-    );
+    yield* sendOutbox({
+      outbox,
+      endpoint: options.endpoint,
+      isOn,
+      wake,
+      newSource: newSource("all"),
+      batchSize,
+      batchBytes:
+        options.messages === undefined && options.batchBytes === undefined ? undefined : batchBytes,
+      timeoutMs: options.timeoutMs ?? 30_000,
+      retryBase,
+      retryMax,
+      recheck,
+    }).pipe(Effect.forkScoped);
 
     const read = options.messages;
     if (read !== undefined) {
@@ -1039,20 +966,7 @@ export const makeEventSink = (
       featureCards: (cards) =>
         Effect.gen(function* () {
           if (!(yield* isOn)) return;
-          yield* write(
-            cards.map((card) => ({
-              type: "featureCard.upsert" as const,
-              workspaceId: card.workspaceId,
-              data: {
-                id: `${card.workspaceId}/${card.feature}`,
-                title: card.feature,
-                status: card.station,
-                version: card.version,
-                ...(card.paused === true ? { paused: true } : {}),
-                workers: card.workers.map((worker) => worker.threadId),
-              },
-            })),
-          );
+          yield* write(cards.map(featureCardEvent));
         }),
       setFeatureCardRefresh: (refresh) =>
         Effect.sync(() => {

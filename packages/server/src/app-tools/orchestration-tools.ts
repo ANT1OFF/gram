@@ -32,6 +32,7 @@ import {
   withUserAnswers,
 } from "../orchestration/user-words.ts";
 import { findUserMessages, ThreadStore } from "../persistence/thread-store.ts";
+import { ownWordsNow, type WordsSource, wordsSent } from "../persistence/words-sources.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { CheckoutService } from "../runtime/hooks.ts";
 import { selectableModels } from "../runtime/model-efforts.ts";
@@ -75,6 +76,7 @@ interface SendInput {
   readonly text: string;
   readonly mode?: DeliveryMode;
   readonly clientRequestId?: string;
+  readonly copied?: ReadonlyArray<WordsSource>;
 }
 
 type DeliveryMode = "queue" | "steer" | "interrupt";
@@ -226,7 +228,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
 
     const deliver = (
       caller: ThreadId,
-      { threadId, text, mode, clientRequestId }: SendInput,
+      { threadId, text, mode, clientRequestId, copied = [] }: SendInput,
       ownWorkerOnly = false,
       uncarded = false,
       parentRoute?: ParentRoute,
@@ -349,6 +351,11 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
             ...(feature === undefined ? {} : { feature }),
             mode: asked,
           },
+          ...wordsSent(
+            caller,
+            copied,
+            delegated ? (yield* ownWordsNow(store, caller)).ownWords[0] : undefined,
+          ),
         };
         yield* resolveSendTarget(threadId);
         if (parentRoute !== undefined) yield* checkParentRoute(caller, parentRoute);
@@ -440,7 +447,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
       ids: ReadonlyArray<string> | undefined,
     ) =>
       Effect.gen(function* () {
-        if (ids === undefined) return text;
+        if (ids === undefined) return { text, copied: [] };
         if (orchestration === undefined) {
           return yield* new AppToolError({
             tool,
@@ -448,7 +455,8 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
               "`userAnswers` attaches the user's answers to an orchestrator's workers' questions; this thread has none. Leave it out.",
           });
         }
-        return withUserAnswers(text, yield* orchestration.userAnswers(caller, tool, ids));
+        const { answers, copied } = yield* orchestration.userAnswers(caller, tool, ids);
+        return { text: withUserAnswers(text, answers), copied };
       });
 
     const sendMessage = defineAppTool({
@@ -475,26 +483,24 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
       resolve: (caller, { userMessages, userAnswers, ...input }) =>
         Effect.gen(function* () {
           const target = yield* resolveSendTarget(input.threadId);
-          const text = yield* attachUserWords(
-            store,
-            "send_message",
-            caller,
-            yield* attachUserAnswers("send_message", caller, input.text, userAnswers),
-            userMessages,
-          );
-          return { ...input, text, targetTitle: target.title };
+          const tool = "send_message";
+          const answered = yield* attachUserAnswers(tool, caller, input.text, userAnswers);
+          const said = yield* attachUserWords(store, tool, caller, answered.text, userMessages);
+          const copied = [...answered.copied, ...said.copied];
+          return { ...input, text: said.text, copied, targetTitle: target.title };
         }),
       needsApproval: (caller, _input, target) => sendNeedsApproval(caller, target),
       describe: (_caller, { targetTitle, text, mode }) =>
         Effect.succeed(
           `Send to “${targetTitle}”${mode === undefined || mode === "queue" ? "" : ` (${mode})`}: ${truncate(text, CARD_TEXT_CAP)}`,
         ),
-      handle: (caller, { threadId, text, mode, clientRequestId }, { carded }) =>
+      handle: (caller, { threadId, text, copied, mode, clientRequestId }, { carded }) =>
         deliver(
           caller,
           {
             threadId,
             text,
+            copied,
             ...(mode === undefined ? {} : { mode }),
             ...(clientRequestId === undefined ? {} : { clientRequestId }),
           },

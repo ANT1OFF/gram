@@ -95,7 +95,7 @@ export function createWaitsMock(world: MockWorld) {
           }
         : {};
     const after: WaitItem = undo
-      ? open
+      ? { ...open, reopened: (open.reopened ?? 0) + 1 }
       : waitIsOpen(before)
         ? { ...before, resolvedAt: Date.now(), resolvedBy: "user", ...dismissed }
         : before;

@@ -7,6 +7,7 @@ import * as Deferred from "effect/Deferred";
 import {
   type Runtime,
   BUSY,
+  WORK_STATUSES,
   statusEvent,
   UNAVAILABLE_LOG_CHARS,
   withDataPart,
@@ -24,7 +25,6 @@ import { recallSplits } from "./reply-splits.ts";
 import type { SystemDeliveryFailure } from "./system-delivery.ts";
 import type {
   AgentEvent,
-  AgentStatus,
   AgentUnavailable,
   TurnId,
   ThreadStatus,
@@ -89,6 +89,8 @@ export interface TurnLifecycleDeps {
   readonly stampTurnEnd: FeedWriter["stampTurnEnd"];
   readonly setRetrying: (rt: Runtime, retrying: boolean, detail?: string) => Effect.Effect<void>;
   readonly clearPendingRequests: (rt: Runtime, reason: string) => Effect.Effect<void>;
+  /** Looks at the deliveries that wait, as the thread starts running (`makeKeepLooking`). */
+  readonly keepLooking: (rt: Runtime) => Effect.Effect<void>;
   /**
    * The name of the joined machine the thread runs on, while it is offline or said that it is about
    * to stop: a failure then is the machine's (`Thread.machineIncident`). Absent where there are no
@@ -102,8 +104,6 @@ export interface TurnLifecycleDeps {
    */
   readonly outward: Pick<OutwardTurnsShape, "begin" | "end">;
 }
-
-const WORK_STATUSES: ReadonlySet<AgentStatus> = new Set<AgentStatus>(["running", "compacting"]);
 
 /** Status, turns and failures, which every other part of `ThreadRuntimes` reports through. */
 export const makeTurnLifecycle = ({
@@ -127,6 +127,7 @@ export const makeTurnLifecycle = ({
   stampTurnEnd,
   setRetrying,
   clearPendingRequests,
+  keepLooking,
   awayMachine,
   restoreGate,
   outward,
@@ -189,8 +190,10 @@ export const makeTurnLifecycle = ({
 
   const setStatus = (rt: Runtime, status: ThreadStatus, detail?: string, force = false) =>
     Effect.gen(function* () {
-      if (rt.status === status && detail === undefined && !force) return;
+      const same = rt.status === status;
       rt.status = status;
+      if (status === "running") yield* keepLooking(rt);
+      if (same && detail === undefined && !force) return;
       const endedCompaction = status !== "running" ? rt.compaction : undefined;
       if (status !== "running") rt.compaction = undefined;
       if (status === "ended" || (status === "error" && rt.session === undefined)) {
@@ -281,7 +284,7 @@ export const makeTurnLifecycle = ({
         .updateThread(rt.threadId, (current) => withError(current, error, at, lost, away))
         .pipe(Effect.orDie);
       yield* publishUpsert(next);
-      yield* followSpendCap(waits, rt.threadId, thread.value.lastError, next.lastError, at);
+      yield* followSpendCap(waits, store, rt.threadId, thread.value.lastError, next.lastError, at);
       return next.lastError;
     });
 

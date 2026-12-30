@@ -48,6 +48,8 @@ const FROZEN: Readonly<Record<string, string>> = {
   "0032_side_chats": "d22be4722652b578e2133940e28d5620a56e768a34ea7efdbbf0551323185491",
   "0033_side_answers": "4447ee589cc34e7f7c93c976da6a1d0a8de91630afa8df344636c00f3186ccfd",
   "0034_thread_words": "0cfe056cdf6c93f95b79cc8550a68c9894afd3ceed9cdaa14c6b465cb8bf792e",
+  "0035_words_sources": "78c67de7b3050300242eded2cd27bdcc7710c74d0e07606c9e678308f1dca793",
+  "0036_own_stages": "dd49fa1f5b9cc2fd236c2c8bb3dc914d4793395efe43823816002580a757515c",
 };
 
 const FIX =

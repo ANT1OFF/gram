@@ -830,6 +830,7 @@ describe("GramRpcs", () => {
         "app.openExternal",
         "app.launchChecks",
         "events.subscribe",
+        "events.subscribeInParts",
       ]),
     );
   });

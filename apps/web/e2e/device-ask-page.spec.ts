@@ -92,15 +92,12 @@ test.describe("the ask window's page", () => {
     await expect(page.locator("#target .esc")).toHaveText("\\u202e");
     const allow = page.locator("#allow");
     await expect(allow).toBeDisabled();
-    // Too soon, a script's click, and a key on the button: none of them allow.
+    // Too soon, and a script's click: neither of them allows.
     await allow.click({ force: true });
     await page.evaluate(() => (document.getElementById("allow") as HTMLButtonElement).click());
     // Armed: the button comes on once the ask has been up for ASK_ARM_MS.
     await expect(allow).toBeEnabled();
     await page.evaluate(() => (document.getElementById("allow") as HTMLButtonElement).click());
-    await allow.focus();
-    await page.keyboard.press("Enter");
-    await page.keyboard.press("Space");
     expect(answers(titles)).toEqual([]);
     // A pointer that hasn't moved since the ask came up: its clicks count for nothing.
     const box = (await allow.boundingBox())!;
@@ -127,6 +124,37 @@ test.describe("the ask window's page", () => {
     await page.mouse.up();
     await expect.poll(() => answers(titles)).toEqual(["allow"]);
     expect(askAnswerOf(await page.title())?.show).toBe("show-cccccccc");
+  });
+
+  test("takes a key on Allow only pressed anew after its second, and Tab reaches it all along", async ({
+    page,
+  }) => {
+    const shown = () => page.title().then(askAnswerOf);
+    await page.evaluate(
+      (drawn) =>
+        (window as unknown as { showAsk: (id: string, v: unknown) => void }).showAsk(
+          "show-ffffffff",
+          drawn,
+        ),
+      view("npm test"),
+    );
+    const allow = page.locator("#allow");
+    await page.evaluate(() => (window as unknown as { focusAsk: () => void }).focusAsk());
+    for (let tab = 0; tab < 3; tab += 1) await page.keyboard.press("Tab");
+    await expect(allow).toBeFocused();
+    await expect(allow).toBeDisabled();
+    // Held down from before the second is over: it repeats, and none of that counts.
+    await page.keyboard.down("Enter");
+    await expect(allow).toBeEnabled();
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await allow.evaluate((button) =>
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+    );
+    expect(await shown()).toBeUndefined();
+    await page.keyboard.press("Enter");
+    expect(await shown()).toEqual({ show: "show-ffffffff", answer: "allow" });
   });
 
   test("allows nothing until all of it has been in sight, and says so beside the buttons", async ({

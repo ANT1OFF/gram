@@ -81,6 +81,8 @@ export const ownedRuntimes = (
       Effect.andThen(admitOrAbsent(threadId), runtimes.editQueued(threadId, ...rest)),
     removeQueued: (threadId, ...rest) =>
       Effect.andThen(admitOrAbsent(threadId), runtimes.removeQueued(threadId, ...rest)),
+    withdrawUnsent: (threadId, ...rest) =>
+      Effect.andThen(admitOrAbsent(threadId), runtimes.withdrawUnsent(threadId, ...rest)),
     markCompleted: (threadId, ...rest) =>
       Effect.andThen(admitOrAbsent(threadId), runtimes.markCompleted(threadId, ...rest)),
     interrupt: (threadId, options) =>

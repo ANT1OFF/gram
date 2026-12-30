@@ -109,6 +109,17 @@ const closeIn = (rt: Runtime, messageId: MessageId) => {
   (rt.turn.closed ??= new Set()).add(messageId);
 };
 
+const reservePlacesAboveSteers = (
+  messages: ReadonlyArray<GramUIMessage>,
+  open: Runtime["open"],
+) => {
+  const lastSteer = messages.findLastIndex((message) => message.metadata?.delivery !== undefined);
+  return messages.flatMap((message, index): GramUIMessage[] => {
+    if (!open.has(MessageId.make(message.id))) return [message];
+    return index < lastSteer ? [{ id: message.id, role: message.role, parts: [] }] : [];
+  });
+};
+
 export const makeFeedWriter = ({
   store,
   hub,
@@ -474,6 +485,7 @@ export const makeFeedWriter = ({
         for (const inFlight of rt.open.values()) {
           if (!inFlight.finished && !inFlight.nested) {
             yield* appendChunkLocked(rt, inFlight.messageId, { type: "finish" });
+            rt.toolTimes.delete(inFlight.messageId);
           }
           yield* persistClosed(rt, inFlight);
           inFlight.unsaved = false;
@@ -661,7 +673,7 @@ export const makeFeedMethods = ({
                 : undefined;
             const messages = since ?? recent!.messages;
             return {
-              messages: messages.filter((m) => !rt.open.has(MessageId.make(m.id))),
+              messages: reservePlacesAboveSteers(messages, rt.open),
               ...(since === undefined ? {} : { resumed: true }),
               ...(recent?.earlier === true ? { earlier: true } : {}),
               inFlight: [...rt.open.values()]

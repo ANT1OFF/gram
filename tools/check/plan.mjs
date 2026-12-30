@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { affected, workspaces } from "./affected.mjs";
+import { webReferences, focusedFiles, prParts } from "./focus.mjs";
 import { checkParts, testSeconds } from "./parts.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -21,16 +22,24 @@ const limit = max === -1 ? undefined : Number(process.argv[max + 1]);
 const i = process.argv.indexOf("--base");
 const base = i === -1 ? undefined : process.argv[i + 1];
 if (i !== -1 && !base) throw new Error("--base needs a commit");
-const scope =
+const tracked = git(["ls-files", "-z"]);
+const changed =
   base === undefined
-    ? { all: true, reason: "no base" }
-    : affected(
-        git(["diff", "--name-only", "--relative", "--no-renames", "-z", base, "HEAD", "--"]),
-        graph,
-      );
+    ? []
+    : git(["diff", "--name-only", "--relative", "--no-renames", "-z", base, "HEAD", "--"]);
+const scope = base === undefined ? { all: true, reason: "no base" } : affected(changed, graph);
+const focus =
+  (process.argv.includes("--focus") || process.argv.includes("--shadow")) &&
+  base === "HEAD^1" &&
+  !scope.all
+    ? focusedFiles(changed, tracked, (names) => webReferences(root, names))
+    : undefined;
 process.stderr.write(
   `Affected: ${scope.all ? `everything (${scope.reason})` : scope.projects.join(", ") || "no Vitest project"}\n`,
 );
-process.stdout.write(
-  `${JSON.stringify(checkParts(scope, testSeconds(git(["ls-files", "-z"]), graph), limit))}\n`,
+const parts = prParts(
+  checkParts(scope, testSeconds(tracked, graph), limit),
+  focus,
+  process.argv.includes("--focus"),
 );
+process.stdout.write(`${JSON.stringify(parts)}\n`);

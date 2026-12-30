@@ -721,8 +721,9 @@ export const ledgerOf = (input: {
 };
 
 /**
- * The features a digest or `list_workers` shows: archived workers are left out unless asked for,
- * and with `since`, so are finished ones (delivered, merged, archived) last active before it.
+ * The features a digest or `list_workers` shows: archived workers at rest are left out unless asked
+ * for, and with `since`, so are finished ones (delivered, merged, archived) last active before it.
+ * An archived one at work or asking is always shown: its asks are on no other list.
  */
 export const visibleFeatures = (
   features: ReadonlyArray<FeatureLedgerEntry>,
@@ -733,7 +734,10 @@ export const visibleFeatures = (
     .map((feature) => ({
       ...feature,
       workers: feature.workers.filter((worker) => {
-        if (worker.state === "archived" && !options.includeArchived) return false;
+        if (worker.state === "archived") {
+          if (workerHasOngoingWork(worker)) return true;
+          if (!options.includeArchived) return false;
+        }
         if (options.since === undefined || !FINISHED_STATES.has(worker.state)) return true;
         return lastActivityAt(worker.threadId) >= options.since;
       }),

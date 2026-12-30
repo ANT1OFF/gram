@@ -45,6 +45,8 @@ export default defineConfig({
         "gram-web-kit": fileURLToPath(new URL("./src/embed/kit.ts", import.meta.url)),
         // Its look's settings, on the app's own store, so the app mounted later has what was picked.
         "gram-web-look": fileURLToPath(new URL("./src/embed/look.tsx", import.meta.url)),
+        // Its dictation for the embedding app's own prompt boxes, and the settings of it.
+        "gram-web-dictation": fileURLToPath(new URL("./src/embed/dictation.tsx", import.meta.url)),
       },
       // The entry's exports are the package's: keep them as written.
       preserveEntrySignatures: "strict",

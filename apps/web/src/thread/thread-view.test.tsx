@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
-import { ThreadNotFound, type ThreadId } from "@gram/contracts";
+import { NotImplemented, ThreadNotFound, type ThreadId } from "@gram/contracts";
+import * as Stream from "effect/Stream";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMockApi, type MockApi } from "@/api/mock";
+import type { ApiServerEvent } from "@/api/types";
 import { renderInRouter } from "@/panels/test-utils";
-import { feedMessages } from "@/stores/feeds";
+import { feedMessages, useServerEvents } from "@/stores/feeds";
 import { useThreadsStore } from "@/stores/threads";
 
 import { pendingRestartHint } from "@/composer/pending-restart";
@@ -24,6 +26,48 @@ const resync = async () => {
     if (event.type === "threads.snapshot") break;
   }
   abort.abort();
+};
+
+/** The list the store has, as a server that doesn't name `threadId` in it would send it. */
+const listWithout = (threadId: ThreadId): ApiServerEvent => ({
+  type: "threads.snapshot",
+  threads: Object.values(useThreadsStore.getState().byId).filter(
+    ({ thread }) => thread.id !== threadId,
+  ),
+});
+
+const nothing = () => undefined;
+
+function App({ threadId }: { threadId: ThreadId }) {
+  useServerEvents();
+  return <ThreadView threadId={threadId} focused={false} />;
+}
+
+/** The mock server, whose events the test sends and whose event stream it drops. */
+const connect = () => {
+  const server = createMockApi({ speed: 0, autoplay: false });
+  let send: (event: ApiServerEvent) => void = nothing;
+  let drop: () => void = nothing;
+  vi.spyOn(server, "events").mockImplementation(async function* (signal, dropped) {
+    const queued: ApiServerEvent[] = [];
+    let wake: () => void = nothing;
+    send = (event) => {
+      queued.push(event);
+      wake();
+    };
+    drop = () => dropped?.();
+    signal.addEventListener("abort", () => wake());
+    while (!signal.aborted) {
+      const next = queued.shift();
+      if (next === undefined) await new Promise<void>((resolve) => (wake = resolve));
+      else yield next;
+    }
+  });
+  return {
+    server,
+    send: (event: ApiServerEvent) => act(async () => send(event)),
+    drop: () => act(async () => drop()),
+  };
 };
 
 beforeEach(async () => {
@@ -81,6 +125,94 @@ describe("ThreadView usage ring", () => {
 
     act(() => apply(120_000));
     expect(ring.getAttribute("aria-label")).toBe("Context: 60% of the window used");
+  });
+});
+
+describe("ThreadView before the list of threads", () => {
+  const RUNNING = "t-flaky" as ThreadId;
+  beforeEach(() => useThreadsStore.setState(useThreadsStore.getInitialState(), true));
+
+  it("shows the opened thread without waiting for the list, and gives way to it", async () => {
+    const fetched = await api.threadSummary(RUNNING);
+    await renderInRouter(<ThreadView threadId={RUNNING} focused={false} />, { api });
+    await screen.findByTestId("thread-view");
+    const state = useThreadsStore.getState();
+    expect(state.ready).toBe(false);
+    expect(state.byId[RUNNING]?.status).toBe(fetched.status);
+    act(() => state.applyEvent({ type: "threads.snapshot", threads: [] }));
+    expect(screen.queryByTestId("thread-view")).toBeNull();
+    act(() => state.showBeforeList(fetched));
+    expect(useThreadsStore.getState().byId).toEqual({});
+  });
+
+  it("waits for the list with a server that can't be asked for one thread", async () => {
+    vi.spyOn(api, "threadSummary").mockRejectedValue(new NotImplemented({ rpc: "thread.summary" }));
+    await renderInRouter(<ThreadView threadId={RUNNING} focused={false} />, { api });
+    expect(await screen.findByText("Loading…")).toBeTruthy();
+    await act(resync);
+    expect(await screen.findByTestId("thread-view")).toBeTruthy();
+  });
+});
+
+describe("ThreadView while the list isn't the connection's own", () => {
+  it("shows a thread made since the app was last mounted, not that it is gone", async () => {
+    const older = listWithout(FLAKY);
+    const first = connect();
+    await renderInRouter(<App threadId={FLAKY} />, { api: first.server });
+    await first.send(older);
+    expect(await screen.findByTestId("thread-gone")).toBeTruthy();
+    cleanup();
+
+    const second = connect();
+    await renderInRouter(<App threadId={FLAKY} />, { api: second.server });
+    expect(await screen.findByTestId(/^thread-(view|gone)$/, {}, { timeout: 2_000 })).toBe(
+      screen.queryByTestId("thread-view"),
+    );
+  });
+
+  it("shows a thread made while the connection was down, and keeps the rows it had", async () => {
+    const DOCS = "t-docs" as ThreadId;
+    const list = listWithout(FLAKY);
+    const { server, send, drop } = connect();
+    const summary = vi.spyOn(server, "threadSummary").mockRejectedValue(new Error("no socket"));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await renderInRouter(<App threadId={FLAKY} />, { api: server });
+    await send(list);
+    expect(await screen.findByTestId("thread-gone")).toBeTruthy();
+
+    await drop();
+    expect(screen.queryByTestId("thread-gone")).toBeNull();
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(summary).toHaveBeenCalled();
+    expect(useThreadsStore.getState().ready).toBe(true);
+    expect(useThreadsStore.getState().byId[DOCS]).toBeDefined();
+  });
+
+  it("says the same of a thread the server won't show as of one that isn't there", async () => {
+    const ANOTHERS = "t-anothers" as ThreadId;
+    const list = listWithout(ANOTHERS);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const seen: string[][] = [];
+    for (const refusal of [
+      new Error("That thread isn't there."),
+      new ThreadNotFound({ threadId: ANOTHERS }),
+    ]) {
+      useThreadsStore.setState(useThreadsStore.getInitialState(), true);
+      const { server, send } = connect();
+      vi.spyOn(server, "threadSummary").mockRejectedValue(refusal);
+      vi.spyOn(server, "threadFeed").mockImplementation(() =>
+        Stream.toAsyncIterable(Stream.fail(new ThreadNotFound({ threadId: ANOTHERS }))),
+      );
+      const view = await renderInRouter(<App threadId={ANOTHERS} />, { api: server });
+      const before = view.container.textContent ?? "";
+      await send(list);
+      await screen.findByTestId("thread-gone");
+      seen.push([before, view.container.textContent ?? ""]);
+      cleanup();
+    }
+    expect(seen[0]?.[0]).toContain("Loading…");
+    expect(seen[0]?.[1]).toContain("This thread no longer exists.");
+    expect(seen[0]).toEqual(seen[1]);
   });
 });
 

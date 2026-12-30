@@ -51,8 +51,6 @@ import {
   checkWorkerSend,
   coalesceReasons,
   WAKE_ENTRY_MAX,
-  CONTEXT_NOTE_PCT,
-  contextNote,
   digestDiff,
   newDigestReports,
   digestGroups,
@@ -1105,7 +1103,7 @@ const ledgerWorker = (overrides: Partial<WorkerLedgerEntry> = {}): WorkerLedgerE
   threadId: W1,
   title: "Mail trigger: control plane",
   state: "working",
-  status: "running",
+  status: overrides.state === "archived" ? "cold" : "running",
   pendingRequests: [],
   changedFiles: 0,
   overlapsWith: [],
@@ -2126,6 +2124,9 @@ const workerOn = (agent: AgentKind, gated?: boolean) =>
 const roleOn = (agent: AgentKind, gated?: boolean) =>
   rolePrompt({ workspaceName: "w", projects: [], autonomy: "publish", agent, gated });
 
+const workerWhere = (where: { ownMachine?: boolean; orchestratorsMachine?: boolean }) =>
+  workerPrompt({ feature: "f", orchestratorTitle: "o", autonomy: "publish", ...where });
+
 describe("prompts", () => {
   // The wording is the prompt author's to change; these check only what the builders decide.
   it("lists every project root and marks only the home one as the working directory", () => {
@@ -2157,6 +2158,12 @@ describe("prompts", () => {
     }
     expect(workerOn("codex")).not.toContain("Bash safety checks");
     expect(roleOn("claude")).not.toContain("Bash safety checks");
+  });
+
+  it("tells a worker on its orchestrator's hosted machine that room there is a turn", () => {
+    expect(workerWhere({ orchestratorsMachine: true })).toContain("a turn, not more memory");
+    expect(workerWhere({ ownMachine: true })).not.toContain("a turn, not more memory");
+    expect(workerWhere({})).not.toContain("`request_resources`");
   });
 
   it("names wrap_up to a plain Codex thread only, whose tool search hides it", () => {
@@ -2476,26 +2483,6 @@ describe("tidyNotes", () => {
 });
 
 describe("contextNote", () => {
-  it("says nothing below 90 %, and nothing without a reading", () => {
-    expect(CONTEXT_NOTE_PCT).toBe(90);
-    expect(contextNote(89, false)).toEqual({ note: undefined, noted: false });
-    expect(contextNote(undefined, false)).toEqual({ note: undefined, noted: false });
-    expect(contextNote(undefined, true)).toEqual({ note: undefined, noted: true });
-  });
-
-  it("notes a crossing once, and again only after a reading below the threshold", () => {
-    const first = contextNote(92, false);
-    expect(first).toEqual({
-      note: "Your context is 92 % full; write anything unsaved to memory.",
-      noted: true,
-    });
-    expect(first.note).not.toContain("handoff");
-    expect(contextNote(96, first.noted)).toEqual({ note: undefined, noted: true });
-    const compacted = contextNote(40, true);
-    expect(compacted).toEqual({ note: undefined, noted: false });
-    expect(contextNote(90, compacted.noted).note).toContain("90 % full");
-  });
-
   it("ends a crossing on a low reading, the digest in flight's included", () => {
     expect(outboxContextRearmed(emptyOutbox)).toBe(emptyOutbox);
     expect(outboxContextRearmed({ ...emptyOutbox, contextNoted: true }).contextNoted).toBe(false);

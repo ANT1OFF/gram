@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { gitPlatformTest } from "../git/platform.ts";
 import { MergeFreezes, MergeFreezesNone } from "../git/merge-freezes.ts";
@@ -20,7 +21,7 @@ import { MergeWhenReadyLive } from "../git/merge-when-ready.ts";
 import { GitStatePublisherLive } from "../git/publisher.ts";
 import { RunMonitorLive } from "../git/run-monitor.ts";
 import { removeDir, run, tempDir } from "../git/test-repo.ts";
-import { worldRepo } from "../orchestration/test-git.ts";
+import { worldRepo } from "../git/test-template.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import type { FakeAgentControlShape } from "../runtime/fake-agent.ts";
 import { makeRuntimeTestLayer, RuntimeTestLayer, TEST_CONFIG } from "../runtime/test-harness.ts";
@@ -47,6 +48,8 @@ export const current: {
 export const ghCalls: Array<ReadonlyArray<string>> = [];
 /** The directory each of `ghCalls` ran in. */
 export const ghDirs: Array<string> = [];
+/** The `GH_TOKEN` each of `ghCalls` carried. */
+export const ghTokens: Array<string | undefined> = [];
 export type GhReply = {
   readonly status: number;
   readonly stdout: string;
@@ -81,7 +84,7 @@ const MockPr = Layer.succeed(Pr, {
 });
 
 const FakeGh = Layer.succeed(Proc, {
-  run: (bin, args, { cwd }) =>
+  run: (bin, args, { cwd, env }) =>
     Effect.sync(() => {
       if (bin === "git") {
         const out = spawnSync(bin, args, { cwd, encoding: "utf8" });
@@ -94,6 +97,7 @@ const FakeGh = Layer.succeed(Proc, {
       }
       ghCalls.push([bin, ...args]);
       ghDirs.push(cwd);
+      ghTokens.push(env?.["GH_TOKEN"]);
       const answer = gh.answer(args);
       if (answer === ok && args[0] === "api" && args[1] === "graphql") {
         const owner = args.find((arg) => arg.startsWith("owner="))?.slice(6);
@@ -374,8 +378,7 @@ export const armedWorkerBadge = (approved: boolean) =>
  */
 export const approvedRecovery = (world: World, method: "squash" | "rebase" = "squash") =>
   Effect.gen(function* () {
-    const historical = tempDir();
-    yield* Effect.addFinalizer(() => Effect.sync(() => removeDir(historical)));
+    const historical = join(world.dir, "historical");
     const added = spawnSync(
       "git",
       ["-C", world.repo, "worktree", "add", "-q", "-b", "codex/historical-user-branch", historical],

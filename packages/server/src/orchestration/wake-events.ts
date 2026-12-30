@@ -77,6 +77,11 @@ export type WakeEvent =
     }
   | { readonly type: "worktreeMissing"; readonly worker: string }
   | {
+      readonly type: "archivedAtWork";
+      readonly worker: string;
+      readonly what: "runs" | "asks";
+    }
+  | {
       readonly type: "dependencyDrags";
       readonly worker: string;
       /** `owner/repo#N` of the PR the worker's depends on. */
@@ -171,6 +176,8 @@ export const wakeWorthy = (event: WakeEvent): string | undefined => {
       return undefined;
     case "worktreeMissing":
       return `${titleLabel(event.worker)} lost its worktree, deleted outside Gram`;
+    case "archivedAtWork":
+      return `${titleLabel(event.worker)} is archived, but at work: ${event.what === "runs" ? "its session runs" : "it waits on the user"}`;
     case "dependencyDrags":
       return `${titleLabel(event.worker)}: ${flatten(event.dependency)}, which its PR depends on, drags on (${flatten(event.why)}); stacking on its branch may beat waiting`;
     case "mergeGap":
@@ -246,11 +253,12 @@ export const coalesceReasons = (pending: ReadonlyArray<PendingReason>): Readonly
 /**
  * Wake events whose cause a ledger diff may not show, so the service wakes on them even when
  * `digestDiff` alone says `worthWaking: false`: a request that has merely grown old and a pause
- * change no worker's state. A live worker removed before the snapshot knew it was live still
+ * change no worker's state, and an archived worker may rest again before the digest is made. A live worker removed before the snapshot knew it was live still
  * needs attention, even if it was spawned or unparked since that snapshot.
  */
 export const wakesWithoutDiff = (event: WakeEvent): boolean =>
   event.type === "requestPending" ||
+  event.type === "archivedAtWork" ||
   event.type === "dependencyDrags" ||
   event.type === "mergeGap" ||
   event.type === "paused" ||

@@ -64,7 +64,10 @@ export const takeHosted = (choice: string, event: HostedCompanionFeedEvent): voi
         drafts: { ...s.drafts, [choice]: "" },
       };
     const sending = s.sending[choice] ?? NONE;
-    const left = event.type === "seen" ? stillSending(sending, seen.messages) : sending;
+    const left =
+      event.type === "seen"
+        ? stillSending(sending, seen.messages, event.conversation.takenOver)
+        : sending;
     return {
       seen: { ...s.seen, [choice]: seen },
       ...(left === sending ? {} : { sending: { ...s.sending, [choice]: left } }),

@@ -1,10 +1,11 @@
 import { withAnchoredFiles } from "./anchored-files.ts";
-import { ReadingAs, SERVER } from "../embedding/readable-by.ts";
 import {
   AutomaticDreamDeferred,
   makeAutomaticDream,
   memoryUpdateModel,
+  refuseOrDefer,
 } from "./automatic-dream.ts";
+import { makeDreamMachine } from "./dream-machine.ts";
 
 import {
   type AgentUnavailable,
@@ -23,20 +24,17 @@ import {
   type DreamResolution,
   type DreamReview,
   type DreamWatermark,
-  effectiveCheckout,
   type FsError,
-  type HostId,
-  hostOf,
   type ImportPreview,
   InvalidState,
   isPinned,
-  LOCAL_HOST_ID,
   memoryUpdateModeOf,
   memoryUpdateRuleOf,
   type ModelRef,
   NotFound,
   type Project,
   type ProjectId,
+  QueueItemId,
   type ServerEvent,
   type Thread,
   ThreadId,
@@ -58,10 +56,10 @@ import * as Stream from "effect/Stream";
 import { createHash, randomUUID } from "node:crypto";
 import { EventHub } from "../events/event-hub.ts";
 import { ThreadStore, type MessageMark } from "../persistence/thread-store.ts";
-import { dreamSupportFor } from "@gram/agents";
-import { RoutedFor } from "../host/ownership.ts";
+import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
+import { QueuedAs } from "../runtime/queued-as.ts";
 import { ThreadRuntimes, type ObservedTurnEnd } from "../runtime/thread-runtimes.ts";
 import { ThreadArchive, threadSource, type ArchivedThread } from "./archive.ts";
 import {
@@ -92,6 +90,7 @@ import {
   UNCHANGED_RUNS_KEPT,
 } from "./dream-recent.ts";
 import { makePlanRecent } from "./dream-recent-items.ts";
+import { afterFailure } from "./dream-failure.ts";
 import { makeMemoryUpdateSchedule } from "./dream-schedule.ts";
 import {
   archiveHeader,
@@ -206,9 +205,6 @@ type Signal =
 const refuse = (message: string) => new InvalidState({ message });
 const SCHEDULE_CHECK_EVERY = "10 minutes";
 
-const refuseOrDefer = (automatic: boolean, message: string) =>
-  automatic ? new AutomaticDreamDeferred({ message }) : refuse(message);
-
 const outputDigest = (output: DreamOutput): string => {
   const hash = createHash("sha256");
   for (const file of output.files.toSorted((a, b) => a.path.localeCompare(b.path))) {
@@ -276,6 +272,13 @@ export const makeDreamsLive = (options: DreamsOptions = {}) =>
       const hosts = yield* AgentHosts;
       const orchestration = yield* Orchestration;
       const workerHosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
+      const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
+      const { asWorkspaceOwner, dreamMachine, machineCannot } = makeDreamMachine({
+        store,
+        hosts,
+        workerHosts,
+        remoteHosts,
+      });
       const worktrees = Option.getOrUndefined(yield* Effect.serviceOption(Worktrees));
       const importDeps: ImportDeps = {
         hosts,
@@ -646,18 +649,35 @@ export const makeDreamsLive = (options: DreamsOptions = {}) =>
       const fail = (dreamId: DreamId, failure: DreamFailure, why: string) =>
         Effect.gen(function* () {
           const canceled = failure === "canceled";
+          const before = yield* store.getDream(dreamId).pipe(Effect.orElseSucceed(() => undefined));
+          const threadError =
+            before?.threadId === undefined
+              ? undefined
+              : (yield* store
+                  .getThread(before.threadId)
+                  .pipe(Effect.orElseSucceed(() => undefined)))?.lastError;
           const dream = yield* settle(dreamId, (current, now) => ({
             ...current,
             status: canceled ? "canceled" : "failed",
             failure,
+            ...afterFailure(failure, threadError),
             endedAt: now,
           }));
           if (dream === undefined) return undefined;
           const usage = yield* usageOf(dream.threadId);
           const ended = usage === undefined ? dream : { ...dream, usage };
           if (usage !== undefined) yield* store.putDream(ended);
+          if (ended.threadId !== undefined)
+            yield* runtimes
+              .withdrawUnsent(ended.threadId, QueueItemId.make(dreamId))
+              .pipe(Effect.ignore);
           yield* Effect.logInfo("dream ended without a result").pipe(
-            Effect.annotateLogs({ dreamId, failure, why }),
+            Effect.annotateLogs({
+              dreamId,
+              failure,
+              why,
+              kind: threadError?.kind ?? "",
+            }),
           );
           yield* announce(ended, [], undefined, {
             kind: canceled ? "info" : "error",
@@ -903,54 +923,6 @@ export const makeDreamsLive = (options: DreamsOptions = {}) =>
           };
         });
 
-      const dreamMachine = (
-        workspace: WorkspaceState["workspace"],
-        model: ModelRef,
-        automatic: boolean,
-      ): Effect.Effect<HostId | undefined, InvalidState> =>
-        Effect.gen(function* () {
-          if (hosts.elsewhere !== true) return undefined;
-          if (dreamSupportFor(model.agent, { kind: "implementation" }).mode !== "confined")
-            return yield* refuseOrDefer(
-              automatic,
-              "This Gram runs no work itself, and a memory update runs on a machine in Claude Code only. Pick a Claude Code model for it.",
-            );
-          const orchestrator =
-            workspace.orchestratorThreadId === undefined
-              ? undefined
-              : yield* store
-                  .getThread(workspace.orchestratorThreadId)
-                  .pipe(Effect.orElseSucceed(() => undefined));
-          const machine =
-            orchestrator === undefined ? undefined : hostOf(effectiveCheckout(orchestrator));
-          if (machine === undefined || machine === LOCAL_HOST_ID)
-            return yield* refuseOrDefer(
-              automatic,
-              `This Gram runs no work itself, and ${workspace.name}'s orchestrator has no machine for a memory update to run on yet. Start the orchestrator, then try again.`,
-            );
-          return machine;
-        });
-
-      const asWorkspaceOwner =
-        (workspace: WorkspaceState) =>
-        <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-          hosts.elsewhere !== true || workerHosts === undefined
-            ? effect
-            : Effect.gen(function* () {
-                const id = workspace.workspace.orchestratorThreadId;
-                const orchestrator =
-                  id === undefined
-                    ? undefined
-                    : yield* store.getThread(id).pipe(Effect.orElseSucceed(() => undefined));
-                if (orchestrator === undefined) return yield* effect;
-                return yield* effect.pipe(
-                  Effect.provideService(RoutedFor, {
-                    person: workerHosts.ownerOf(hostOf(effectiveCheckout(orchestrator))),
-                  }),
-                  Effect.provideService(ReadingAs, SERVER),
-                );
-              });
-
       const startUnlocked = (
         input: StartDreamInput,
         scheduled = false,
@@ -971,6 +943,8 @@ export const makeDreamsLive = (options: DreamsOptions = {}) =>
           }
           const model = input.model ?? (yield* memoryUpdateModel(settings, hosts));
           const dreamHost = yield* dreamMachine(workspace, model, scheduled);
+          const cannot = yield* machineCannot(dreamHost, scheduled);
+          if (cannot !== undefined) return yield* refuseOrDefer(scheduled, cannot);
           const home = (yield* store.listProjects).find((p) => p.id === workspace.homeProjectId);
           if (home === undefined) {
             return yield* new NotFound({ entity: "project", id: workspace.homeProjectId });
@@ -1048,7 +1022,9 @@ export const makeDreamsLive = (options: DreamsOptions = {}) =>
                 if (scheduled) {
                   const available = yield* automaticDream.modelAvailable(model);
                   const standing = yield* store.getWorkspace(workspace.id);
-                  const blocked = yield* automaticDream.gate(standing);
+                  const blocked =
+                    (yield* automaticDream.gate(standing)) ??
+                    (yield* machineCannot(dreamHost, scheduled));
                   if (
                     memoryUpdateRuleOf(standing.charter) === undefined ||
                     !available ||
@@ -1077,6 +1053,7 @@ export const makeDreamsLive = (options: DreamsOptions = {}) =>
                     mode: "acceptEdits",
                     role: "dream",
                     ...(dreamHost === undefined ? {} : { dreamHost }),
+                    ...(scheduled ? { startsNoMachine: true as const } : {}),
                     workspaceId: workspace.id,
                     input: {
                       text: dreamPrompt({
@@ -1094,6 +1071,7 @@ export const makeDreamsLive = (options: DreamsOptions = {}) =>
                     },
                   })
                   .pipe(
+                    Effect.provideService(QueuedAs, QueueItemId.make(dreamId)),
                     Effect.onError(() =>
                       Effect.gen(function* () {
                         running.delete(threadId);
@@ -1687,6 +1665,7 @@ export const makeDreamsLive = (options: DreamsOptions = {}) =>
       const schedule = makeMemoryUpdateSchedule({
         store,
         discard,
+        changed: dreamsChanged,
         gate: automaticDream.gate,
         start: (state) =>
           startLock

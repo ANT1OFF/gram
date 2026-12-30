@@ -1,3 +1,4 @@
+import { archivedAtWork, archivedAtWorkChange, type WorkerSnapshot } from "./archived-at-work.ts";
 import { dreamSupportFor, type OutwardGate, type ToolAudience } from "@gram/agents";
 import {
   actionUrgency,
@@ -890,6 +891,7 @@ export type RefusalCode =
   | "unattended"
   | "unattended_cap"
   | "routine_changed"
+  | "routine_unanswered"
   | "feature_paused"
   | "unknown_question"
   | "closed"
@@ -1160,22 +1162,6 @@ export const scopeOverlap = (
   return [...shared].toSorted();
 };
 
-interface WorkerSnapshot {
-  readonly state: WorkerState;
-  readonly feature: string;
-  readonly title: string;
-  readonly agent?: AgentKind | undefined;
-  readonly interface?: string | undefined;
-  readonly overlapsWith: ReadonlyArray<string>;
-  readonly actionKey?: string | undefined;
-  readonly reportKey?: string | undefined;
-  readonly turnEnds?: number | undefined;
-  readonly quietKey?: string | undefined;
-  readonly worktreeMissing?: true | undefined;
-  readonly failing?: ReadonlyArray<string> | undefined;
-  readonly orphaned?: ReadonlyArray<string> | undefined;
-}
-
 const failingPrKeys = (worker: FeatureLedgerEntry["workers"][number]): ReadonlyArray<string> =>
   ledgerPrsOf(worker)
     .filter((pr) => pr.state === "open" && checksOf(pr.checks) === "failing")
@@ -1312,7 +1298,7 @@ const snapshotStates = (snapshot: DigestSnapshot): ReadonlyMap<string, WorkerSta
  * `worthWaking` is false when nothing changed and no report is unacknowledged, and for noise alone:
  * a worker arriving in, or moving between, `briefed` and `working` is the orchestrator's own spawn
  * or an ordinary turn start. Parking and removing an already parked worker are housekeeping,
- * without change rows; feature notes caused by parking alone ride along on the next digest.
+ * without change rows, but a parked one at work has one (`archivedAtWorkChange`); feature notes caused by parking alone ride along on the next digest.
  * Wake reasons the ledger can't show (`wakesWithoutDiff`) are the
  * service's to add. Diffing a ledger against its own `nextSnapshot` yields nothing.
  */
@@ -1396,6 +1382,7 @@ export const digestDiff = (input: {
         ...(turnEnds === 0 ? {} : { turnEnds }),
         ...(quietKey === undefined ? {} : { quietKey }),
         ...(worker.worktreeMissing === true ? { worktreeMissing: true as const } : {}),
+        ...archivedAtWork(worker),
       };
       const failing = failingPrKeys(worker);
       const orphaned = failing.filter((key) => !ownedCi.has(key));
@@ -1415,7 +1402,13 @@ export const digestDiff = (input: {
         );
         raise("now");
       }
-      if (worker.state === "archived") continue;
+      if (worker.state === "archived") {
+        const atWork = archivedAtWorkChange(worker, before);
+        if (atWork === undefined) continue;
+        changes.push(atWork);
+        raise("now");
+        continue;
+      }
       const named = { threadId: worker.threadId, feature: worker.feature, title: worker.title };
       const atReport = input.turnEndsAtReport?.[worker.threadId];
       const wentQuiet =
@@ -1789,28 +1782,6 @@ export const tidyNotes = (input: {
   }
 
   return { notes, noted: now.toSorted() };
-};
-
-/** How full an orchestrator's context is, in percent, when its digest says so. */
-export const CONTEXT_NOTE_PCT = 90;
-
-/**
- * The digest's context note, once per crossing of `CONTEXT_NOTE_PCT`, and whether it has been
- * given for this crossing. `noted` is what was known before; a reading below the threshold (a
- * compaction, a fresh session) clears it, and no reading leaves it as it was. The agent compacts
- * by itself, so the note asks only that memory be up to date.
- */
-export const contextNote = (
-  contextPct: number | undefined,
-  noted: boolean,
-): { readonly note: string | undefined; readonly noted: boolean } => {
-  if (contextPct === undefined) return { note: undefined, noted };
-  if (contextPct < CONTEXT_NOTE_PCT) return { note: undefined, noted: false };
-  if (noted) return { note: undefined, noted };
-  return {
-    note: `Your context is ${contextPct} % full; write anything unsaved to memory.`,
-    noted: true,
-  };
 };
 
 type BackgroundWork = Pick<BackgroundTask, "kind" | "description" | "command" | "subagentType">;

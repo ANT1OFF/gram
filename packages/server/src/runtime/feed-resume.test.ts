@@ -1,3 +1,4 @@
+import { makeMapper } from "@gram/agents/claude";
 import { describe, expect, it } from "@effect/vitest";
 import {
   FEED_WINDOW_TURNS,
@@ -5,6 +6,7 @@ import {
   recentTurns,
   type MessageId,
   type GramUIMessage,
+  type GramUIMessageChunk,
   type ThreadFeedEvent,
   type ThreadId,
 } from "@gram/contracts";
@@ -172,7 +174,164 @@ const text = (messageId: MessageId, id: string, delta: string) =>
     { type: "chunk", messageId, chunk: { type: "text-end", id } },
   ] as const;
 
+const order = (messages: ReadonlyArray<GramUIMessage>) =>
+  messages.flatMap(({ parts }) =>
+    parts.flatMap((p) => (p.type === "text" ? [p.text] : "toolCallId" in p ? [p.toolCallId] : [])),
+  );
+
 describe("feed resume", () => {
+  it.effect("keeps a worker's steer, a spawn and the person's steer between Claude's steps", () =>
+    Effect.gen(function* () {
+      const { thread, session } = yield* createRunning();
+      const runtimes = yield* ThreadRuntimes;
+      const live = new Client();
+      yield* connect(live, thread.id);
+      const messageId = "claude" as MessageId;
+      const mapper = makeMapper({ newMessageId: () => messageId });
+      type Input = Parameters<typeof mapper.map>[0];
+      const emit = (event: Record<string, unknown>) =>
+        session.emit(
+          ...mapper.map({ session_id: "s", parent_tool_use_id: null, ...event } as Input),
+        );
+      const call = (id: string, name: string) =>
+        emit({
+          type: "assistant",
+          uuid: id,
+          message: {
+            id,
+            model: "test",
+            content: [{ type: "tool_use", id, name, input: { feature: "shared" } }],
+          },
+        });
+      const result = (id: string) =>
+        emit({
+          type: "user",
+          uuid: `result-${id}`,
+          message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] },
+        });
+      // One old call hasn't reported a result when Claude starts its next model step.
+      yield* call("old", "Bash");
+      yield* runtimes.steer(thread.id, {
+        text: "worker update",
+        origin: { threadId: "other" as ThreadId, title: "Other", depth: 1 },
+      });
+      for (const id of ["Bash", "spawn_worker", "send_message"]) {
+        yield* call(id, id === "Bash" ? id : `mcp__gram__${id}`);
+        yield* result(id);
+      }
+      yield* runtimes.steer(thread.id, { text: "my question" }, { keep: true, pastCard: true });
+      const answers = Array.from({ length: 12 }, (_, i) => `answer-${i}`);
+      for (const id of answers) {
+        yield* call(id, "Bash");
+        yield* result(id);
+      }
+      yield* waitFor(
+        "the last tool",
+        Effect.sync(() => order(live.messages).includes("answer-11")),
+      );
+      const expected = [
+        "one",
+        "old",
+        "worker update",
+        "Bash",
+        "spawn_worker",
+        "send_message",
+        "my question",
+        ...answers,
+      ];
+      const inTurn = order(live.messages);
+      const other = order(yield* fresh(thread.id));
+      yield* result("old");
+      yield* session.emit(
+        ...mapper.flush(),
+        { type: "turnEnd", reason: "completed" },
+        { type: "status", status: "idle" },
+      );
+      yield* waitIdle(thread.id);
+      const stored = yield* fresh(thread.id);
+      expect({ inTurn, other, stored: order(stored) }).toEqual({
+        inTurn: expected,
+        other: expected,
+        stored: expected,
+      });
+      expect(stored[1]?.parts).toContainEqual(
+        expect.objectContaining({ toolCallId: "old", output: "ok" }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+  );
+
+  for (const before of ["empty", "text", "command"] as const) {
+    it.effect(
+      `keeps steers in place live and on another device after a reply with ${before} content`,
+      () =>
+        Effect.gen(function* () {
+          const { thread, session } = yield* createRunning();
+          const runtimes = yield* ThreadRuntimes;
+          const live = new Client();
+          yield* connect(live, thread.id);
+          const messageId = "reply" as MessageId;
+          const emit = (chunk: GramUIMessageChunk) =>
+            session.emit({ type: "chunk", messageId, chunk });
+          yield* emit({ type: "start", messageId });
+          yield* emit({ type: "start-step" });
+          if (before === "text") yield* session.emit(...text(messageId, "a", "before"));
+          if (before === "command") {
+            yield* emit({
+              type: "tool-input-available",
+              toolName: "Bash",
+              toolCallId: "command",
+              input: {},
+            });
+            yield* emit({
+              type: "tool-output-available",
+              toolCallId: "command",
+              output: "working",
+              preliminary: true,
+            });
+          }
+          yield* waitFor(
+            "the reply",
+            Effect.sync(() => live.folds.has(messageId)),
+          );
+          yield* runtimes.steer(thread.id, { text: "correction" }, { keep: true, pastCard: true });
+          yield* runtimes.sendNotice(thread.id, "update", { text: "notice" });
+          yield* runtimes.steer(thread.id, {
+            text: "news",
+            origin: { threadId: "other" as ThreadId, title: "Other", depth: 1 },
+          });
+          yield* session.emit(...text(messageId, "b", "after"));
+          yield* waitFor(
+            "the answer",
+            Effect.sync(() => order(live.messages).includes("after")),
+          );
+          const expected = [
+            "one",
+            ...(before === "empty" ? [] : [before === "text" ? "before" : "command"]),
+            "correction",
+            "notice",
+            "news",
+            "after",
+          ];
+          expect(order(live.messages)).toEqual(expected);
+          expect(order(yield* fresh(thread.id))).toEqual(expected);
+          if (before === "command")
+            yield* emit({ type: "tool-output-available", toolCallId: "command", output: "done" });
+          yield* session.emit(
+            { type: "chunk", messageId, chunk: { type: "finish" } },
+            { type: "turnEnd", reason: "completed" },
+            { type: "status", status: "idle" },
+          );
+          yield* waitIdle(thread.id);
+          const stored = yield* fresh(thread.id);
+          expect(order(stored)).toEqual(expected);
+          if (before === "command")
+            expect(stored[1]?.parts).toContainEqual(
+              expect.objectContaining({ toolCallId: "command", output: "done" }),
+            );
+        }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+    );
+  }
+
   it.effect("an idle thread resumes with only what changed", () =>
     Effect.gen(function* () {
       const { thread, session } = yield* createRunning();

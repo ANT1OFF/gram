@@ -1,6 +1,6 @@
 // Dreams across a restart, and imports.
 import { describe, expect, it } from "@effect/vitest";
-import type { AgentKind, ThreadId } from "@gram/contracts";
+import { type AgentKind, QueueItemId, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
@@ -198,6 +198,41 @@ describe.skipIf(!hasGit)("dreams", () => {
             failure: "agent_error",
           });
           expect((yield* store.getDream(first.dream.id)).status).toBe("completed");
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a restart sends nothing for a dream that had ended, only what a person wrote", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const dream = yield* withDreams(
+        world,
+        Effect.gen(function* () {
+          const { workspaceId } = yield* openOrchestrator(world);
+          const { dream: ran } = yield* startDream(workspaceId);
+          yield* (yield* Dreams).cancel(ran.id);
+          return ran;
+        }),
+      );
+      yield* withDreams(
+        world,
+        Effect.gen(function* () {
+          // As a stop between the row's end and its prompt's withdrawal leaves the queue.
+          yield* (yield* ThreadStore).putQueue(dream.threadId as ThreadId, [
+            { id: QueueItemId.make(dream.id), input: { text: "Synthetic prompt." } },
+            { id: QueueItemId.make("q-person"), input: { text: "Synthetic follow-up." } },
+          ]);
+        }),
+      );
+      yield* withDreams(
+        world,
+        Effect.gen(function* () {
+          const session = yield* waitSent(dream.threadId as ThreadId, 1);
+          yield* settle;
+          expect(session.sent.map((input) => input.text)).toEqual([
+            expect.stringContaining("Synthetic follow-up."),
+          ]);
         }),
       );
     }).pipe(Effect.scoped),

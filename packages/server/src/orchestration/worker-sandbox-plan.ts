@@ -34,7 +34,7 @@ export interface SandboxAsk {
 
 /** What the sandbox planner is told when a machine it was to place a worker on was reclaimed. */
 export const reclaimedWords = (name: string) =>
-  `The server says it no longer holds the machine ${name}: most likely it was reclaimed once its work was over, so the worker wasn't placed on it. Spawn again with another clientRequestId for a new machine, or leave out sandbox to run the worker on your machine.`;
+  `The server says it no longer holds the machine ${name}: most likely it was reclaimed once its work was over, so the worker wasn't placed on it. Spawn again with another clientRequestId for a new machine, or pass sandbox: {"own": false} to run the worker on your machine.`;
 
 /**
  * What is said of a machine whose start got no answer, once it was given back (`abandon`'s

@@ -192,6 +192,18 @@ export class MessageAccumulator {
     return this.toolParts.get(toolCallId);
   }
 
+  /** Whether a later event updates a part this reply opened before a split. */
+  updates(chunk: GramUIMessageChunk | { readonly toolCallId: string }): boolean {
+    if ("toolCallId" in chunk) return this.toolParts.has(chunk.toolCallId);
+    if (chunk.type === "tool-approval-response")
+      return [...this.toolParts.values()].some((p) => approvalOf(p)?.["id"] === chunk.approvalId);
+    if (chunk.type === "text-delta" || chunk.type === "text-end")
+      return this.textParts.get(chunk.id)?.["state"] === "streaming";
+    if (chunk.type === "reasoning-delta" || chunk.type === "reasoning-end")
+      return this.reasoningParts.get(chunk.id)?.["state"] === "streaming";
+    return false;
+  }
+
   /** A provider's output snapshot does not finish the underlying command. */
   preliminaryTools(): readonly string[] {
     return [...this.toolParts.entries()].flatMap(([id, part]) =>

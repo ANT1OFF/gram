@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ProfileId } from "@gram/contracts";
+import { ProfileId } from "@gram/contracts/core";
 import {
   claudeSettingsModels,
   modelSuggestions,

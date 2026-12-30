@@ -25,6 +25,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { callerPerson, mayPlaceOn, NOT_YOUR_MACHINE, ownersOf } from "./ownership.ts";
 import { RemoteHosts, type RemoteHostsShape } from "./remote-hosts.ts";
+import { SIGN_IN_FRESH_MS } from "./status-check.ts";
 import type { WorkerHost } from "./worker-host.ts";
 
 /** `GRAM_HEADLESS=1` with the hosted features off: the server doesn't start. */
@@ -334,7 +335,7 @@ export const headlessAgentHosts = (
           Effect.ignore,
         );
         listed = modelsFor(remote.list(), person, onDemand, remembered[agent], agent);
-      }
+      } else if ("error" in listed) remote?.list(undefined, SIGN_IN_FRESH_MS);
       return "error" in listed
         ? yield* Effect.fail(unavailable(agent, listed.error))
         : listed.models;

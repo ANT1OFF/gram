@@ -16,9 +16,11 @@ import {
   fetchWip,
   git,
   hasWip,
+  holdsKept,
   isInside,
   isPushRemote,
   isWipRefOf,
+  noteNotPutBack,
   Proc,
   type ProcShape,
   pushWip,
@@ -29,8 +31,11 @@ import {
   tryRealPathSync,
   snapshotWip,
   tryRepoRoots,
+  WIP_LEASE_REFUSED,
+  wipBehind,
   wipCaughtUp,
   wipChanges,
+  type WipKept,
   wipRef,
 } from "@gram/git";
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
@@ -89,6 +94,9 @@ export const FOLDER_THERE = "Its folder is there already.";
  */
 export const keptWorkGone = (threadId: string, cwd?: string): string =>
   `The work its last stop kept is gone from the remote, and its branch there doesn't hold it. Push ${wipRef(threadId, cwd)} back to the remote and Gram puts it back at the next resume, or resume the machine with this thread in fromBranch to make the folder from its branch without that work.`;
+
+/** Why a folder isn't put back of which the remote has no saved work, no branch and no commit. */
+export const NOTHING_KEPT = "Nothing was kept of it at the remote.";
 
 /**
  * Why a thread whose kept work is gone (`keptWorkGone`) doesn't open on its machine, in this Gram's
@@ -218,6 +226,10 @@ export interface StopDeps {
 const DETACHED_NOTE =
   "Work runs on it in the background, or listens on a port, or that couldn't be told.";
 
+/** A keep's note for a folder that is safe while the save in its place holds other work. */
+export const LEFT_OTHER_WORK =
+  "The folder's ref at the remote holds other work of the thread and was left there.";
+
 const isBusy = (busy: HostBusy) => busy.turns + busy.terminals + busy.clones + busy.checks > 0;
 
 const note = (message: string) => redactUrlCredentials(message).slice(0, 1024);
@@ -322,7 +334,7 @@ export const stopOn = (deps: StopDeps): HostStop => {
           const local = {
             ...base,
             ref: snapshot.ref,
-            commit: snapshot.commit,
+            commit: snapshot.carrier ?? snapshot.commit,
             ...branch,
             ...(saved === undefined ? {} : { saved }),
           };
@@ -337,7 +349,7 @@ export const stopOn = (deps: StopDeps): HostStop => {
               deps.protocols,
               {
                 by: snapshot.commit,
-                also: snapshot.previous === undefined ? [] : [snapshot.previous],
+                also: [snapshot.previous, snapshot.lease].filter((own) => own !== undefined),
               },
               checkout.cwd,
             ).pipe(Effect.orElseSucceed(() => "failed" as const));
@@ -350,22 +362,33 @@ export const stopOn = (deps: StopDeps): HostStop => {
               caughtUp: true,
               ...(dropped === "left"
                 ? {
-                    note: "The folder's ref at the remote holds other work of the thread and was left there.",
+                    note: LEFT_OTHER_WORK,
                   }
                 : dropped === "failed"
                   ? { note: "A ref kept at an earlier stop couldn't be deleted at the remote." }
                   : {}),
             };
           }
-          return yield* pushWip(roots.top, snapshot, remote, deps.protocols).pipe(
-            Effect.match({
-              onFailure: (error): HostStopKept => ({
-                ...local,
-                pushed: false,
-                note: note(error.message),
+          return yield* pushWip(roots.top, snapshot, remote, deps.protocols, {
+            carry: true,
+          }).pipe(
+            Effect.map((commit): HostStopKept => ({ ...local, commit, pushed: true })),
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                const behind =
+                  error.message === WIP_LEASE_REFUSED &&
+                  (yield* wipBehind(roots.top, snapshot, remote, deps.protocols));
+                if (!behind) return { ...local, pushed: false, note: note(error.message) };
+                const { ref: _ref, ...held } = local;
+                return {
+                  ...held,
+                  commit: snapshot.commit,
+                  pushed: true,
+                  caughtUp: true,
+                  note: LEFT_OTHER_WORK,
+                };
               }),
-              onSuccess: (): HostStopKept => ({ ...local, pushed: true }),
-            }),
+            ),
           );
         }).pipe(
           Effect.catch((error) =>
@@ -479,6 +502,13 @@ export const stopOn = (deps: StopDeps): HostStop => {
           );
       }
       const inClone = into !== undefined && existsSync(into);
+      if (!inClone && from === undefined)
+        yield* noteNotPutBack(
+          clone,
+          request.threadId,
+          cwd,
+          request.caughtUp === true ? expected : undefined,
+        ).pipe(Effect.mapError((error) => refused(error.message)));
       const fetch = (ref?: string) =>
         fetchWip(
           clone,
@@ -496,7 +526,7 @@ export const stopOn = (deps: StopDeps): HostStop => {
             (from === undefined && expected !== undefined
               ? yield* fetch(wipRef(request.threadId))
               : undefined));
-      let kept =
+      let kept: WipKept | undefined =
         ref ??
         (request.branch === undefined || from !== undefined
           ? undefined
@@ -532,15 +562,11 @@ export const stopOn = (deps: StopDeps): HostStop => {
           byId = kept !== undefined;
         }
       }
-      if (kept === undefined)
-        return { restored: false, note: "Nothing was kept of it at the remote." };
+      if (kept === undefined) return { restored: false, note: NOTHING_KEPT };
       let without =
         ref === undefined &&
         expected !== undefined &&
-        !(yield* git(clone, ["merge-base", "--is-ancestor", expected, kept.commit]).pipe(
-          Effect.map((out) => out.status === 0),
-          Effect.orElseSucceed(() => false),
-        ));
+        !(yield* holdsKept(clone, request.threadId, expected, kept, remote, deps.protocols));
       if (without && request.caughtUp === true && from === undefined) {
         const exact = yield* exactRef;
         if (exact !== undefined) {

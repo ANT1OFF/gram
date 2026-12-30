@@ -1,6 +1,10 @@
 import { createPublicKey, type KeyObject } from "node:crypto";
-import { DEVICE_GRANT_TTL_MS, type SignedTurnGrant } from "@gram/contracts";
-import { mintTurnGrant, turnGrantHolds } from "./keys.ts";
+import {
+  DEVICE_GRANT_TTL_MS,
+  DEVICE_QUEUE_WAIT_MOST_MS,
+  type SignedTurnGrant,
+} from "@gram/contracts";
+import { mintTurnGrant, turnGrantHolds, waitCounted } from "./keys.ts";
 
 /**
  * The grants this device has minted and still honours. A grant's signature says the device made
@@ -32,8 +36,11 @@ export interface GrantLedger {
    * from the message.
    */
   readonly mint: (to: GrantTarget, agoMs?: number) => SignedTurnGrant;
-  /** Whether a request's grant is one of these, for exactly this thread, and still in its time. */
-  readonly holds: (signed: SignedTurnGrant, expected: GrantTarget) => boolean;
+  /**
+   * Whether a request's grant is one of these, for exactly this thread, and still in its time, which
+   * `waitedMs` in the server's queue is added to (`waitCounted`).
+   */
+  readonly holds: (signed: SignedTurnGrant, expected: GrantTarget, waitedMs?: number) => boolean;
   /** Takes back every grant for a thread, a workspace or a whole server. */
   readonly withdraw: (from: Partial<GrantTarget>) => void;
   readonly size: () => number;
@@ -52,7 +59,8 @@ export const makeGrantLedger = (
   const live = new Map<string, { readonly to: GrantTarget; readonly endsAt: number }>();
   const prune = () => {
     const time = elapsed();
-    for (const [nonce, grant] of live) if (!(time < grant.endsAt)) live.delete(nonce);
+    for (const [nonce, grant] of live)
+      if (!(time < grant.endsAt + DEVICE_QUEUE_WAIT_MOST_MS)) live.delete(nonce);
   };
   return {
     mint: (to, agoMs = 0) => {
@@ -69,18 +77,19 @@ export const makeGrantLedger = (
       }
       return signed;
     },
-    holds: (signed, expected) => {
+    holds: (signed, expected, waitedMs) => {
       prune();
       const nonce = signed?.grant?.nonce;
       const minted = typeof nonce === "string" ? live.get(nonce) : undefined;
-      if (minted === undefined) return false;
+      if (minted === undefined || !(elapsed() < minted.endsAt + waitCounted(waitedMs)))
+        return false;
       if (
         minted.to.origin !== expected.origin ||
         minted.to.workspace !== expected.workspace ||
         minted.to.thread !== expected.thread
       )
         return false;
-      return turnGrantHolds(publicKey, signed, expected, now());
+      return turnGrantHolds(publicKey, signed, expected, now(), waitedMs);
     },
     withdraw: (from) => {
       for (const [nonce, { to }] of live)

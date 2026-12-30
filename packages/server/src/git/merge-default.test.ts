@@ -30,15 +30,15 @@ import { SqlClient } from "../platform/unstable.ts";
 import * as Layer from "effect/Layer";
 
 import { MergeDefaultLive, observeDefault, liveCreation } from "./merge-default.ts";
+import { mergeWorld } from "./test-merge-world.ts";
 import { hasGit } from "./test-repo.ts";
 
 const pr = { repo: "acme/app", number: 12 };
 const url = "https://github.com/acme/app/pull/12";
 const badge = armedWorkerBadge(false);
-const fixture = (world: Effect.Success<typeof makeWorld>, on: boolean, holdMerge?: string) =>
+const create = (world: Effect.Success<typeof makeWorld>, on: boolean, holdMerge?: string) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore;
-    const sql = yield* SqlClient.SqlClient;
     const root = yield* openOrchestrator(world);
     const worker = yield* spawn(root.session, {
       feature: "example",
@@ -64,22 +64,46 @@ const fixture = (world: Effect.Success<typeof makeWorld>, on: boolean, holdMerge
       base: "main",
       draft: false,
     });
-    const thread = yield* store.getThread(id);
-    expect(thread.boundPr).toMatchObject(pr);
-    const get = () => store.getThread(id);
-    const observe = () => observeDefault(thread, badge).pipe(Effect.provide(fakeGh(world)));
-    return { store, sql, root, id, thread, get, observe, scope };
+    return { root: { workspaceId: root.workspaceId, thread: root.thread }, id, scope };
   });
+
+const load = (
+  world: Effect.Success<typeof makeWorld>,
+  data: Effect.Success<ReturnType<typeof create>>,
+) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const sql = yield* SqlClient.SqlClient;
+    const get = () => store.getThread(data.id);
+    const thread = yield* get();
+    expect(thread.boundPr).toMatchObject(pr);
+    const observe = () => observeDefault(thread, badge).pipe(Effect.provide(fakeGh(world)));
+    return { ...data, store, sql, thread, get, observe };
+  });
+
+const fixture = (world: Effect.Success<typeof makeWorld>, on: boolean, holdMerge?: string) =>
+  create(world, on, holdMerge).pipe(Effect.flatMap((data) => load(world, data)));
+
+// The guard cases only read the saved PR and checkout. Session changes, notices and
+// cross-process cases below exercise the running session and use the live fixture instead.
+const pendingDefault = mergeWorld((world) =>
+  Effect.gen(function* () {
+    const data = yield* create(world, true);
+    // A restart must not be what binds the PR. Check both sides of the checkpoint.
+    yield* load(world, data);
+    return data;
+  }),
+);
 
 it.effect.skipIf(!hasGit)(
   "a matching 1.58 receipt cannot be promoted by a new writer or consumed by the observer",
   () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld;
+      const { world, data } = yield* pendingDefault;
       yield* withServer(
         world,
         Effect.gen(function* () {
-          const { sql, store, scope, observe, get } = yield* fixture(world, true);
+          const { sql, store, scope, observe, get } = yield* load(world, data);
           const [proof] = yield* sql<{
             started: number;
           }>`SELECT started_at AS started FROM pr_creations WHERE number=12 AND default_attempt='pending'`;
@@ -237,11 +261,11 @@ for (const change of [
 ]) {
   it.effect.skipIf(!hasGit)(`rechecks ${change} after live lookup and never retries`, () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld;
+      const { world, data } = yield* pendingDefault;
       yield* withServer(
         world,
         Effect.gen(function* () {
-          const { store, sql, root, id, get, observe, scope } = yield* fixture(world, true);
+          const { store, sql, root, id, get, observe, scope } = yield* load(world, data);
           const ws = yield* store.getWorkspace(root.workspaceId);
           let ran = false;
           world.prHeadRead = Effect.gen(function* () {
@@ -341,11 +365,11 @@ for (const change of [
 for (const decision of ["ask", "refuse"] as const)
   it.effect.skipIf(!hasGit)(`host ${decision} never raises a card or arms the PR`, () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld;
+      const { world, data } = yield* pendingDefault;
       yield* withServer(
         world,
         Effect.gen(function* () {
-          const { store, sql, get, observe } = yield* fixture(world, true);
+          const { store, sql, get, observe } = yield* load(world, data);
           const result = yield* observe().pipe(
             Effect.provideService(DecisionHook, {
               enabled: Effect.succeed(true),
@@ -392,11 +416,11 @@ it.effect.skipIf(!hasGit)(
 
 it.effect.skipIf(!hasGit)("GitHub auto-merge rechecks a spawn hold added after resolution", () =>
   Effect.gen(function* () {
-    const world = yield* makeWorld;
+    const { world, data } = yield* pendingDefault;
     yield* withServer(
       world,
       Effect.gen(function* () {
-        const { store, id, root, get } = yield* fixture(world, true);
+        const { store, id, root, get } = yield* load(world, data);
         yield* store.updateWorkspace(root.workspaceId, (w) => ({
           ...w,
           charter: { ...w.charter, mergeReviewPolicy: "bot" },
@@ -422,11 +446,11 @@ it.effect.skipIf(!hasGit)("GitHub auto-merge rechecks a spawn hold added after r
 
 it.effect.skipIf(!hasGit)("a host delay cannot transfer authorization to another head", () =>
   Effect.gen(function* () {
-    const world = yield* makeWorld;
+    const { world, data } = yield* pendingDefault;
     yield* withServer(
       world,
       Effect.gen(function* () {
-        const { store, scope, observe } = yield* fixture(world, true);
+        const { store, scope, observe } = yield* load(world, data);
         let decided = false;
         yield* observe().pipe(
           Effect.provideService(DecisionHook, {
@@ -477,11 +501,11 @@ it.effect.skipIf(!hasGit)(
   "disabling the workspace option inside the launch race blocks the fence",
   () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld;
+      const { world, data } = yield* pendingDefault;
       yield* withServer(
         world,
         Effect.gen(function* () {
-          const { id, store, observe, get, root } = yield* fixture(world, true);
+          const { id, store, observe, get, root } = yield* load(world, data);
           yield* observe();
           expect((yield* get()).boundPr?.mergeWhenReady?.defaultAuthorization).toBeDefined();
           const original = store.reserveMergeFence;
@@ -522,11 +546,11 @@ for (const allow of [true, false])
     `the unasked host exchange is reserved until ${allow ? "allow" : "interruption"}`,
     () =>
       Effect.gen(function* () {
-        const world = yield* makeWorld;
+        const { world, data } = yield* pendingDefault;
         yield* withServer(
           world,
           Effect.gen(function* () {
-            const { store, sql, observe } = yield* fixture(world, true);
+            const { store, sql, observe } = yield* load(world, data);
             let reserved = false;
             yield* observe().pipe(
               Effect.provideService(DecisionHook, {

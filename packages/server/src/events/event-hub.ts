@@ -1,5 +1,6 @@
 import {
   fieldsOf,
+  type PendingRequest,
   type ServerEvent,
   type ThreadFeedEvent,
   ThreadId,
@@ -148,9 +149,16 @@ interface Client<I> {
   readonly wake: PubSub.PubSub<true>;
 }
 
+const withoutAnothersName = (request: PendingRequest, reader: string): PendingRequest => {
+  if (request.kind !== "approval" || request.onDevice?.name === undefined) return request;
+  const { name: _, ...onDevice } = request.onDevice;
+  return onDevice.person === reader ? request : { ...request, onDevice };
+};
+
 /**
  * `event` as the connections opened for `person` are sent it: Waiting on you holds a signed-in
- * person's own items and the ones for anyone (`waitsFor`), wherever the items came from. The same
+ * person's own items and the ones for anyone (`waitsFor`), wherever the items came from, and what
+ * another person's computer calls itself (`ApprovalRequest.onDevice`) is left out. The same
  * event when nothing of it is another person's, which is always so where nobody signs in.
  */
 export const eventFor = (event: ServerEvent, person: string | undefined): ServerEvent => {
@@ -168,9 +176,17 @@ export const eventFor = (event: ServerEvent, person: string | undefined): Server
       ...(helperResolved === undefined || helperResolved.length === 0 ? {} : { helperResolved }),
     };
   }
+  if (event.type === "thread.request") {
+    const request = withoutAnothersName(event.request, reader);
+    return request === event.request ? event : { ...event, request };
+  }
   if (event.type === "threads.snapshot") {
     let changed = false;
-    const threads = event.threads.map((summary) => {
+    const threads = event.threads.map((given) => {
+      const asked = given.pendingRequests.map((each) => withoutAnothersName(each, reader));
+      const renamed = asked.some((each, at) => each !== given.pendingRequests[at]);
+      if (renamed) changed = true;
+      const summary = renamed ? { ...given, pendingRequests: asked } : given;
       const waits = summary.waits === undefined ? undefined : waitsFor(summary.waits, reader);
       const helperResolved =
         summary.helperResolved === undefined ? undefined : waitsFor(summary.helperResolved, reader);

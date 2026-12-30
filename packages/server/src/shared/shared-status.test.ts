@@ -174,6 +174,23 @@ const call = (
   input: unknown,
 ) => tools.find((tool) => tool.descriptor.name === name)!.handle(THREAD, input, {});
 
+it("dates a zero count so it cannot promise that a newer file was sent", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const f = yield* folders();
+        const mirror = yield* f.forSession(threadOn(REMOTE));
+        yield* write(mirror!, "new.md", "after the last round");
+        expect(yield* call(sharedFolderTools(store, f), "shared_status", {})).toMatchObject({
+          comparedAt: expect.any(String),
+          notYetSent: 0,
+          note: expect.stringContaining("may still be unsent"),
+        });
+      }),
+    ),
+  );
+});
+
 describe("shared_get", () => {
   it("answers once files written elsewhere are on the control plane and in the caller's copy", async () => {
     await Effect.runPromise(

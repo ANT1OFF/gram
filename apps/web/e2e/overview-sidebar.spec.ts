@@ -1418,13 +1418,13 @@ test("a calm worker and its orchestrator say what they wait on, the whole list o
     "title",
     /^Paused · limit until (\w{3} )?\d{2}:\d{2}\n/,
   );
-  // A timed wake says its time, with the date once it is over a day away.
+  // A timed wake says its time, with the date once it is over a day away, and its year if another.
   await says(made.timed, /^Waiting · until (\w{3} )?\d{2}:\d{2}$/);
   await expect(waits(made.timed)).toHaveAttribute(
     "title",
     /^Waiting · until (\w{3} )?\d{2}:\d{2}\n/,
   );
-  await says(made.later, /^Waiting · until \d{1,2} \w{3} \d{2}:\d{2}$/);
+  await says(made.later, /^Waiting · until \d{1,2} \w{3} (\d{4} )?\d{2}:\d{2}$/);
   await says(made.exportPresets, "Waiting · main to move");
   await expect(waits(made.exportPresets)).toHaveAttribute("data-kind", "condition");
   await expect(waits(made.exportPresets)).toHaveAttribute(

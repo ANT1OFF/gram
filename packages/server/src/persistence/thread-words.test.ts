@@ -194,6 +194,67 @@ describe("whose words are in a thread", () => {
     ),
   );
 
+  it.effect("are told apart for the orchestrator that started a worker, and for no other", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const spawnedBy = { threadId: T2, feature: "f" };
+        yield* make(T2);
+        yield* store.addThreadWords(T2, { people: ["bo", undefined] });
+        const worker = yield* make(T1, { spawnedBy });
+        const own = { author: "server", wordsFrom: [], ownWords: [{ of: T2 }] } as const;
+        yield* store.upsertMessage(T1, said("m1", own));
+        expect(yield* store.threadWords(T1)).toEqual(byAndUnknown("bo"));
+        expect(yield* store.threadWords(T1, "t3" as ThreadId)).toEqual(byAndUnknown("bo"));
+        const told = Effect.map(store.threadWords(T1, T2), (words) => othersWrote(words, "ada"));
+        expect(yield* told).toBe(false);
+        // Its own wake says no more than it holds, and he is in the record already as he writes.
+        yield* store.addThreadWords(T1, { threads: [T1] });
+        expect(yield* told).toBe(false);
+        yield* store.updateThread(T1, (thread) => ({ ...thread, title: "Renamed" }));
+        expect(yield* told).toBe(false);
+        yield* store.addThreadWords(T1, { people: ["bo"] });
+        expect((yield* store.threadWords(T1, T2)).writers).toEqual(["bo"]);
+        // Another thread's own words count, and so does all of it once it was another's worker.
+        yield* store.addThreadWords(T1, { own: [{ of: "gone" as ThreadId }] });
+        expect((yield* store.threadWords(T1, T2)).untold).toBe(true);
+        yield* store.insertThread({ ...worker, id: "t4" as ThreadId });
+        yield* store.upsertMessage("t4" as ThreadId, said("m1", own));
+        for (const holder of [{ ...spawnedBy, threadId: T1 }, spawnedBy])
+          yield* store.updateThread("t4" as ThreadId, (thread) => ({
+            ...thread,
+            spawnedBy: holder,
+          }));
+        expect(yield* store.threadWords("t4" as ThreadId, T2)).toEqual(byAndUnknown("bo"));
+      }),
+    ),
+  );
+
+  it.effect(
+    "aren't told apart in a worker that carries on an older session, or runs elsewhere",
+    () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const spawnedBy = { threadId: T2, feature: "f" };
+          const own = { own: [{ of: T2, held: byAndUnknown("bo") }] };
+          yield* make(T1, { spawnedBy, agentSessionId: "older" });
+          yield* store.addThreadWords(T1, own);
+          expect((yield* store.threadWords(T1, T2)).writers).toEqual(["bo"]);
+          const there = {
+            workspaceId: "w",
+            workspace: "There",
+            threadId: "t",
+            server: "elsewhere",
+          };
+          const sentTo = { ...there, origin: "https://elsewhere.example", state: "running", at: 1 };
+          yield* make("t3" as ThreadId, { spawnedBy, sentTo } as unknown as Partial<Thread>);
+          yield* store.addThreadWords("t3" as ThreadId, own);
+          expect((yield* store.threadWords("t3" as ThreadId, T2)).writers).toEqual(["bo"]);
+        }),
+      ),
+  );
+
   it.effect(
     "may be another person's after a turn under a release that couldn't tell them apart",
     () =>

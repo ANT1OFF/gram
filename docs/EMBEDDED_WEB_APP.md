@@ -24,6 +24,7 @@ out. Nothing here changes the desktop app.
 | `gram-web-kit-lite.css`     | The light kit's stylesheet: Gram's theme, base styles and fonts, and its controls'. |
 | `gram-web-follow.js`        | Follows a thread's turn for a page that shows it without the app (below).           |
 | `gram-web-command-words.js` | Says what a shell command does, for a page of your own (below).                     |
+| `gram-web-dictation.js`     | Dictation for a prompt box of your own, and Settings → Voice (below).               |
 | `gram-web-look.js`          | The browser's part of Settings → Appearance, for a page of your own (below).        |
 | `theme.css`                 | The names of Gram's theme for your own Tailwind build (below).                      |
 | `classes.txt`               | Every class in `gram-web.css`, for that build to write again in one order (below).  |
@@ -75,6 +76,7 @@ another server, load the page again with other options.
 | `element`  | The element the app fills.                                                                                                                                                                                      |
 | `server`   | Where the Gram server answers: `base` is a path on your origin, or a whole URL, and the socket (`ws`) and every HTTP call go under it. Left out, it is the page's own origin. `"mock"` is the in-memory server. |
 | `basePath` | The path Gram's own routes sit under, when your page isn't at the origin's root. A thread is then at `<basePath>/t/<id>`.                                                                                       |
+| `person`   | Who is signed in, by any id of theirs that stays the same. What they write and haven't sent is kept over a reload of the tab for them alone; left out, whoever opens the tab next finds it.                     |
 | `shell`    | What you add: below.                                                                                                                                                                                            |
 
 The server authenticates the browser the way it does for Gram's own page, so serve it from your
@@ -111,7 +113,8 @@ The answer is a handle: `shell` says `"on"` or `"off"` (whether the server took 
 `update` replaces what it names of the navigation, the switcher, `threads`, `panel`, `threadsPage`, `newEntry` and `document` and keeps the rest
 (`update({ navigation })` changes counts and keeps the switcher; a key given as `undefined` takes
 that part away), `setThreadNotice` and `clearThreadNotice` put [a notice on a
-thread](#a-notice-on-a-thread), `navigate` moves the window to a path under the app, and `unmount`
+thread](#a-notice-on-a-thread), `navigate` moves the window to a path under the app,
+`forgetUnsent` empties the page and the tab of what the person wrote and hasn't sent, for when they sign out, and `unmount`
 takes the app off the page until you mount it again.
 
 ## Recovering a fronted session
@@ -212,6 +215,12 @@ and `name`), the ids of its `threads` that the window knows, and the registered 
 `machines` that run its threads and no other thread the window knows: what a list of your own needs to
 show that workspace's part. Both follow the feed. They say what belongs together and grant nothing:
 your server still decides what a person may see. Draw one icon button there. Read once, at mount.
+Where the control shows, those threads leave out Gram's "waiting on you" strip, so list what waits in
+yours: every item reaches your server as an ask ([Waiting on you as asks](EMBEDDING.md#waiting-on-you-as-asks)).
+`waiting` does the rest of what the strip did. `waiting.items` are the open items of the workspace's
+threads as Gram has them, by `askId`: show one your server has no ask for, so that nothing is in
+neither place. Each has `copyText()`, a draft's text where the ask carries none, and `dismiss(note?)`.
+`waiting.Resolved` draws what was resolved in the last day, each with Reopen.
 
 **Gram's threads.** `threads: "hidden"` leaves the workspaces and threads out of the sidebar, the
 drawer and the compact sidebar, for an app whose own places lead. Needs you, search and the
@@ -309,11 +318,16 @@ environment installs and may reach is your app's. Without the option the field i
 
 **Messages the app carries.** `messages: { send }` is offered each message a person writes in a
 thread, from its prompt box or a card's button, before Gram's server is: `send({ threadId, text,
-mode, files })`, where `mode` is `queue` for a send, `steer` into the running turn or `interrupt`
+mode, files, id })`, where `mode` is `queue` for a send, `steer` into the running turn or `interrupt`
 to stop it and answer this, and `files` counts what the person attached. Answer `{ queued }` once
 your app has taken it to the thread itself, or `undefined` to leave it to Gram's server as without
-the option. A rejection's message is shown as Gram's own refusal is, with the draft given back.
-The message is shown once the thread's feed has it. It is for a thread whose server takes a
+the option. A rejection's message is shown as Gram's own refusal is, under the message, which stays
+in the conversation to be tried again or put back in the box. A message is shown as being sent from
+the moment it leaves the box. Its `id` is the same on every try: hand it on as the key that delivers
+it once (`key` of `/embed/v1/thread-messages`), and Gram knows its copy in the thread by it. An app
+that sends it under another key names that one with the second argument's `arrivesAs`, before it
+sends. A thread's messages are offered one at a time, in the order they were written. A card's button
+sends without an `id`. The option is for a thread whose server takes a
 person's message only from your app, such as one on a machine started for a subject no person
 signs in as, which your app writes as through [a person's message for a
 thread](EMBEDDING.md#a-persons-message-for-a-thread) once it has checked the writer. A notice, or a
@@ -1105,6 +1119,55 @@ A desktop app that shows your site in a window without a title bar gives the pag
 clear of macOS's window buttons, and its top edge moves the window. A page of yours that Gram isn't
 mounted on calls the kit's `watchWindowLights` with it, which keeps `--window-lights-inset` (the
 room to leave at the top left, 0 in full screen) current.
+
+A desktop app that lends its computer can also draw what it asks the person in the page, as part of
+the chat. It then gives the page `window.gramHostedSite.asks` (`HostedSiteAsks` in
+`packages/contracts/src/desktop-bridge.ts`). Your entry calls `asks.keepsPlaces()` once as the page
+loads; an app that never hears it draws its asks where it did before. Gram's thread keeps the place
+by itself. A page of yours that lists the same request, such as an inbox, draws the kit's
+`DeviceAskPlace` with the request's id (`device.requestId` of its `ask.opened`), and in `elsewhere`
+what a browser shows. The page learns how tall the ask is and that it is there, and nothing else.
+
+Say who is signed in with `shell.signedInAs`, the id your proxy signs them as. Anyone else who reads the
+thread then sees that another person's computer is asking, with nothing to press. Left out, each reader
+is shown it as theirs, and the server refuses all but that person's no.
+
+### Dictation
+
+Gram's dictation needs a speech process, which a desktop app that shows your site can give the page
+as `window.gramHostedSite.speech`: the same calls as Gram's own desktop app gives its page
+(`DesktopSpeech` in `packages/contracts/src/speech-bridge.ts`, made by the shell package's speech
+module and its preload half). The app decides what each call needs, and the page expects to be
+refused when no press of the person's came just before. Three more calls are for an app that
+doesn't take a page's word:
+
+- `models.ask` has the app ask the person, in a window of its own, before anything is downloaded or
+  deleted. The page then asks nothing itself, and `install` and `remove` do only what was agreed.
+- `onLetGo` tells the page to close the microphone now, as when the computer is locked.
+- `useKey` tells the app which key dictation has, for an app that counts only that one as a press.
+
+In a browser there is no speech process and no microphone button.
+
+Three options of `mountGram` word it and keep it:
+
+- `shell.voice` has `app`, your desktop app's name as dictation's sentences use it, and
+  `elsewhere`, what Settings → Voice says in place of its rows where the window has no speech
+  process. `projectNames` replaces Gram's words on where a project's names are read.
+- `voice: "device"` keeps the voice settings, the person's own words and their dictation key in the
+  browser, and leaves the server's unread and unchanged: for a server several people share.
+- `shell.settings.gram` keeps the page with `voice-input`.
+
+A page of yours that Gram isn't mounted on has the same dictation from `@gram/web/dictation`, by the
+same settings and key, kept in the browser:
+
+```tsx
+<PromptDictation field={boxRef} value={text} onValue={setText} under={element} voice={VOICE} />
+```
+
+It draws the microphone button where you put it and, in the element `under`, the words as they are
+heard, a download's progress and errors. Enter and submit in the box's form finish a dictation
+first, and Escape throws it away. `VoiceSettings` is Settings → Voice. Neither asks a server
+anything, so a project's names aren't spelled there. `voice` is the object `shell.voice` takes.
 
 ### Before Gram mounts
 

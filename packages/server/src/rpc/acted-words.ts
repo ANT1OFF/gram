@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import { threadsMentioned, workspacesMentioned } from "../embedding/readable-by.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import { ofPerson } from "../persistence/words-sources.ts";
 import type { Terminals } from "../terminal/terminals.ts";
 
 /**
@@ -95,6 +96,7 @@ export const WORDLESS_RPCS: ReadonlySet<string> = new Set([
   "thread.joinTargets",
   "thread.label",
   "thread.markUnread",
+  "thread.messageStatus",
   "thread.park",
   "thread.pin",
   "thread.promptHistory",
@@ -147,12 +149,27 @@ export const threadsOfTerminals = (
 };
 
 /**
+ * Records that `person` changes the workspaces `payload` names. `noteActed` does it before an act;
+ * once it is done it is to be done again, for a digest told of the act meanwhile.
+ */
+export const noteChanged = (
+  store: Pick<ThreadStoreShape, "noteWorkspaceAct">,
+  person: string | undefined,
+  payload: unknown,
+): Effect.Effect<void> =>
+  Effect.forEach(
+    workspacesMentioned(payload),
+    (id) => store.noteWorkspaceAct(WorkspaceId.make(id), [ofPerson(person)]),
+    { discard: true },
+  );
+
+/**
  * Records that `person` acts in the threads `payload` names, in the thread whose terminal it names
  * (`threadOfTerminal`), and in the orchestrators of the workspaces it names, before the act takes
  * effect: whatever words it brings are theirs.
  */
 export const noteActed = (
-  store: Pick<ThreadStoreShape, "addThreadWords" | "getWorkspace">,
+  store: Pick<ThreadStoreShape, "addThreadWords" | "getWorkspace" | "noteWorkspaceAct">,
   person: string | undefined,
   payload: unknown,
   threadOfTerminal: ThreadOfTerminal = () => Effect.succeed(undefined),
@@ -163,6 +180,7 @@ export const noteActed = (
       const threadId = yield* threadOfTerminal(payload.terminalId);
       if (threadId !== undefined) threads.add(threadId);
     }
+    yield* noteChanged(store, person, payload);
     for (const id of workspacesMentioned(payload)) {
       const state = yield* store.getWorkspace(WorkspaceId.make(id)).pipe(Effect.option);
       const holder = state._tag === "Some" ? state.value.workspace.orchestratorThreadId : undefined;

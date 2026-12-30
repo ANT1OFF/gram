@@ -1,8 +1,7 @@
-import { secondsOf } from "./shards.mjs";
+import { SHARDS, secondsOf } from "./shards.mjs";
 
-/** The full check's shards, and the seconds of test files one of them holds. */
-export const SHARDS = 10;
-const SECONDS_PER_SHARD = 800;
+/** The seconds of test files one shard holds. */
+export const SECONDS_PER_SHARD = 2200;
 
 /** How many seconds of test files each Vitest project has among `tracked` paths. */
 export function testSeconds(tracked, graph, seconds = secondsOf) {

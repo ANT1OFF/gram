@@ -259,13 +259,16 @@ export interface Sending {
 
 const same = (a: string, b: string) => a.trim() === b.trim();
 
-/** What is still on its way once `messages` have come: each new message of the person's settles one. */
+/** What is still on its way once `messages` have come: each new message of the person's settles one,
+ * and so does a chat that took one over from the chat before. */
 export const stillSending = (
   sending: readonly Sending[],
   messages: readonly HostedCompanionMessage[],
+  takenOver: readonly string[] = [],
 ): readonly Sending[] => {
   const settled = new Set<string>();
   const left = sending.filter((each) => {
+    if (takenOver.includes(each.key)) return false;
     const came = messages.find(
       (message) =>
         message.role === "user" &&

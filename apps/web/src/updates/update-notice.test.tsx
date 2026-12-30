@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type { DesktopBridge, Settings, SettingsPatch, UpdateCheck } from "@gram/contracts";
-import { DEFAULT_SETTINGS } from "@gram/contracts";
+import { DEFAULT_SETTINGS } from "@gram/contracts/settings";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";

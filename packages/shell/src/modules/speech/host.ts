@@ -12,6 +12,7 @@ import type {
   SpeechHostMessage,
   SpeechPortPayload,
   SpeechProcessMessage,
+  SpeechSessionLimits,
 } from "../../speech-process/protocol.ts";
 import type { SpeechModelResolution } from "./model.ts";
 
@@ -45,6 +46,8 @@ export interface SpeechHostOptions {
   readonly clearTimeout: (timer: unknown) => void;
   readonly log: (fields: Readonly<Record<string, unknown>>, message: string) => void;
   readonly idleMs?: number;
+  /** What each session may take; no limit when absent. */
+  readonly limits?: SpeechSessionLimits | undefined;
 }
 
 const isSessionId = (value: unknown): value is string =>
@@ -181,7 +184,7 @@ export function createSpeechHost(options: SpeechHostOptions) {
     }
   };
 
-  const shutdownChild = (): Promise<void> => {
+  const shutdownChild = (why?: string): Promise<void> => {
     const dying = detach();
     if (dying !== null) {
       owned.get(dying)!.orderly = true;
@@ -191,7 +194,7 @@ export function createSpeechHost(options: SpeechHostOptions) {
       }, SHUTDOWN_GRACE_MS);
       dying.on("exit", () => options.clearTimeout(timer));
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Electron UtilityProcess
-      dying.postMessage({ type: "shutdown" });
+      dying.postMessage({ type: "shutdown", ...(why === undefined ? {} : { why }) });
       options.log({ source: "speech" }, "speech process shutting down");
     }
     return Promise.all(exiting).then(() => undefined);
@@ -224,6 +227,7 @@ export function createSpeechHost(options: SpeechHostOptions) {
           threads: threadsFor(request.performance),
           ...(language === undefined ? {} : { language }),
           ...(accurate === undefined ? {} : { accurate }),
+          ...(options.limits === undefined ? {} : { limits: options.limits }),
         },
         [port1],
       );
@@ -281,11 +285,12 @@ export function createSpeechHost(options: SpeechHostOptions) {
     /**
      * Has the process end its session with `stopped` and exit, killing it if it hasn't within
      * `SHUTDOWN_GRACE_MS`. Resolves once every process the host has let go of has exited, so the
-     * model's files are free; an open or prewarm already under way when it began is refused.
+     * model's files are free; an open or prewarm already under way when it began is refused. `why`
+     * is what an open session's page is told in place of "voice input was turned off".
      */
-    shutdown(): Promise<void> {
+    shutdown(why?: string): Promise<void> {
       generation++;
-      return shutdownChild();
+      return shutdownChild(why);
     },
 
     /** Suspends new native work and requires observed graceful zero EXIT for every owned child. */

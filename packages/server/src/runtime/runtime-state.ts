@@ -50,6 +50,8 @@ import type { CloseThreadOptions } from "./thread-runtimes-shape.ts";
 
 export interface InFlight {
   readonly messageId: MessageId;
+  /** A split reply still receives its tool results under the agent's original message id. */
+  splitFrom?: MessageId;
   /** The session host at the time this lane started. */
   readonly commandHost?: HostId | undefined;
   /** The turn the message started in; a background subagent's transcript is saved after it ends. */
@@ -141,6 +143,8 @@ export interface Turn {
   idleCompaction?: { compacted: boolean; readonly workspaceId: WorkspaceId | undefined };
   /** The agent may have taken a system delivery steered into it, so it gets no other. */
   unconfirmedDelivery?: true;
+  /** A delivery was steered into it, taken or not: what waits isn't tried in it by itself again. */
+  triedDelivery?: true;
   /** Messages steered straight into it that stayed queued: a later one waits behind them. */
   queuedSteers?: Set<QueueItemId>;
 }
@@ -354,6 +358,8 @@ export interface Runtime {
    * `carrying`; `superseded` once that request was replaced or cancelled (`supersedeSteered`).
    */
   steeredDelivery?: SteeredKey | undefined;
+  /** A look at the deliveries that wait is on its way (`makeKeepLooking`). */
+  lookingAtDeliveries?: boolean;
   /**
    * The delivery the open turn carries, until the adapter shows it has it or the turn is lost. One
    * `steered` into the turn (under its key) settles only as the turn ends, since what streams after
@@ -446,6 +452,12 @@ export const BUSY: ReadonlySet<ThreadStatus> = new Set([
   "running",
   "needsApproval",
   "needsInput",
+]);
+
+/** What an agent says while it works on its turn. */
+export const WORK_STATUSES: ReadonlySet<AgentStatus> = new Set<AgentStatus>([
+  "running",
+  "compacting",
 ]);
 
 export const ACTIVITY_THROTTLE_MS = 250;

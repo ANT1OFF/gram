@@ -100,6 +100,7 @@ const onMachineServer = <A, E>(
             stops: {
               keep: () => undefined,
               changesHeard: () => undefined,
+              savedAgain: () => undefined,
               blocked: () => undefined,
             },
           } as never;

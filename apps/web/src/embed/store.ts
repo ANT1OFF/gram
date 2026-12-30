@@ -26,6 +26,7 @@ import type {
   ShellThreadsPage,
   ShellToolCard,
   ShellToolCardProps,
+  ShellVoice,
   ShellWorkspaceActionProps,
 } from "./contract";
 
@@ -47,6 +48,8 @@ export interface EmbedShellState {
   /** The page of every thread, as the embedding app words it; Gram's own words while empty. */
   readonly threadsPage: ShellThreadsPage;
   readonly machines: ShellMachines;
+  /** `ShellContributions.signedInAs`. */
+  readonly signedInAs: string | undefined;
   /** The prompt box's model list as the embedding app narrows it; every model while empty. */
   readonly models: ShellModels;
   /** The pages and commands the embedding app adds to the palette; none while empty. */
@@ -73,6 +76,8 @@ export interface EmbedShellState {
   readonly environments: ShellEnvironments | undefined;
   /** Which of Gram's Settings pages stay and the app's own: all of Gram's while empty. Set once. */
   readonly settings: ShellSettings;
+  /** Dictation as the embedding app words it; Gram's own words while undefined. Set once. */
+  readonly voice: ShellVoice | undefined;
   /** The embedding app's control for the workspace the window is on; none while undefined. */
   readonly workspaceAction: ComponentType<ShellWorkspaceActionProps> | undefined;
   /**
@@ -97,6 +102,7 @@ export const useEmbedShell = create<EmbedShellState>()(() => ({
   attention: undefined,
   threadsPage: {},
   machines: {},
+  signedInAs: undefined,
   models: {},
   palette: {},
   newEntry: undefined,
@@ -108,6 +114,7 @@ export const useEmbedShell = create<EmbedShellState>()(() => ({
   repositories: undefined,
   environments: undefined,
   settings: {},
+  voice: undefined,
   workspaceAction: undefined,
   chrome: "window",
   frame: undefined,
@@ -126,6 +133,7 @@ export const EMPTY_SHELL: EmbedShellState = {
   attention: undefined,
   threadsPage: {},
   machines: {},
+  signedInAs: undefined,
   models: {},
   palette: {},
   newEntry: undefined,
@@ -137,6 +145,7 @@ export const EMPTY_SHELL: EmbedShellState = {
   repositories: undefined,
   environments: undefined,
   settings: {},
+  voice: undefined,
   workspaceAction: undefined,
   chrome: "window",
   frame: undefined,
@@ -394,6 +403,10 @@ export const useMachineNoun = () =>
 /** Whether a machine started on demand reaches every repository of the person's, unasked. */
 export const useMachineReachesTheirs = () =>
   useEmbedShell((s) => s.machines.repositories === "theirs");
+
+/** Whether something that waits on `person` alone waits on somebody else than who is signed in. */
+export const useWaitsOnAnother = (person: string) =>
+  useEmbedShell((s) => s.signedInAs !== undefined && s.signedInAs !== person);
 
 /** Whether the deployment keeps merging to people, whatever the autonomy (`ShellMachines.merges`). */
 export const usePersonMerges = () => useEmbedShell((s) => s.machines.merges === "person");

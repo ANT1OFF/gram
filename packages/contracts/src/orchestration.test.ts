@@ -43,8 +43,6 @@ import {
   connectorListed,
   connectorSetOf,
   DEFAULT_CHARTER,
-  DEFAULT_MEMORY_UPDATE_EVERY_HOURS,
-  DEFAULT_MEMORY_UPDATE_MIN_ITEMS,
   leftOutBy,
   memoryUpdateModeOf,
   memoryUpdateRuleOf,
@@ -180,15 +178,16 @@ describe("orchestration schemas", () => {
       workerMode: "auto",
       orchestratorModel: { agent: "claude", model: "opus", variant: "high", speed: "standard" },
       // A new workspace starts with the built workspace features on: going beyond the roster when
-      // none of it fits, models clear of a limit, the default branch watched, memory updates on.
+      // none of it fits, models clear of a limit, the default branch watched. Memory updates run
+      // when asked, and apply themselves.
       otherWorkerModels: true,
       routeAtLimit: true,
       watchDefaultBranch: true,
-      memoryUpdateEveryHours: DEFAULT_MEMORY_UPDATE_EVERY_HOURS,
-      automaticDreamThreshold: DEFAULT_MEMORY_UPDATE_MIN_ITEMS,
+      memoryUpdateMode: "auto",
     });
     expect(fresh).not.toHaveProperty("mergeDefault");
-    expect(memoryUpdateModeOf(fresh)).toBe("review");
+    expect(memoryUpdateModeOf(fresh)).toBe("auto");
+    expect(memoryUpdateRuleOf(fresh)).toBeUndefined();
     expect(fresh).not.toHaveProperty("workerModels");
     expect(newWorkspaceCharter({ recommended: true }).otherWorkerModels).toBe(true);
     // A saved roster keeps its model and the profile the user picked.
@@ -216,6 +215,9 @@ describe("orchestration schemas", () => {
     expect(stored).not.toHaveProperty("mergeDefault");
     expect(DEFAULT_CHARTER).not.toHaveProperty("mergeDefault");
     expect(memoryUpdateRuleOf(stored)).toBeUndefined();
+    // One that never saved a mode has its updates wait for review, as when it was made.
+    expect(memoryUpdateModeOf(stored)).toBe("review");
+    expect(DEFAULT_CHARTER).not.toHaveProperty("memoryUpdateMode");
     // A blank footer appends nothing; one is kept trimmed, and a footer too long is refused.
     expect(briefFooterOf({ workerBriefFooter: "  \n " })).toBeUndefined();
     expect(briefFooterOf({ workerBriefFooter: "  Run X before merging.\n" })).toBe(

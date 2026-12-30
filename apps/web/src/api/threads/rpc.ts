@@ -1,18 +1,47 @@
 import { MessageId } from "@gram/contracts";
 
 import { resubscribing } from "../connection";
-import { isThreadNotFound } from "../errors";
+import { isNotImplemented, isThreadNotFound } from "../errors";
 import { iterate, runMessage, run, type RpcContext } from "../rpc-client";
 import type { ApiThreadFeedEvent } from "../types";
 import { isAnswerOverHttp, postAnswer, postAnswers } from "./answer-over-http";
-import type { ThreadsApi } from "./types";
+import type { SendOptions, ThreadsApi } from "./types";
+import { threadListInParts } from "./whole-thread-list";
+
+const message = (options: SendOptions | undefined): typeof runMessage =>
+  options?.once === true ? (call) => run(call) : runMessage;
 
 /** `ThreadsApi` over the RPC client. Feeds resubscribe through `connection` when the socket drops. */
 export const threadsRpc = ({ client, connection }: RpcContext): ThreadsApi => {
   const answers = { overHttp: false };
   return {
-    events: (signal) =>
-      resubscribing((s) => iterate(client["events.subscribe"](undefined), s), connection, signal),
+    events: (signal, dropped) => {
+      const list = threadListInParts();
+      return resubscribing(
+        async function* (s) {
+          try {
+            const held = list.held();
+            const asked = held === undefined ? undefined : { held };
+            yield* list.whole(iterate(client["events.subscribeInParts"](asked), s));
+            return;
+          } catch (error) {
+            if (!isNotImplemented(error)) throw error;
+          }
+          connection.awaitsLongFrame(true);
+          try {
+            for await (const event of iterate(client["events.subscribe"](undefined), s)) {
+              connection.awaitsLongFrame(false);
+              yield event;
+            }
+          } finally {
+            connection.awaitsLongFrame(false);
+          }
+        },
+        connection,
+        signal,
+        { dropped },
+      );
+    },
     threadFeed: (threadId, signal, resume) =>
       resubscribing<ApiThreadFeedEvent>(
         (s) => {
@@ -50,28 +79,30 @@ export const threadsRpc = ({ client, connection }: RpcContext): ThreadsApi => {
     },
     createThread: (input) => run(client["thread.create"](input)),
     send: (threadId, input, options) =>
-      runMessage(
+      message(options)(
         client["thread.send"]({
           threadId,
           input,
-          clientMessageId: crypto.randomUUID(),
+          clientMessageId: options?.clientMessageId ?? crypto.randomUUID(),
           ...(options?.deviceGrant === undefined ? {} : { deviceGrant: options.deviceGrant }),
           ...(options?.deviceNone === undefined ? {} : { deviceNone: options.deviceNone }),
         }),
         connection,
       ),
     steer: (threadId, input, options) =>
-      runMessage(
+      message(options)(
         client["thread.steer"]({
           threadId,
           input,
-          clientMessageId: crypto.randomUUID(),
+          clientMessageId: options?.clientMessageId ?? crypto.randomUUID(),
           ...(options?.interrupt === true ? { interrupt: true } : {}),
           ...(options?.deviceGrant === undefined ? {} : { deviceGrant: options.deviceGrant }),
           ...(options?.deviceNone === undefined ? {} : { deviceNone: options.deviceNone }),
         }),
         connection,
       ),
+    messageStatus: (threadId, clientMessageId) =>
+      run(client["thread.messageStatus"]({ threadId, clientMessageId })),
     deviceWanted: (threadId, offer, signal) =>
       run(client["thread.deviceWanted"]({ threadId, offer }), signal),
     deviceAnswer: (threadId, offer, answer) =>
@@ -81,6 +112,8 @@ export const threadsRpc = ({ client, connection }: RpcContext): ThreadsApi => {
     resumeAfterMachineLost: (threadId) =>
       run(client["thread.resumeAfterMachineLost"]({ threadId })),
     restoreFromBranch: (threadId) => run(client["thread.restoreFromBranch"]({ threadId })),
+    threadSummary: (threadId) => run(client["thread.summary"]({ threadId })),
+    wholeThread: (threadId) => run(client["thread.whole"]({ threadId })),
     savedDiff: (threadId) => run(client["thread.savedDiff"]({ threadId })),
     cancelLimitWait: (threadId) => run(client["thread.cancelLimitWait"]({ threadId })),
     restartSession: (threadId, midTurn) =>

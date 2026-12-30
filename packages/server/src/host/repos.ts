@@ -18,6 +18,19 @@ import { branchesLater } from "./clone-later.ts";
 
 const CLONE_TIMEOUT_MS = 15 * 60_000;
 const FETCH_TIMEOUT_MS = 2 * 60_000;
+const CLONE_AGAIN_AFTER = ["2 seconds", "10 seconds"] as const;
+
+const connectionBroke = (stderr: string): boolean => {
+  if (
+    /(?:HTTP(?:\/[\d.]+)?|returned error:) 4\d\d\b|denied|forbidden|not found|authentication failed|not authorized/i.test(
+      stderr,
+    )
+  )
+    return false;
+  return /early EOF|unexpected disconnect|RPC failed; curl (?:18|28|52|55|56|92)\b|connection (?:was )?reset|the remote end hung up unexpectedly/i.test(
+    stderr,
+  );
+};
 
 /**
  * Only the transports a repository's remote is reached over: never `file`, `ext` or the
@@ -269,7 +282,7 @@ export const reposOn = (
           const partial = `${dest}.cloning-${randomBytes(4).toString("hex")}`;
           const clone = Effect.gen(function* () {
             const within = { timeoutMs: CLONE_TIMEOUT_MS, env };
-            const cloned = yield* on(
+            const attempt = on(
               soon === undefined
                 ? remoteGit(
                     dirname(dest),
@@ -300,6 +313,14 @@ export const reposOn = (
                     within,
                   ),
             ).pipe(Effect.mapError((error) => failed(error.message)));
+            let cloned = yield* attempt;
+            for (const wait of CLONE_AGAIN_AFTER) {
+              if (cloned.status === 0 || !connectionBroke(cloned.stderr)) break;
+              yield* Effect.logWarning(`Clone connection lost. Retrying in ${wait}.`);
+              rmSync(partial, { recursive: true, force: true });
+              yield* Effect.sleep(wait);
+              cloned = yield* attempt;
+            }
             if (cloned.status !== 0)
               return yield* failed(`Couldn't clone ${url}: ${cloned.stderr.trim()}`);
             if (soon !== undefined && !(yield* branches.mark(partial)))

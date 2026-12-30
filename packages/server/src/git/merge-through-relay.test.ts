@@ -20,6 +20,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { TEST_CONFIG } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { MergeRecheckMs } from "./merge-when-ready.ts";
 import { hasGit } from "./test-repo.ts";
 
 /**
@@ -136,7 +137,7 @@ describe.skipIf(!hasGit || ROUTE === undefined)("an armed merge through a relay"
             expect(merged ? "merged" : "not merged").toBe(EXPECTED);
           }),
         );
-      }).pipe(Effect.scoped),
+      }).pipe(Effect.scoped, Effect.provideService(MergeRecheckMs, 1_000)),
     90_000,
   );
 });

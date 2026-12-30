@@ -11,6 +11,7 @@ import type {
   QueueItemId,
   RequestAnswer,
   RequestId,
+  MessageStatus,
   RespondManyResult,
   RestartMidTurn,
   RestartSessionResult,
@@ -29,6 +30,7 @@ import type {
   ThreadLabels,
   ThreadPlan,
   ThreadSearchResult,
+  ThreadSummary,
   ToolCallRef,
   ToolOutput,
   ToolOutputEvent,
@@ -49,9 +51,25 @@ import type {
   SearchThreadsOptions,
 } from "../types";
 
+/** What a message goes out with beside its input. */
+export interface SendOptions {
+  readonly deviceGrant?: SignedTurnGrant;
+  readonly deviceNone?: DeviceNoGrant;
+  /** The id the message is sent under, once however often it is tried; made up when absent. */
+  readonly clientMessageId?: string;
+  /**
+   * Told, before it goes, the id its copy will have where the embedding app carries it under
+   * another, or `undefined` where the app can't say which.
+   */
+  readonly arrivesAs?: (id: string | undefined) => void;
+  /** Rejects when the answer is lost, for a caller that settles that itself (`messageStatus`). */
+  readonly once?: boolean;
+}
+
 /** A thread: its feed and history, its turns and queue, and the sidebar and close actions on it. */
 export interface ThreadsApi {
-  events(signal: AbortSignal): AsyncIterable<ApiServerEvent>;
+  /** The server's events, from a list of all threads on; `dropped` hears each lost connection. */
+  events(signal: AbortSignal, dropped?: () => void): AsyncIterable<ApiServerEvent>;
   /**
    * The thread's feed, resubscribed after a drop. `resume` is asked before each subscription where
    * to resume from (`ThreadFeed.resume`); without it, or when it answers `undefined`, each one
@@ -77,11 +95,7 @@ export interface ThreadsApi {
    * `deviceGrant`: the grant a device the person lends signed for this message, which lets the
    * turn it starts ask that device (`thread.send`). `deviceNone`: why the desktop app gave none.
    */
-  send(
-    threadId: ThreadId,
-    input: UserInput,
-    options?: { readonly deviceGrant?: SignedTurnGrant; readonly deviceNone?: DeviceNoGrant },
-  ): Promise<SendResult>;
+  send(threadId: ThreadId, input: UserInput, options?: SendOptions): Promise<SendResult>;
   /**
    * Into the running turn, after the tool calls under way; with `interrupt`, the turn stops now
    * and the agent answers it.
@@ -89,12 +103,10 @@ export interface ThreadsApi {
   steer(
     threadId: ThreadId,
     input: UserInput,
-    options?: {
-      readonly interrupt?: boolean;
-      readonly deviceGrant?: SignedTurnGrant;
-      readonly deviceNone?: DeviceNoGrant;
-    },
+    options?: SendOptions & { readonly interrupt?: boolean },
   ): Promise<void>;
+  /** What became of a message sent under `clientMessageId`; asks only, and sends nothing. */
+  messageStatus(threadId: ThreadId, clientMessageId: string): Promise<MessageStatus>;
   /** Until the turn of the message sent with `offer` wants the person's computer, or can't. */
   deviceWanted(
     threadId: ThreadId,
@@ -117,7 +129,10 @@ export interface ThreadsApi {
    * from the remote (`ThreadError.code` `kept-work-gone`): the person's choice to drop it.
    */
   restoreFromBranch(threadId: ThreadId): Promise<void>;
+  /** One thread as the list of all of them has it, with its long texts. */
+  threadSummary(threadId: ThreadId): Promise<ThreadSummary>;
   /** The diff behind `Thread.savedWork`, while this Gram still holds it; `saved` absent if not. */
+  wholeThread(threadId: ThreadId): Promise<Thread>;
   savedDiff(threadId: ThreadId): Promise<{ readonly saved?: SavedDiff }>;
   /** Stops a thread's limit wait; it stands failed until the user sends. */
   cancelLimitWait(threadId: ThreadId): Promise<void>;

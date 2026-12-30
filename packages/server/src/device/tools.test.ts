@@ -28,7 +28,8 @@ import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ThreadWaits } from "../waits/service.ts";
 import type { OnlineDevice } from "./devices.ts";
 import { DEVICE_APP } from "./app-tool.ts";
-import { DEVICE_LIST_FILES, DEVICE_READ_FILE, DEVICE_RUN, deviceTools, fileText } from "./tools.ts";
+import { fileText } from "./paths-and-text.ts";
+import { DEVICE_LIST_FILES, DEVICE_READ_FILE, DEVICE_RUN, deviceTools } from "./tools.ts";
 import { makeDeviceTurns } from "./turns.ts";
 import {
   ORIGIN,
@@ -108,6 +109,7 @@ describe("a device grant", () => {
       const sent = yield* turns.sending(
         thread.id,
         ADA.id,
+        { text: "first thing" },
         grantFor(key, thread.id),
         runtimes.send(thread.id, { text: "first thing" }),
       );
@@ -174,19 +176,18 @@ describe("a device grant", () => {
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
-  it.effect("binds nothing for a message the busy thread queued, when its turn comes", () =>
+  it.effect("binds a message the busy thread queued to its turn, not to the one before", () =>
     Effect.gen(function* () {
       const key = deviceKey();
       const { device } = fakeDevice(key, ADA);
       const w = yield* setup([device]);
       yield* w.send(BO.id, undefined, "something first");
       yield* sentCount(w.session, 2);
-      expect(yield* w.send(ADA.id, grantFor(key, w.thread.id))).toMatchObject({ queued: true });
+      expect(yield* w.as(ADA.id).send(grantFor(key, w.thread.id))).toMatchObject({ queued: true });
+      expect(yield* list(w)).toMatchObject({ refused: "no-device-turn" });
       yield* w.session.completeTurn();
       yield* sentCount(w.session, 3);
-      expect(yield* w.session.callTool(DEVICE_LIST_FILES, {})).toMatchObject({
-        refused: "no-device-turn",
-      });
+      expect(yield* list(w)).toMatchObject({ folders: ["site"] });
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
@@ -508,7 +509,7 @@ describe("a message written while the turn runs", () => {
 
   for (const [who, person, expected] of [
     ["someone else", BO.id, { why: "other-input" }],
-    ["its writer", ADA.id, { folders: ["site"] }],
+    ["its writer", ADA.id, { why: "edited" }],
   ] as const)
     it.live(`counts a message ${who} edited while it waited as ${who}'s`, () =>
       Effect.gen(function* () {
@@ -549,18 +550,28 @@ describe("a message written while the turn runs", () => {
       }).pipe(Effect.provide(RuntimeTestLayer), Effect.scoped),
     );
 
-  it.effect("gives nothing to a turn a wake started", () =>
-    Effect.gen(function* () {
-      const key = deviceKey();
-      const { device } = fakeDevice(key, ADA);
-      const w = yield* setup([device]);
-      yield* w.runtimes.send(w.thread.id, { text: "a worker reported", author: "server" });
-      yield* sentCount(w.session, 2);
-      yield* w.as(ADA.id).steer(grantFor(key, w.thread.id));
-      const refusal = yield* list(w);
-      expect(refusal).toMatchObject({ refused: "no-device-turn", why: "other-input" });
-      expect(refusal["message"]).toContain("once this turn has ended");
-    }).pipe(Effect.provide(RuntimeTestLayer)),
+  it.effect(
+    "gives a turn a wake started the computer, unless nobody can say whose words it brings",
+    () =>
+      Effect.gen(function* () {
+        const key = deviceKey();
+        const { device } = fakeDevice(key, ADA);
+        const w = yield* setup([device]);
+        yield* w.runtimes.send(w.thread.id, { text: "a wake", author: "server", wordsFrom: [] });
+        yield* sentCount(w.session, 2);
+        yield* w.as(ADA.id).steer(grantFor(key, w.thread.id));
+        expect(yield* list(w)).toMatchObject({ folders: ["site"] });
+        yield* w.session.completeTurn();
+        yield* idle(w.thread.id);
+        yield* w.runtimes.send(w.thread.id, { text: "a worker reported", author: "server" });
+        yield* sentCount(w.session, 3);
+        yield* w.as(ADA.id).steer(grantFor(key, w.thread.id));
+        const refusal = yield* list(w);
+        expect(refusal).toMatchObject({ refused: "no-device-turn", why: "untold" });
+        expect(refusal["message"]).toContain(
+          "remove the text, save, and then write it anew in other words",
+        );
+      }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
   it.live("leaves a command under way alone, and a refusal final", () =>

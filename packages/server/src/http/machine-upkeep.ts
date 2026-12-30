@@ -12,6 +12,7 @@ import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import { UPKEEP_FRESH_MS } from "../host/status-check.ts";
 import { cancelStop, prepareStop, readyOnGoing, resumeOwedMachines } from "../host/stop-resume.ts";
 import { startThreadChanges } from "../host/thread-changes.ts";
+import { startUnsavedNotices } from "../host/unsaved-notices.ts";
 import { startWipKeeper } from "../host/wip-keeper.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
@@ -42,11 +43,13 @@ export const startMachineUpkeep = (deps: MachineUpkeepDeps) =>
       store: deps.store,
       objects: yield* ObjectStore,
     });
+    const hub = yield* Effect.serviceOption(EventHub);
+    if (Option.isSome(hub))
+      yield* startUnsavedNotices({ stops: deps.hosts.stops, store: deps.store, hub: hub.value });
     yield* startWipKeeper(deps);
     const off = deps.hosts.onGoing(readyOnGoing(deps));
     yield* Effect.addFinalizer(() => Effect.sync(off));
     yield* resumeOwedMachines(deps);
-    const hub = yield* Effect.serviceOption(EventHub);
     const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
     yield* startMemoryReports(
       deps.hosts,

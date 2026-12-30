@@ -24,6 +24,7 @@ import type { AllowedBeforehand } from "./beforehand.ts";
 import type { GrantLedger } from "./grants.ts";
 import type { TokenKeeper } from "./hosted.ts";
 import type { AskLimits } from "./limits.ts";
+import { sentDeviceName } from "./device-name.ts";
 import { type DeviceServeEnd, serveDevice } from "./serve.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -51,7 +52,11 @@ export const LENDING_HANG_UP_GRACE_MS = 100;
 export const LENDING_HANG_UP_MOST_MS = 1_000;
 /** How long a dial may take to open. */
 export const LENDING_OPEN_MS = 15_000;
-/** Waits between dials that failed, doubling from the first to the most. */
+/**
+ * Waits between dials, doubling from the first to the most while they fail. Each is drawn from
+ * one to two times that, and never above the most: a server that ends every connection at once,
+ * as a release does, isn't dialled by every device at once.
+ */
 export const LENDING_RETRY_FIRST_MS = 1_000;
 export const LENDING_RETRY_MOST_MS = 60_000;
 
@@ -90,6 +95,10 @@ export interface ServerLendingOptions extends Pick<
   readonly awake?: () => boolean;
   /** What the person allowed beforehand, for when they are away. Left out, nothing. */
   readonly beforehand?: AllowedBeforehand | undefined;
+  /** What this computer is called. */
+  readonly machineName?: string | undefined;
+  /** `HostedDeviceOptions.asksInPages`. */
+  readonly asksInPages?: boolean | undefined;
   /** The wall clock, for what the server reads. */
   readonly now: () => number;
   /**
@@ -101,6 +110,8 @@ export interface ServerLendingOptions extends Pick<
   /** How each connection went, for the lending mark and the activity window. */
   readonly onConnection?: (workspace: string, state: "connected" | "closed") => void;
   readonly retryFirstMs?: number;
+  /** From 0 up to 1, for how far a wait is drawn out. `Math.random` when left out. */
+  readonly random?: () => number;
 }
 
 export interface ServerLending {
@@ -152,6 +163,7 @@ export const makeServerLending = (
     );
     const connect = options.connect ?? connectWebSocket;
     const first = options.retryFirstMs ?? LENDING_RETRY_FIRST_MS;
+    const random = options.random ?? Math.random;
 
     const unlocked = options.unlocked ?? options.present;
     const awake = options.awake ?? unlocked;
@@ -166,6 +178,7 @@ export const makeServerLending = (
     const lentNow = (id: string) => options.workspaces().find((workspace) => workspace.id === id);
 
     const { appHost } = options;
+    const name = sentDeviceName(options.machineName);
 
     const helloOf = (id: string): DeviceHello => {
       const workspace = lentNow(id);
@@ -182,6 +195,10 @@ export const makeServerLending = (
           ? {}
           : { apps: apps.map(([appId, { label }]) => ({ id: appId, label })), appTasks: true }),
         ...(options.beforehand === undefined ? {} : { standing: true }),
+        anyThread: true,
+        ...(options.asksInPages === true ? { asks: true } : {}),
+        waits: true,
+        ...(name === undefined ? {} : { name }),
       };
     };
 
@@ -247,17 +264,32 @@ export const makeServerLending = (
             yield* Effect.sleep(Math.min(left, 1_000));
           }
         });
-        const served = serveDevice(socket, {
-          hello,
-          gate,
-          token: async () => {
-            const renewed = await options.keeper.fresh("device:connect");
-            if (!renewed.ok) return undefined;
-            deadline = renewed.token.expiresAt;
-            return renewed.token.accessToken;
+        let opened = false;
+        const served = serveDevice(
+          socket,
+          {
+            hello,
+            gate,
+            token: async () => {
+              const renewed = await options.keeper.fresh("device:connect");
+              if (!renewed.ok) return undefined;
+              deadline = renewed.token.expiresAt;
+              return renewed.token.accessToken;
+            },
           },
-        }).pipe(Effect.onExit(() => Effect.sync(() => options.onConnection?.(id, "closed"))));
-        options.onConnection?.(id, "connected");
+          {
+            onOpen: () => {
+              opened = true;
+              options.onConnection?.(id, "connected");
+            },
+          },
+        ).pipe(
+          Effect.onExit(() =>
+            Effect.sync(() => {
+              if (opened) options.onConnection?.(id, "closed");
+            }),
+          ),
+        );
         const started = options.elapsed();
         const end: DeviceServeEnd | "expired" = yield* Effect.raceFirst(served, expiry);
         entry.gate = undefined;
@@ -275,8 +307,9 @@ export const makeServerLending = (
           );
           if (end === "signed-out") return;
           if (end === "lasted") entry.nextWaitMs = first;
-          const wait = entry.nextWaitMs;
-          entry.nextWaitMs = Math.min(wait * 2, LENDING_RETRY_MOST_MS);
+          const least = entry.nextWaitMs;
+          entry.nextWaitMs = Math.min(least * 2, LENDING_RETRY_MOST_MS);
+          const wait = Math.min(least * (1 + random()), LENDING_RETRY_MOST_MS);
           const dialsAgain = Deferred.makeUnsafe<void>();
           entry.dialsAgain = dialsAgain;
           yield* Effect.raceFirst(Effect.sleep(wait), Deferred.await(dialsAgain));

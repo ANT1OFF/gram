@@ -686,6 +686,7 @@ export const makeAgentEvents = ({
               ? {}
               : { telemetryVersion: event.telemetryVersion }),
             ...(event.contextWindow === undefined ? {} : { contextWindow: event.contextWindow }),
+            ...(event.compactsAt === undefined ? {} : { compactsAt: event.compactsAt }),
             ...(event.contextTokens === undefined ? {} : { contextTokens: event.contextTokens }),
             ...bookCost(rt.cost, event),
             ...(event.cacheWrites === undefined ? {} : { cacheWrites: event.cacheWrites }),

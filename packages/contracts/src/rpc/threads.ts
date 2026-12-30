@@ -47,6 +47,7 @@ import {
 } from "../waits.ts";
 import {
   CheckoutRequest,
+  MessageStatus,
   RespondManyResult,
   RestartMidTurn,
   RestartSessionResult,
@@ -55,6 +56,7 @@ import {
   ThreadHistoryPage,
   ThreadSearchResult,
 } from "../threads.ts";
+import { ThreadSummary } from "../thread-summary.ts";
 import { RestoreWorktreeResult, WorktreeRemoval } from "../worktrees.ts";
 import { PositiveInt, errors, threadRef } from "./shared.ts";
 
@@ -121,6 +123,11 @@ export const ThreadRpcs = RpcGroup.make(
     },
     error: errors(ThreadNotFound, InvalidState),
   }),
+  Rpc.make("thread.messageStatus", {
+    payload: { ...threadRef, clientMessageId },
+    success: MessageStatus,
+    error: errors(ThreadNotFound),
+  }),
   Rpc.make("thread.deviceWanted", {
     payload: {
       ...threadRef,
@@ -151,6 +158,16 @@ export const ThreadRpcs = RpcGroup.make(
   Rpc.make("thread.restoreFromBranch", {
     payload: threadRef,
     error: errors(ThreadNotFound, InvalidState),
+  }),
+  Rpc.make("thread.whole", {
+    payload: threadRef,
+    success: Thread,
+    error: errors(ThreadNotFound),
+  }),
+  Rpc.make("thread.summary", {
+    payload: threadRef,
+    success: ThreadSummary,
+    error: errors(ThreadNotFound),
   }),
   Rpc.make("thread.savedDiff", {
     payload: threadRef,

@@ -358,14 +358,42 @@ with them.
 
 - **Each request is asked on the computer**, by the app's main process, on a card no page can read,
   click or draw. A yes holds for exactly what that card showed.
-- **An app that embeds this may let the person allow a folder beforehand.** That choice is the
-  computer's own record, which nothing a server says can make, widen or lengthen. The server's word
-  can only hold a request back: it says when another signed-in person wrote in the thread, or when
-  it can't tell who wrote part of it (`othersWrote`), and the person is then asked all the same.
-- **Text from GitHub, a chat, an event or a worker's report doesn't hold it back**, nor what the
-  agent reads by itself: files, web pages, command output. So under such a choice any of it can
-  steer an agent into running a command with nobody asked. An app that offers the choice has to say
-  so first.
+- **The thread shows it too, as an approval nobody can allow there.** It names the request as the
+  server has it, for that person alone, and takes only their no. In that computer's app the page
+  keeps an empty place for it and learns no more than the card's height: the app draws the card
+  over the place, from its own copy, while the place is whole in sight and still.
+- **An app that embeds this may let the person allow requests beforehand**, by the workspace, folder
+  and thread it is told of. That choice is the computer's own record, which nothing a server says
+  can make, widen or lengthen. Under it nobody is asked.
+- **In a folder any thread that works for the person may ask**, a worker's too, whatever began its
+  turn. Whose thread it is is the server's word: who started it, or in an orchestrator nobody
+  started, who wrote there last. Another person who writes or answers in the turn itself ends it, and a
+  worker started in such a turn works for nobody. At most eight commands that nobody was asked
+  about run at once for one server.
+  Who else wrote in the thread before is shown on the card, not a reason to refuse. An app from
+  before this, and the use of apps, go by the points below.
+- **A person's message lets its turn ask for ten minutes.** The computer signs a note for it at the
+  click, and refuses one that isn't its own, is for another thread or is out of time. A message that
+  waited in the thread's queue counts from when its turn took it. How long it waited is the server's
+  word, of which the computer counts an hour at most: so a server that was taken over can stretch a
+  note from ten minutes to seventy after the time the computer signed, and no further. An edited message needs a new note.
+- **What ends that is another person**: one who writes in the turn, answers a card or changes what
+  waits on the user, or text whose writer can't be told. A wake, a digest, a worker's report or
+  text from outside doesn't by itself, whether it began the turn or joined it. Each carries whose
+  words it holds, and another person's in it do. A text kept in a workspace, such as a routine or a
+  feature's plan, stays everyone's who wrote something of it until it is removed. The same words
+  saved again within 30 days, as by an undo, are theirs too; the server keeps a hash of a removed
+  text for that, never the text. So such text can steer what the agent asks for, which the person
+  sees on the card.
+- **An orchestrator's own words don't end it as its worker reports back.** The orchestrator has them
+  already. So another person's words that reached it in an earlier turn, and that it passed on, can
+  come back that way. What a person wrote and Gram copied into the
+  orchestrator's message counts as that person's. What came to the worker by any other way ends it as usual, and so does all of a
+  worker the orchestrator didn't start, took on again, or that ran under a release from before this.
+- **Text from GitHub, a chat, an event or a worker's report doesn't hold a request back**, nor what
+  the agent reads by itself: files, web pages, command output. Nor does what a colleague wrote to an
+  orchestrator hold back its workers. So under a choice from beforehand any of it can steer an agent
+  into running a command with nobody asked. An app that offers the choice has to say so first.
 - **Does not.** Protect against a hosted server that was taken over while such a choice stands: it
   decides what is sent and what it says of the thread.
 

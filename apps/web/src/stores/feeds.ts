@@ -277,7 +277,7 @@ export function useServerEvents() {
   const queryClient = useQueryClient();
   useEffect(() => {
     const abort = new AbortController();
-    const { applyEvent } = useThreadsStore.getState();
+    const { applyEvent, outdated } = useThreadsStore.getState();
     const ledgerLive = (workspaceId: WorkspaceId) => ledgerStreamLive(api, workspaceId);
     let snapshots = 0;
     const batch = createFrameBatch<ApiServerEvent>(
@@ -295,9 +295,13 @@ export function useServerEvents() {
       applyServerEvents,
     );
     const unregister = setServerEventsFlush(batch.flush);
+    const dropped = () => {
+      batch.flush();
+      outdated();
+    };
     void (async () => {
       try {
-        for await (const event of api.events(abort.signal)) batch.push(event);
+        for await (const event of api.events(abort.signal, dropped)) batch.push(event);
       } catch (error) {
         if (!abort.signal.aborted) console.error("event feed ended", error);
       } finally {
@@ -307,7 +311,7 @@ export function useServerEvents() {
     return () => {
       abort.abort();
       unregister();
-      batch.flush();
+      dropped();
     };
   }, [api, queryClient]);
 }

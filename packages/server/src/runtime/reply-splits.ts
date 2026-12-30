@@ -65,8 +65,19 @@ export const makeSplitAfterSteer =
     Effect.gen(function* () {
       if (!("messageId" in sent) || sent.messageId === undefined) return sent;
       const original = sent.messageId;
+      const part = sent.type === "chunk" ? sent.chunk : sent;
+      const owner = () => {
+        const current = rt.splitReplies.get(original)?.into;
+        const latest = current === undefined ? undefined : rt.open.get(current);
+        if (latest?.accumulator.updates(part)) return latest;
+        for (const lane of rt.open.values()) {
+          if (lane.messageId !== original && lane.splitFrom !== original) continue;
+          if (lane.accumulator.updates(part)) return lane;
+        }
+        return undefined;
+      };
       if (sent.type !== "chunk") {
-        const into = rt.splitReplies.get(original)?.into;
+        const into = owner()?.messageId ?? rt.splitReplies.get(original)?.into;
         return into === undefined ? sent : { ...sent, messageId: into };
       }
       const { chunk } = sent;
@@ -79,12 +90,19 @@ export const makeSplitAfterSteer =
             type: "start",
             messageMetadata: startOf(metadata, { messageId: original, after }),
           });
+          const lane = rt.open.get(next);
+          if (lane !== undefined) lane.splitFrom = original;
           if (chunk.type !== "start-step") yield* appendChunk(rt, next, { type: "start-step" });
           return { ...sent, messageId: next };
         });
       if (whole.ahead[0]?.after === after) {
         const { message } = whole.ahead.shift()!;
         return yield* goOnIn(MessageId.make(message.id), message.metadata);
+      }
+      const updating = whole.into !== undefined || "toolCallId" in chunk ? owner() : undefined;
+      if (updating !== undefined) {
+        if (updating.finished && whole.into === undefined) whole.into = updating.messageId;
+        return { ...sent, messageId: updating.messageId };
       }
       const event = whole.into === undefined ? sent : { ...sent, messageId: whole.into };
       if (chunk.type === "finish" || chunk.type === "abort") rt.splitReplies.delete(original);
@@ -103,12 +121,14 @@ export const makeSplitAfterSteer =
         chunk.type === "reasoning-start" ||
         ((chunk.type === "tool-input-start" || chunk.type === "tool-input-available") &&
           reply.accumulator.toolPart(chunk.toolCallId) === undefined);
-      if (!startsPart || !reply.accumulator.settled()) return event;
+      if (!startsPart) return event;
       rt.steerSplit = undefined;
       const said = reply.accumulator.snapshot().metadata;
       if (chunk.type !== "start-step")
         yield* appendChunk(rt, reply.messageId, { type: "finish-step" });
-      yield* appendChunk(rt, reply.messageId, { type: "finish" });
-      rt.toolTimes.delete(reply.messageId);
+      if (reply.accumulator.settled()) {
+        yield* appendChunk(rt, reply.messageId, { type: "finish" });
+        rt.toolTimes.delete(reply.messageId);
+      }
       return yield* goOnIn(MessageId.make(`reply-${randomUUID()}`), said);
     });

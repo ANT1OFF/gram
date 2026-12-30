@@ -1,11 +1,14 @@
 import type { AgentSession, SteerUnconfirmed } from "@gram/agents";
 import type { InvalidState, UserInput } from "@gram/contracts";
 import * as Cause from "effect/Cause";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type { Dispatch } from "./runtime-observer.ts";
-import type { Runtime, SteeredKey, Turn } from "./runtime-state.ts";
+import { locked, type Runtime, type SteeredKey, type Turn } from "./runtime-state.ts";
+import type { Outlive } from "./steer-landed.ts";
 import type { SystemDelivery } from "./system-delivery.ts";
+import type { makeSteerHolds } from "./turn-holds.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 
 export interface SteeredDeliveryDeps {
@@ -21,7 +24,13 @@ export interface SteeredDeliveryDeps {
   ) => Effect.Effect<boolean, InvalidState | SteerUnconfirmed>;
   /** Sends what waits, as the thread now stands. */
   readonly pump: (rt: Runtime) => Effect.Effect<void>;
+  /** Whether a delivery is to wait rather than join the running turn now (`SteerHold`). */
+  readonly holdsSteers: ReturnType<typeof makeSteerHolds>["holdsSteers"];
+  readonly outlive: Outlive;
 }
+
+/** How often a delivery that waits is tried again in a running turn. */
+export const DELIVERY_RECHECK = Duration.seconds(5);
 
 /**
  * The request under `key` was replaced or cancelled: its delivery isn't steered any more if it
@@ -44,6 +53,36 @@ export const waitAgain = (rt: Runtime, { key, ahead }: SteeredKey, delivery: Sys
   for (const [other, each] of waiting) rt.deliveries.set(other, each);
 };
 
+const waitsForRunningTurn = (rt: Runtime) =>
+  rt.status === "running" &&
+  rt.turn !== undefined &&
+  rt.turn.triedDelivery !== true &&
+  [...rt.deliveries.values()].some((delivery) => delivery.steer === true);
+
+/**
+ * Tries what waits again every few seconds while the thread has a running turn it may join, whatever
+ * kept it from joining. Called after every attempt to send and as the thread starts running, so as a
+ * turn begins and as its last request is answered. Under the thread's lock.
+ */
+export const makeKeepLooking = ({
+  outlive,
+  pump,
+}: Pick<SteeredDeliveryDeps, "outlive" | "pump">) => {
+  const keepLooking = (rt: Runtime): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      if (rt.lookingAtDeliveries === true || !waitsForRunningTurn(rt)) return Effect.void;
+      rt.lookingAtDeliveries = true;
+      const look = Effect.suspend(() => {
+        rt.lookingAtDeliveries = false;
+        return waitsForRunningTurn(rt) ? pump(rt) : Effect.void;
+      });
+      return outlive(Effect.sleep(DELIVERY_RECHECK).pipe(Effect.andThen(locked(rt, look)))).pipe(
+        Effect.asVoid,
+      );
+    });
+  return keepLooking;
+};
+
 /**
  * Steers the first waiting delivery that asks for it into the running turn. The thread's lock is let
  * go while the agent decides, so the delivery is settled by what the thread is by then: refused, it
@@ -58,7 +97,8 @@ export const makeSteerDeliveries = ({
   failPendingDeliveries,
   steer,
   pump,
-}: SteeredDeliveryDeps) => {
+  holdsSteers,
+}: Omit<SteeredDeliveryDeps, "outlive">) => {
   const sendWaiting = (rt: Runtime) =>
     Effect.suspend(() => {
       if (rt.closing || rt.status === "ended") return failPendingDeliveries(rt, "ended");
@@ -76,6 +116,7 @@ export const makeSteerDeliveries = ({
   ) =>
     Effect.gen(function* () {
       const over = rt.turn !== turn;
+      turn.triedDelivery = true;
       if (taken === true && !over) {
         rt.carrying = { turnId: turn.id, delivery, steered: out };
         return;
@@ -107,7 +148,8 @@ export const makeSteerDeliveries = ({
           rt.steering !== undefined ||
           rt.steeredDelivery !== undefined ||
           rt.queue.length > 0 ||
-          (yield* queueHeld(rt))
+          (yield* queueHeld(rt)) ||
+          (yield* holdsSteers(rt.threadId))
         )
           return;
         const ahead = new Set<string>();

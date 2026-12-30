@@ -1225,12 +1225,30 @@ describe("round 5: no session opens on a workers' machine without a place there"
 });
 
 describe("where a worker goes when its spawn names no place", () => {
-  it.effect("is its orchestrator's machine unless the workspace says otherwise", () =>
+  it.effect("fills one shared machine before starting another by default", () =>
     Effect.gen(function* () {
-      const { spawn, calls } = yield* setup();
+      const { spawn } = yield* setup();
+      const first = yield* spawn(undefined);
+      expect(first?.placement.packing).toBe("shared");
+      for (let i = 1; i < 4; i++) expect((yield* spawn(undefined))?.name).toBe(first?.name);
+      const next = yield* spawn(undefined);
+      expect(next?.placement.packing).toBe("shared");
+      expect(next?.name).not.toBe(first?.name);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a saved choice to use the orchestrator's machine", () =>
+    Effect.gen(function* () {
+      const { spawn, startsOf, attachesOf } = yield* setup({
+        charter: { workerPacking: "orchestrator" },
+      });
       expect(yield* spawn(undefined)).toBeUndefined();
       expect(yield* spawn({ reason: "Just a note." })).toBeUndefined();
-      expect(calls).toEqual([]);
+      expect(startsOf()).toEqual([]);
+      expect(attachesOf()).toEqual([]);
+      const explicit = yield* setup();
+      expect(yield* explicit.spawn({ own: false })).toBeUndefined();
+      expect(explicit.calls).toEqual([]);
     }).pipe(Effect.scoped),
   );
 

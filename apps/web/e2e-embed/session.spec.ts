@@ -36,6 +36,7 @@ const fakeCell = async (
           success({ ...DEFAULT_SETTINGS, hosting: { enabled: true } });
           break;
         case "events.subscribe":
+        case "events.subscribeInParts":
           subscribed();
           send({
             _tag: "Chunk",

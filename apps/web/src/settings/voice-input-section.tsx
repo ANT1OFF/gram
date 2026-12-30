@@ -26,7 +26,10 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { microphone } from "@/dictation/capture";
 import { inOrder, useLifecyclePending } from "@/dictation/lifecycle";
-import { speechBridge, stopSpeechProcess } from "@/dictation/use-dictation";
+import { askFirst, UNPRESSED } from "@/dictation/model-fetch";
+import { onHostedSpeech, speechBridge, voiceAppName } from "@/dictation/speech-place";
+import { stopSpeechProcess } from "@/dictation/use-dictation";
+import { useEmbedShell } from "@/embed/store";
 import { cn } from "@/lib/utils";
 import { useServerSettings } from "@/settings-sync/store";
 import { DialogShell } from "@/thread/dialog-shell";
@@ -51,6 +54,7 @@ import {
   formatSize,
   installedBytes,
   LOCAL_HINTS_HELP,
+  LOCAL_HINTS_HELP_EMBEDDED,
   LOCAL_HINTS_MORE,
   MODE_HELP,
   MODE_MORE,
@@ -149,6 +153,20 @@ export function VoiceInputSwitch({ label, description }: { label: string; descri
       await save({ voice: { enabled: false } });
     });
 
+  const ask = speechBridge()?.models?.ask;
+  const askInTheApp = async (put: NonNullable<typeof ask>, next: boolean) => {
+    setError(undefined);
+    if (next) {
+      const wanted = accurateFits(current) ? "accurate" : "live";
+      const mode = await askFirst(api, put, model, wanted);
+      if (mode !== undefined) turnOn(mode);
+      return;
+    }
+    const answer = await put({ to: "delete", models: MODELS });
+    if (answer === "unpressed") throw new Error(UNPRESSED);
+    if (answer === "all") turnOff();
+  };
+
   return (
     <>
       <Toggle
@@ -165,7 +183,10 @@ export function VoiceInputSwitch({ label, description }: { label: string; descri
             : "Voice input needs the Gram app; a browser has no speech process."
         }
         error={error}
-        onChange={(next) => setAsking(next ? "on" : "off")}
+        onChange={(next) => {
+          if (ask === undefined) return setAsking(next ? "on" : "off");
+          askInTheApp(ask, next).catch((cause: unknown) => setError(errorMessage(cause)));
+        }}
       />
       {asking === "on" && current !== undefined && (
         <DownloadNotice
@@ -200,8 +221,22 @@ export function VoiceInputSwitch({ label, description }: { label: string; descri
   );
 }
 
-/** Settings → Voice: the switch, the key, the model's download, the microphone and the slider. */
+/**
+ * Settings → Voice: the switch, the key, the model's download, the microphone and the slider, or
+ * where dictation is, in an embedding app's own words, when this window has none.
+ */
 export function VoiceInputSection() {
+  const elsewhere = useEmbedShell((s) => s.voice?.elsewhere);
+  if (elsewhere === undefined || speechBridge() !== undefined) return <VoiceInputRows />;
+  return (
+    <p className="text-reading text-muted-foreground" data-testid="voice-input-elsewhere">
+      {elsewhere}
+    </p>
+  );
+}
+
+function VoiceInputRows() {
+  const embedded = useEmbedShell((s) => s.voice);
   const api = useApi();
   const settings = useServerSettings((s) => s.settings);
   const save = useSaveSettings();
@@ -216,12 +251,21 @@ export function VoiceInputSection() {
   const current = statuses[SPEECH_MODEL_FOR_STOP[stop]];
   const accurate = accurateStatuses(statuses);
   const fail = (cause: unknown) => setError(errorMessage(cause));
-  const download = (id: SpeechModelId) => {
+  const ask = speechBridge()?.models?.ask;
+  const start = (ids: readonly SpeechModelId[]) => {
+    for (const id of ids)
+      inOrder(async () => {
+        const latest = useServerSettings.getState().settings;
+        if (latest !== undefined && voiceInputOn(latest)) await api.installSpeechModel(id);
+      }).catch(fail);
+  };
+  const download = (...ids: SpeechModelId[]) => {
     setError(undefined);
-    inOrder(async () => {
-      const latest = useServerSettings.getState().settings;
-      if (latest !== undefined && voiceInputOn(latest)) await api.installSpeechModel(id);
-    }).catch(fail);
+    if (ask === undefined) return start(ids);
+    ask({ to: "download", models: ids }).then((answer) => {
+      if (answer === "unpressed") setError(UNPRESSED);
+      else if (answer === "all") start(ids);
+    }, fail);
   };
 
   return (
@@ -235,7 +279,7 @@ export function VoiceInputSection() {
         {on && (
           <SettingRow
             label="Vocabulary hints"
-            description={LOCAL_HINTS_HELP}
+            description={embedded === undefined ? LOCAL_HINTS_HELP : LOCAL_HINTS_HELP_EMBEDDED}
             learnMore={<p>{LOCAL_HINTS_MORE}</p>}
             keywords={["hints", "vocabulary", "prompt", "names"]}
           />
@@ -262,9 +306,8 @@ export function VoiceInputSection() {
           <AccurateModelsRow
             statuses={accurate}
             disabled={pending}
-            onDownload={() => {
-              for (const id of SPEECH_ACCURATE_MODELS) download(id);
-            }}
+            asksItself={ask === undefined}
+            onDownload={() => download(...SPEECH_ACCURATE_MODELS)}
           />
         )}
         {on && <MicrophoneRow held={keepMicrophoneReadyOf(settings)} />}
@@ -274,7 +317,8 @@ export function VoiceInputSection() {
             description="Catches the half second before you press. Audio stays in memory on this computer."
             detail={
               <p className="text-meta text-muted-foreground">
-                The microphone stays open for 2 minutes after you focus a composer or dictate, so{" "}
+                The microphone stays open for 2 minutes after you{" "}
+                {onHostedSpeech() ? "dictate" : "focus a composer or dictate"}, so{" "}
                 {isMac() ? "the macOS" : "your system's"} microphone indicator stays lit.
               </p>
             }
@@ -296,7 +340,9 @@ export function VoiceInputSection() {
             }}
           />
         )}
-        <SpeakRepliesRow onChange={() => setError(undefined)} onError={fail} />
+        {embedded === undefined && (
+          <SpeakRepliesRow onChange={() => setError(undefined)} onError={fail} />
+        )}
         {on && (
           <SoundsRow
             on={dictationSoundVolumeOf(settings) > 0}
@@ -346,7 +392,7 @@ export function VoiceInputSection() {
           <Toggle
             label="Use this project's names"
             description={PROJECT_NAMES_HELP}
-            learnMore={<p>{PROJECT_NAMES_MORE}</p>}
+            learnMore={<p>{embedded?.projectNames ?? PROJECT_NAMES_MORE}</p>}
             keywords={["vocabulary", "names", "symbols", "files", "identifiers", "spelling"]}
             checked={projectNamesOn(settings)}
             onReset={
@@ -501,10 +547,12 @@ function ModeRow({
 function AccurateModelsRow({
   statuses,
   disabled,
+  asksItself,
   onDownload,
 }: {
   statuses: readonly SpeechStatus[];
   disabled: boolean;
+  asksItself: boolean;
   onDownload: () => void;
 }) {
   const api = useApi();
@@ -585,7 +633,7 @@ function AccurateModelsRow({
             variant="outline"
             disabled={disabled}
             data-testid="voice-accurate-download"
-            onClick={() => setAsking(true)}
+            onClick={() => (asksItself ? setAsking(true) : onDownload())}
           >
             Download {formatSize(progress.totalBytes)}
           </Button>
@@ -789,6 +837,7 @@ function ProgressBar({ value, max }: { value: number | undefined; max: number | 
 
 function MicrophoneRow({ held }: { held: boolean }) {
   const access = useMicrophoneAccess();
+  const app = voiceAppName();
   if (access === undefined) return null;
   if (access === "unknown") {
     if (window.gram?.platform !== "linux") return null;
@@ -797,8 +846,8 @@ function MicrophoneRow({ held }: { held: boolean }) {
         label="Microphone"
         description={`Your system's default input, through PipeWire or PulseAudio. Linux doesn't ask per app: choose or unmute the microphone in your sound settings. ${
           held
-            ? "Gram keeps it open while it's ready, and uses what it hears only when you dictate."
-            : "Gram listens only while you dictate."
+            ? `${app} keeps it open while it's ready, and uses what it hears only when you dictate.`
+            : `${app} listens only while you dictate.`
         }`}
       />
     );
@@ -810,13 +859,13 @@ function MicrophoneRow({ held }: { held: boolean }) {
       description={
         access === "granted"
           ? held
-            ? "Allowed. Gram keeps it open while it's ready, and uses what it hears only when you dictate."
-            : "Allowed. Gram listens only while you dictate."
+            ? `Allowed. ${app} keeps it open while it's ready, and uses what it hears only when you dictate.`
+            : `Allowed. ${app} listens only while you dictate.`
           : access === "not-determined"
             ? "Asked the first time you dictate."
             : access === "restricted"
               ? "Your organisation's settings don't allow it."
-              : "Not allowed. Turn it on for Gram in System Settings → Privacy & Security → Microphone."
+              : `Not allowed. Turn it on for ${app} in System Settings → Privacy & Security → Microphone.`
       }
     >
       {denied && (

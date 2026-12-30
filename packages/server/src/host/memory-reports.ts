@@ -75,7 +75,7 @@ export const memoryReports = (
                 Effect.logWarning("couldn't notify threads of a machine's memory kills", cause),
               ),
             );
-            if (fresh && machine.onDemand === "worker") yield* kills.report(name, at, busy);
+            if (fresh && machine.onDemand !== undefined) yield* kills.report(name, at, busy);
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("couldn't report a machine's memory kills", cause),

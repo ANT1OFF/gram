@@ -178,6 +178,30 @@ describe("the decisions Settings opens", () => {
     expect(dialog.checkboxLabel).toBeUndefined();
   });
 
+  it("says what goes on without asking, where the person allowed that beforehand", async () => {
+    const shown: Array<string> = [];
+    const calls: Array<string> = [];
+    const state = { servers: [{ origin: ORIGIN, workspaces: [workspace()] }] } as never;
+    const lend = (allowed: boolean) =>
+      deviceDecisionsFor(
+        fakeDevice(state, calls),
+        {
+          pickFolders: async () => [APP],
+          ask: async (options) => {
+            shown.push(options.detail ?? "");
+            return { response: 1, checkboxChecked: false };
+          },
+        },
+        "this Mac",
+        () => allowed,
+      ).lend(ORIGIN, "w1");
+    await lend(false);
+    await lend(true);
+    expect(shown[0]).toContain("Each asks you first, while you are at this computer.");
+    expect(shown[1]).toContain("goes on without asking you, in these folders too");
+    expect(shown[1]).not.toContain("Each asks you first");
+  });
+
   it("draws the workspace's words on their own lines, escaped", () => {
     const dialog = lendDialog(
       ORIGIN,

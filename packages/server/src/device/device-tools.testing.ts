@@ -20,7 +20,8 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
 import { waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import type { DeviceClient, DeviceSummary, OnlineDevice } from "./devices.ts";
+import { makeDeviceAsksInChat } from "./asks-in-chat.ts";
+import type { DeviceClient, DeviceSummary, LastingConnection, OnlineDevice } from "./devices.ts";
 import { DEVICE_LIST_FILES, deviceTools } from "./tools.ts";
 import { makeDeviceTurns } from "./turns.ts";
 
@@ -82,9 +83,14 @@ export const fakeDevice = (
     readonly exec?: Stream.Stream<DeviceExecEvent>;
     readonly read?: unknown;
     readonly app?: unknown;
+    /** When the device says it asks, for one whose hello says `asks`; at once when left out. */
+    readonly asking?: Effect.Effect<boolean>;
   } = {},
   capabilities: DeviceHello["capabilities"] = ["read", "exec"],
-  lent: Pick<DeviceHello, "apps" | "appTasks" | "standing"> = { apps: [NUMBERS] },
+  lent: Pick<
+    DeviceHello,
+    "anyThread" | "apps" | "appTasks" | "asks" | "name" | "standing" | "waits"
+  > = { apps: [NUMBERS] },
 ) => {
   const asked: Array<Asked> = [];
   const client = {
@@ -92,8 +98,11 @@ export const fakeDevice = (
       asked.push({ call: "exec", payload });
       return answers.exec ?? Stream.fromIterable(RAN);
     },
+    "device.asked": () =>
+      Effect.map(answers.asking ?? Effect.succeed(true), (asking) => ({ asking })),
     "device.files.read": (payload: Record<string, unknown>) => {
       asked.push({ call: "read", payload });
+      if (Effect.isEffect(answers.read)) return answers.read;
       return Effect.succeed(
         answers.read ?? {
           kind: "read",
@@ -161,8 +170,20 @@ export const devicesOf = (online: Array<OnlineDevice>) => ({
       (device) =>
         device.owner.id === owner && device.workspace === workspace && device.deviceId === deviceId,
     ),
-  standingOf: (owner: string) =>
+  during: <A, E, R>(
+    _device: OnlineDevice,
+    _kind: "exec" | "read" | "list" | "app",
+    request: Effect.Effect<A, E, R>,
+  ) => request,
+  lasting: <A, E, R>(
+    device: OnlineDevice,
+    _ms: number,
+    run: (on: LastingConnection | undefined) => Effect.Effect<A, E, R>,
+  ) => run(online.includes(device) ? { device, leftMs: 15 * 60_000, usedApps: false } : undefined),
+  standingOf: (owner: string): ReadonlyArray<OnlineDevice> =>
     online.filter((device) => device.owner.id === owner && device.hello.standing === true),
+  anyThreadOf: (owner: string): ReadonlyArray<OnlineDevice> =>
+    online.filter((device) => device.owner.id === owner && device.hello.anyThread === true),
 });
 
 export const sentCount = (s: FakeSession, count: number) =>
@@ -184,17 +205,20 @@ export const idle = (threadId: ThreadId) =>
 export const setup = (
   online: Array<OnlineDevice>,
   thread: { readonly spawnedBy?: { readonly threadId: ThreadId; readonly feature: string } } = {},
+  now?: () => number,
+  over: Partial<ReturnType<typeof devicesOf>> = {},
 ) =>
   Effect.gen(function* () {
     const runtimes = yield* ThreadRuntimes;
     const store = yield* ThreadStore;
     const fake = yield* FakeAgentControl;
-    const devices = devicesOf(online);
+    const devices = { ...devicesOf(online), ...over };
     const turns = makeDeviceTurns({
       devices,
       origin: ORIGIN,
       store,
       recheckEvery: Duration.millis(5),
+      ...(now === undefined ? {} : { now }),
     });
     const sunk: Array<SinkRecord> = [];
     const sink = { record: (event: SinkRecord) => Effect.sync(() => void sunk.push(event)) };
@@ -203,6 +227,7 @@ export const setup = (
       turns,
       store,
       sink: sink as never,
+      chat: makeDeviceAsksInChat(runtimes),
       scope: yield* Effect.scope,
       recheckEvery: Duration.millis(5),
     });
@@ -224,17 +249,25 @@ export const setup = (
     yield* session.completeTurn("ready");
     yield* idle(created.id);
     const send = (person: string, grant: SignedTurnGrant | undefined, text = "run the tests") =>
-      turns.sending(created.id, person, grant, runtimes.send(created.id, { text }));
+      turns.sending(created.id, person, { text }, grant, runtimes.send(created.id, { text }));
     const as = (person: string) => ({
       send: (grant?: SignedTurnGrant, app?: DeviceNoGrant) =>
         turns
-          .sending(created.id, person, grant, runtimes.send(created.id, { text: "go" }), app)
+          .sending(
+            created.id,
+            person,
+            { text: "go" },
+            grant,
+            runtimes.send(created.id, { text: "go" }),
+            app,
+          )
           .pipe(Effect.provideService(ActingPerson, person)),
       steer: (grant?: SignedTurnGrant, app?: DeviceNoGrant) =>
         turns
           .steering(
             created.id,
             person,
+            { text: "and this" },
             grant,
             (messageId) =>
               runtimes.steer(

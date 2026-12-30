@@ -45,6 +45,14 @@ const large = {
 
 const isIdleCompact = (input: UserInput) => input.notice?.kind === "idleCompact";
 
+// The timer starts a delivery. A quiet event bus does not mean the runtime has sent it.
+// Keep the test clock at the asserted minute while waiting for the agent to receive it.
+const waitForCompact = (sent: () => ReadonlyArray<UserInput>) =>
+  waitReal(
+    "the idle compaction request",
+    Effect.sync(() => sent().some(isIdleCompact)),
+  );
+
 /** The orchestrator after a large turn of its own, idle; and every input sent to it from then. */
 const afterLargeTurn = (world: World) =>
   Effect.gen(function* () {
@@ -88,6 +96,7 @@ describe("idle compaction in a workspace", () => {
         yield* pass(54 * MIN);
         expect(sent().filter(isIdleCompact)).toEqual([]);
         yield* pass(2 * MIN);
+        yield* waitForCompact(sent);
         expect(sent().filter(isIdleCompact)).toEqual([
           {
             text: "/compact",
@@ -183,6 +192,7 @@ describe("idle compaction in a workspace", () => {
             fake.sessions.filter((s) => s.options.threadId === thread.id).flatMap((s) => s.sent);
           yield* settle;
           yield* pass(MIN);
+          yield* waitForCompact(sent);
           expect(sent().filter(isIdleCompact)).toEqual([
             {
               text: "/compact",
@@ -259,6 +269,7 @@ describe.skipIf(!hasGit)("idle compaction of a worker", () => {
           yield* pass(54 * MIN);
           expect(worker.sent().filter(isIdleCompact)).toEqual([]);
           yield* pass(2 * MIN);
+          yield* waitForCompact(worker.sent);
           expect(worker.sent().filter(isIdleCompact)).toEqual([
             {
               text: "/compact",

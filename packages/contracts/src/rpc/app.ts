@@ -4,7 +4,7 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import { ReportWindowPayload, WatchWindowsPayload, WindowPlacements } from "../app-windows.ts";
 import { Diagnostics, DIAGNOSTICS_MAX_LOG_LINES, DiagnosticsReport } from "../diagnostics.ts";
 import { GitError, InvalidState } from "../errors.ts";
-import { ServerEvent } from "../events.ts";
+import { HeldThreads, ServerEvent, ThreadsPart } from "../events.ts";
 import { ComposedIssue, FiledIssue, IssueDraft } from "../issues.ts";
 import { LaunchChecks } from "../launch-checks.ts";
 import { SelectedHarnessSupport } from "../agent-support.ts";
@@ -96,6 +96,12 @@ export const AppRpcs = RpcGroup.make(
     error: errors(),
   }),
   Rpc.make("events.subscribe", { success: ServerEvent, error: errors(), stream: true }),
+  Rpc.make("events.subscribeInParts", {
+    payload: Schema.UndefinedOr(Schema.Struct({ held: Schema.optionalKey(HeldThreads) })),
+    success: Schema.Union([ServerEvent, ThreadsPart]),
+    error: errors(),
+    stream: true,
+  }),
   Rpc.make("windows.watch", {
     payload: WatchWindowsPayload,
     success: WindowPlacements,

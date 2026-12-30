@@ -18,7 +18,11 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadPlans } from "../plans/service.ts";
 import { FakeAgentControl } from "./fake-agent.ts";
 import { CheckoutService } from "./hooks.ts";
-import { makeRuntimeTestLayer, RuntimeTestLayer, waitFor } from "./test-harness.ts";
+import {
+  makeRuntimeTestLayer,
+  ClonedRuntimeTestLayer as RuntimeTestLayer,
+  waitFor,
+} from "./test-harness.ts";
 import {
   BACKGROUND_SETTLE,
   mcpChangeReaches,

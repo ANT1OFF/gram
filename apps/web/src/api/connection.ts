@@ -49,6 +49,9 @@ export interface ConnectionControl extends ConnectionMonitor {
   failed(id: symbol, attempt: number, retryAt: number): void;
   /** A subscription ended for good. */
   released(id: symbol): void;
+  /** Whether one frame that may take long is under way: the whole thread list, from an older server. */
+  awaitsLongFrame(under: boolean): void;
+  readonly awaitingLongFrame: () => boolean;
   /** Resolves after `ms`, early on `retryNow()`, or at once when `signal` aborts. */
   wait(ms: number, signal: AbortSignal): Promise<void>;
   /** The server rejected the session for good; the state stays `expired`. */
@@ -165,6 +168,7 @@ export function createConnectionMonitor(): ConnectionControl {
   const waiters = new Set<() => void>();
   let everOpen = false;
   let expired = false;
+  let longFrame = false;
   let notice: ConnectionNotice | undefined;
   let state = CONNECTING;
 
@@ -217,6 +221,10 @@ export function createConnectionMonitor(): ConnectionControl {
     released: (id) => {
       if (failing.delete(id)) publish();
     },
+    awaitsLongFrame: (under) => {
+      longFrame = under;
+    },
+    awaitingLongFrame: () => longFrame,
     expire: () => {
       expired = true;
       publish();
@@ -269,6 +277,8 @@ export async function* resubscribing<T>(
     marker?: T;
     /** Errors reopening can't mend, such as the stream's subject being gone. */
     final?: (error: unknown) => boolean;
+    /** Hears each drop, before the wait to reopen. */
+    dropped?: (() => void) | undefined;
   } = {},
 ): AsyncGenerator<T> {
   const id = Symbol("subscription");
@@ -295,6 +305,7 @@ export async function* resubscribing<T>(
       attempt++;
       const delay = backoffDelay(attempt, options);
       monitor.failed(id, attempt, Date.now() + delay);
+      options.dropped?.();
       await monitor.wait(delay, signal);
     }
   } finally {

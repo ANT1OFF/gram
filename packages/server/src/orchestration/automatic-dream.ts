@@ -17,6 +17,10 @@ import { admittedForRole } from "./rules.ts";
 /** A proven refusal before any Dream row or provider launch; never an uncertain failure. */
 export class AutomaticDreamDeferred extends InvalidState {}
 
+/** Refuses a start: one nobody asked for is deferred, and looked at again at the next check. */
+export const refuseOrDefer = (automatic: boolean, message: string) =>
+  automatic ? new AutomaticDreamDeferred({ message }) : new InvalidState({ message });
+
 /**
  * Shared with manual start: the saved default model, never substituted for another provider. With
  * none saved, the first local agent that lists models, Claude Code first, as a new thread discovers

@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import { Proc, ProcLive, ProcSpawnError, type ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { makeRepo, removeDir, tempDir } from "../git/test-repo.ts";
 import { cloneFolderOf, cloneIdentityOf, reposOn } from "./repos.ts";
 
@@ -287,6 +289,55 @@ describe("reposOn", () => {
         }).pipe(Effect.scoped),
     );
   }
+
+  /** git's words as a clone's connection breaks, and when the remote says no. */
+  const BROKE = "error: RPC failed; curl 56 GnuTLS recv error (-9)\nfatal: early EOF";
+  const REFUSED = "error: RPC failed; HTTP 403\nThe requested URL returned error: 403";
+
+  it.effect.each([
+    { said: BROKE, fails: 2, tries: 3, works: true },
+    { said: BROKE, fails: 9, tries: 3, works: false },
+    { said: "error: RPC failed; curl 56 GnuTLS recv error", fails: 1, tries: 2, works: true },
+    { said: REFUSED, fails: 9, tries: 1, works: false },
+    { said: "error: RPC failed; HTTP 403", fails: 9, tries: 1, works: false },
+    {
+      said: "remote: Permission denied.\nfatal: unexpected disconnect",
+      fails: 9,
+      tries: 1,
+      works: false,
+    },
+    { said: "remote: Repository not found.", fails: 9, tries: 1, works: false },
+  ])("clones again only after a broken connection: $said, failing $fails", (given) =>
+    Effect.gen(function* () {
+      const dir = tempDir();
+      yield* Effect.addFinalizer(() => Effect.sync(() => removeDir(dir)));
+      let tries = 0;
+      const proc: ProcShape = {
+        run: (_bin, args) =>
+          Effect.sync(() => {
+            if (!args.includes("clone"))
+              return { status: 0, stdout: "", stderr: "", truncated: false };
+            tries += 1;
+            const partial = args.at(-1)!;
+            // What an earlier try left is gone: git refuses a folder that isn't empty.
+            expect(existsSync(partial)).toBe(false);
+            mkdirSync(partial);
+            const failed = tries <= given.fails;
+            return {
+              status: failed ? 128 : 0,
+              stdout: "",
+              stderr: failed ? given.said : "",
+              truncated: false,
+            };
+          }),
+      };
+      const cloning = yield* reposOn(proc, dir).ensure(URL).pipe(Effect.exit, Effect.forkScoped);
+      yield* TestClock.adjust("1 minute");
+      expect((yield* Fiber.join(cloning))._tag).toBe(given.works ? "Success" : "Failure");
+      expect(tries).toBe(given.tries);
+      expect(readdirSync(join(dir, "git.example.test", "acme"))).toHaveLength(given.works ? 1 : 0);
+    }).pipe(Effect.scoped),
+  );
 
   it.effect("leaves nothing behind when a clone fails", () =>
     Effect.gen(function* () {

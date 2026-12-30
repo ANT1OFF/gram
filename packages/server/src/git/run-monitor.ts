@@ -9,7 +9,7 @@ import {
   fenceNames,
 } from "@gram/contracts";
 import { ghApi, ghCallerKey, gitFailMsg, originOwnerRepo, Proc } from "@gram/git";
-import { forThread, threadCaller } from "../embedding/gh-thread.ts";
+import { awaited, forThread, threadCaller } from "../embedding/gh-thread.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -441,6 +441,7 @@ export const RunMonitorLive = Layer.effect(
         runs.values(),
         (watchers) =>
           look(watchers[0]!.watched.repo, watchers[0]!.watched.runId, watchers).pipe(
+            awaited,
             forThread(watchers[0]!.thread.id),
           ),
         { concurrency: 2, discard: true },

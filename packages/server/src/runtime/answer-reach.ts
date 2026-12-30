@@ -22,10 +22,18 @@ import { ActingInWindow, WINDOW_REFUSAL } from "../rpc/window-reach.ts";
  *   (`ActingInWindow`), who may not make such a change directly either (`rpc/window-reach.ts`).
  *   For a card whose approval sets up what goes on after the work at hand: a workspace's charter
  *   or settings, a project's, a routine.
+ * - `onDevice`: nobody approves it here, since the person's own computer asks them and only what it
+ *   hears there counts. That person alone may decline.
  * - `deployment`: never a person signed in through a proxy (`ActingPerson`), who may not change
  *   the server's own setup directly either (`DEPLOYMENT_RPCS`).
  */
-export type ApprovalReach = "anyone" | "lasting" | "localApp" | "localAppOnly" | "deployment";
+export type ApprovalReach =
+  | "anyone"
+  | "lasting"
+  | "localApp"
+  | "localAppOnly"
+  | "deployment"
+  | { readonly onDevice: string };
 
 /**
  * Whether this fiber's answer came over the local app's own connection, as the transport stamped
@@ -45,6 +53,11 @@ export const APPROVE_IN_LOCAL_APP =
 export const DEPLOYMENT_APPROVAL =
   "Not yours to approve: this changes the server's own setup, which comes from its deployment, not from the people signed in to it. You can still decline it.";
 
+export const ALLOW_ON_DEVICE =
+  "This can only be allowed on the computer it is about, where the exact request is shown. You can still say no here.";
+
+const NOT_YOUR_DEVICE = "Only the person whose computer this is about can answer it.";
+
 const ANSWER_IN_LOCAL_APP = "Answer this card in Gram on the computer it runs on.";
 
 /** Why this fiber's caller may not answer a card of `reach`; undefined when they may. */
@@ -53,6 +66,10 @@ export const reachRefusal = (
   decision: "allow" | "deny",
 ): Effect.Effect<string | undefined> =>
   Effect.gen(function* () {
+    if (typeof reach === "object") {
+      if ((yield* ActingPerson) !== reach.onDevice) return NOT_YOUR_DEVICE;
+      return decision === "deny" ? undefined : ALLOW_ON_DEVICE;
+    }
     if (reach === "localAppOnly")
       return (yield* ActingPerson) === undefined && (yield* AnsweredInLocalApp)
         ? undefined

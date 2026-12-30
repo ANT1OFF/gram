@@ -1,5 +1,6 @@
 import type { ModelRef, ThreadId, UserInput, WorkspaceId } from "@gram/contracts";
 
+import type { SendOptions } from "@/api/threads/types";
 import type { Api } from "@/api/types";
 
 import type { ShellFreshSession, ShellMessage, ShellMessages } from "./contract";
@@ -8,10 +9,17 @@ const offered = (
   threadId: ThreadId,
   input: UserInput,
   mode: ShellMessage["mode"],
+  options: SendOptions | undefined,
 ): ShellMessage | undefined =>
   input.notice !== undefined || input.origin !== undefined
     ? undefined
-    : { threadId, text: input.text, mode, files: input.attachments?.length ?? 0 };
+    : {
+        threadId,
+        text: input.text,
+        mode,
+        files: input.attachments?.length ?? 0,
+        ...(options?.clientMessageId === undefined ? {} : { id: options.clientMessageId }),
+      };
 
 const offeredModel = (model: ModelRef): NonNullable<ShellFreshSession["model"]> => ({
   agent: model.agent,
@@ -21,20 +29,50 @@ const offeredModel = (model: ModelRef): NonNullable<ShellFreshSession["model"]> 
   ...(model.speed === undefined ? {} : { speed: model.speed }),
 });
 
+class StayedBehind extends Error {
+  readonly _tag = "RpcClientError";
+  constructor() {
+    super("the message before it wasn't sent");
+  }
+}
+
 /**
  * The API with each message a person writes (`send`, `steer`), and each Stop, fresh session and
  * resume they ask for, offered to the embedding app first (`ShellContributions.messages`). One the
- * app takes goes no further; one it leaves goes to Gram's server as it would without the option.
+ * app takes goes no further; one it leaves goes to Gram's server as it would without the option. A
+ * thread's messages are offered one at a time, in order, and none while the one before it failed.
  */
 export const carryMessages = (api: Api, messages: ShellMessages): Api => {
+  const underWay = new Map<string, Promise<unknown>>();
+  const offer = async (message: ShellMessage | undefined, options: SendOptions | undefined) => {
+    if (message === undefined) return undefined;
+    const { threadId } = message;
+    const before = underWay.get(threadId);
+    const answer = (async () => {
+      if (
+        before !== undefined &&
+        (await before.then(
+          () => false,
+          () => true,
+        ))
+      )
+        throw new StayedBehind();
+      return messages.send(message, { arrivesAs: (id) => options?.arrivesAs?.(id) });
+    })();
+    underWay.set(threadId, answer);
+    try {
+      return await answer;
+    } finally {
+      if (underWay.get(threadId) === answer) underWay.delete(threadId);
+    }
+  };
   const send: Api["send"] = async (threadId, input, options) => {
-    const message = offered(threadId, input, "queue");
-    const carried = message === undefined ? undefined : await messages.send(message);
+    const carried = await offer(offered(threadId, input, "queue", options), options);
     return carried === undefined ? api.send(threadId, input, options) : { queued: carried.queued };
   };
   const steer: Api["steer"] = async (threadId, input, options) => {
-    const message = offered(threadId, input, options?.interrupt === true ? "interrupt" : "steer");
-    const carried = message === undefined ? undefined : await messages.send(message);
+    const mode = options?.interrupt === true ? "interrupt" : "steer";
+    const carried = await offer(offered(threadId, input, mode, options), options);
     if (carried === undefined) await api.steer(threadId, input, options);
   };
   const interrupt: Api["interrupt"] = async (threadId) => {

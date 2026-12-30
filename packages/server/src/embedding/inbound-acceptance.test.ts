@@ -497,6 +497,12 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
           ),
         );
         const session = yield* control.latest(thread.id);
+        // The page that asked for it knows its copy by the key.
+        expect(
+          (yield* store.listMessages(thread.id)).flatMap(
+            ({ metadata }) => metadata?.clientMessageId ?? [],
+          ),
+        ).toEqual([message.key]);
         expect((yield* store.threadWords(thread.id)).unknown).toBe(true);
         // Sent again under its key, as a caller that never heard the answer would: one message.
         const again = yield* call(at, "/embed/v1/thread-messages", { token: TOKEN, body: message });

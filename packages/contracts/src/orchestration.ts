@@ -690,7 +690,10 @@ export const stageHasRemainingSteps = (stage: FeatureStage | undefined): boolean
   stage.plan.includes(stage.stage) &&
   stage.stage !== stage.plan.at(-1);
 
-/** Execution/explicit waits are independent of derived delivery and PR state. */
+/**
+ * Execution/explicit waits are independent of derived delivery and PR state. An archived worker has
+ * none but a session at work or a request open: its wakes, monitors and reports wait with it.
+ */
 export const workerHasOngoingWork = (
   worker: Pick<
     WorkerLedgerEntry,
@@ -706,18 +709,18 @@ export const workerHasOngoingWork = (
     | "openWork"
   >,
 ): boolean =>
-  worker.state !== "archived" &&
-  (worker.status === "running" ||
-    worker.openWork !== undefined ||
-    worker.doneWithUnread === true ||
-    worker.status === "starting" ||
-    worker.status === "error" ||
-    worker.limitWait !== undefined ||
-    worker.pendingRequests.length > 0 ||
-    worker.reportStands === true ||
-    worker.userIntervened ||
-    (worker.wakes?.length ?? 0) > 0 ||
-    (worker.runWatches?.length ?? 0) > 0);
+  worker.status === "running" ||
+  worker.status === "starting" ||
+  worker.pendingRequests.length > 0 ||
+  (worker.state !== "archived" &&
+    (worker.openWork !== undefined ||
+      worker.doneWithUnread === true ||
+      worker.status === "error" ||
+      worker.limitWait !== undefined ||
+      worker.reportStands === true ||
+      worker.userIntervened ||
+      (worker.wakes?.length ?? 0) > 0 ||
+      (worker.runWatches?.length ?? 0) > 0));
 
 /** The workers spawned for one feature; `state` is that of the least advanced of them. */
 export const FeatureLedgerEntry = Schema.Struct({

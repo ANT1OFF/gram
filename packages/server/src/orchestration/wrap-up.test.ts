@@ -9,7 +9,7 @@ import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { type WrapUpFacts, wrapUpDue, wrapUpText } from "./early-stop.ts";
 import { Orchestration } from "./service.ts";
-import { inServer } from "./service-kit.ts";
+import { inLocalWorkerServer as inServer } from "./test-local-workers.ts";
 import {
   completeTurn,
   openOrchestrator,

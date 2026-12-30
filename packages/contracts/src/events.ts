@@ -177,6 +177,31 @@ export const ServerEvent = Schema.Union([
 export type ServerEvent = typeof ServerEvent.Type;
 
 /**
+ * On `events.subscribeInParts`, which is `events.subscribe` with a long `threads.snapshot` in parts,
+ * so that no frame is long however many threads there are: a window drops a connection that brings
+ * it no whole frame for 20 seconds. Some of the threads of the `threads.snapshot` that follows,
+ * which lists only the rest and always comes last. A client puts them together, in the order they came,
+ * and shows none of them before.
+ *
+ * A mark stands for a thread exactly as it was sent. A client that subscribes again says which it
+ * holds (`HeldThreads`), and the server names a thread that is still the same in `ids` instead of
+ * sending it. The list is always what the server has now: a thread it doesn't name is gone.
+ */
+export const ThreadsPart = Schema.Struct({
+  type: Schema.Literal("threads.part"),
+  threads: Schema.Array(ThreadSummary),
+  /** The mark of each of `threads`, in their order. Absent from an older server. */
+  marks: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** This part's whole order, when it names threads the client holds: those not in `threads`. */
+  ids: Schema.optionalKey(Schema.Array(ThreadId)),
+});
+export type ThreadsPart = typeof ThreadsPart.Type;
+
+/** By thread id, the marks of the threads a client holds. Only for a server that sent it marks. */
+export const HeldThreads = Schema.Record(Schema.String, Schema.String);
+export type HeldThreads = typeof HeldThreads.Type;
+
+/**
  * A thread's feed revision: it increases with every change to the thread's stored messages and is
  * never reused, a closed and reopened thread included. `thread.subscribe`'s `afterRev` resumes from
  * one.

@@ -939,6 +939,7 @@ export const makeCodexMapper = (options: CodexMapperOptions): CodexMapper => {
       }
       case "error": {
         const p = notification.params;
+        if (endedTurns.has(p.turnId)) break;
         if (p.willRetry) {
           const { httpStatus } = codexFailure(p.error, gateway);
           const suffix = httpStatus === undefined ? "" : ` (HTTP ${httpStatus})`;

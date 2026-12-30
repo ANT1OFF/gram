@@ -9,6 +9,7 @@ import {
   type RoutineClaim,
   RoutineId,
   type RoutineRun,
+  sessionHostOf,
   routineSlug,
   type RoutineState,
   type RoutineStatus,
@@ -42,6 +43,14 @@ import { withBriefFooter } from "../orchestration/user-words.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import type { Handlers } from "../rpc/handlers/common.ts";
 import { localZone } from "../zone-time.ts";
+import {
+  ACCESS_LOST,
+  NO_ANSWER,
+  PERMISSION_WAIT_MS,
+  checkingStart,
+  type CheckStart,
+  permissionFailure,
+} from "./permission.ts";
 import { routineBrief, routineEventBlock, routineNote } from "./brief.ts";
 import { mergeLook, requeued } from "./event-queue.ts";
 import { lookContextOf, pollEveryOf, RoutineEventSources } from "./events.ts";
@@ -64,6 +73,7 @@ import {
   stateOf,
   withoutClaim,
 } from "./routine-state.ts";
+import { routineText } from "../persistence/workspace-texts.ts";
 import { runStamp } from "./schedule.ts";
 import { turnOffRoutines } from "./turn-off.ts";
 
@@ -313,7 +323,14 @@ export const RoutinesLive = Layer.effect(
         const holder = state.workspace.orchestratorThreadId;
         if (holder === undefined) return undefined;
         const thread = yield* store.getThread(holder).pipe(Effect.option);
-        return thread._tag === "Some" ? holder : undefined;
+        return thread._tag === "Some"
+          ? {
+              id: holder,
+              person:
+                ownerOf.personOf?.(sessionHostOf(thread.value)) ??
+                ownerSubject(threadOwner(ownerOf, thread.value)),
+            }
+          : undefined;
       });
 
     const execute = (
@@ -332,6 +349,9 @@ export const RoutinesLive = Layer.effect(
               "The workspace has no orchestrator open to follow the run. Open its orchestrator, and the next run goes through.",
           } satisfies RoutineRun;
         }
+        const refused = yield* permissionFailure(holder, claim, now);
+        if (refused !== undefined) return refused;
+        yield* write({ ...routine, claim });
         const workspaceId = state.workspace.id;
         const event =
           claim.events === undefined || claim.events.length === 0
@@ -346,6 +366,7 @@ export const RoutinesLive = Layer.effect(
             routineNote(routine, event),
             `routine "${routine.name}" is due`,
             claim.requestId,
+            yield* store.textWriters(state, [routineText(routine.id)]),
           );
           return { at: now, outcome: "messaged" } satisfies RoutineRun;
         }
@@ -365,7 +386,7 @@ export const RoutinesLive = Layer.effect(
           title: routine.name,
           brief: withBriefFooter(
             routineBrief(routine, event),
-            yield* orchestration.briefFooter(holder),
+            (yield* orchestration.briefFooter(holder.id)).footer,
           ),
           branch: `routine/${words}-${runStamp(claim.slot, localZone())}`,
           ...(routine.model === undefined ? {} : { model: workerModelLabel(routine.model) }),
@@ -381,7 +402,7 @@ export const RoutinesLive = Layer.effect(
           },
           unattended: true as const,
         };
-        return yield* orchestration.spawnWorker(holder, input).pipe(
+        return yield* orchestration.spawnWorker(holder.id, input).pipe(
           Effect.map((spawned): RoutineRun => {
             if ("held" in spawned) {
               return {
@@ -424,11 +445,13 @@ export const RoutinesLive = Layer.effect(
         ? orchestration.noteQuietly(
             routine.workspaceId,
             `Routine "${routine.name}" (${routineWhenText(routine)}) couldn't run: ${ran.detail ?? "no reason given"}`,
+            [routineText(routine.id)],
           )
         : ran.outcome === "started" && ran.threadId !== undefined
           ? orchestration.noteQuietly(
               routine.workspaceId,
               `Routine "${routine.name}" (${routineWhenText(routine)}) started worker [thread ${ran.threadId}]. Follow it like your own; its brief is the routine's.`,
+              [routineText(routine.id)],
             )
           : Effect.void;
 
@@ -438,10 +461,12 @@ export const RoutinesLive = Layer.effect(
       now: number,
       claim: RoutineClaim,
       manual: boolean,
+      refused?: RoutineRun,
     ) =>
       Effect.gen(function* (): Effect.fn.Return<
         | { readonly routine: Routine; readonly ran: RoutineRun }
-        | { readonly routine: Routine; readonly stale: true }
+        | { readonly routine: Routine; readonly stale: true },
+        CheckStart
       > {
         const live = yield* store.getWorkspace(routine.workspaceId).pipe(
           Effect.map((each) => ({
@@ -464,8 +489,7 @@ export const RoutinesLive = Layer.effect(
         }
         routine = fresh;
         state = live.each;
-        yield* write({ ...routine, claim });
-        const executed = yield* execute(routine, state, now, claim);
+        const executed = refused ?? (yield* execute(routine, state, now, claim));
         const delivered = (claim.events?.length ?? 0) + (claim.more ?? 0);
         const ran: RoutineRun = delivered === 0 ? executed : { ...executed, events: delivered };
         const reached: RoutineClaim = {
@@ -508,10 +532,15 @@ export const RoutinesLive = Layer.effect(
         const project = routine.project ?? state.workspace.homeProjectId;
         const placed = routine.target === undefined && state.workspace.projectIds.includes(project);
         const holder = placed ? yield* holderOf(state) : undefined;
-        if (holder === undefined || (yield* preWake.isReady(holder))) return yield* run;
+        if (holder === undefined || (yield* preWake.isReady(holder.id))) return yield* run;
         const askedAt = asked.byHand ? now : machineAskedAt(routine.machine, now);
         if (askedAt === undefined) return yield* run;
-        yield* preWake.ahead(holder, machineWaitEnd(askedAt), "routine");
+        if (askedAt === now) {
+          const refused = yield* permissionFailure(holder, claim, now);
+          if (refused !== undefined)
+            return yield* runClaim(routine, state, now, claim, false, refused);
+        }
+        yield* preWake.ahead(holder.id, machineWaitEnd(askedAt), "routine");
         return {
           routine: { ...asked.as, machine: { ...routine.machine, askedAt } },
           away: true as const,
@@ -526,7 +555,8 @@ export const RoutinesLive = Layer.effect(
           | { readonly routine: Routine; readonly busy: string }
           | { readonly routine: Routine; readonly stale: true }
           | { readonly routine: Routine; readonly away: true }
-          | { readonly routine: Routine; readonly idle: true; readonly until?: number }
+          | { readonly routine: Routine; readonly idle: true; readonly until?: number },
+          CheckStart
         > {
           let routine = stored;
           const rows = yield* ledgerRows(routine.workspaceId);
@@ -779,25 +809,28 @@ export const RoutinesLive = Layer.effect(
       lookFor(workspaceId, id)
         .pipe(
           Effect.flatMap((looked) =>
-            lock.withPermits(1)(
-              Effect.gen(function* () {
-                const state = yield* workspaceOf(workspaceId);
-                const stored = state === undefined ? undefined : yield* load(state, id);
-                if (state === undefined || stored === undefined) {
-                  return yield* disarm(timerKey(workspaceId, id));
-                }
-                const now = yield* Clock.currentTimeMillis;
-                if (stored.enabled && stale(stored)) {
-                  const next = reckoned(stored, now);
-                  yield* write(next, true);
-                  yield* changed(workspaceId);
-                  return yield* arm(next);
-                }
-                if (stored.enabled && stored.on !== undefined) {
-                  return yield* dueEvent(stored, state, now, looked);
-                }
-                return yield* dueSchedule(stored, state, now);
-              }),
+            checkingStart(
+              registry,
+              lock.withPermits(1)(
+                Effect.gen(function* () {
+                  const state = yield* workspaceOf(workspaceId);
+                  const stored = state === undefined ? undefined : yield* load(state, id);
+                  if (state === undefined || stored === undefined) {
+                    return yield* disarm(timerKey(workspaceId, id));
+                  }
+                  const now = yield* Clock.currentTimeMillis;
+                  if (stored.enabled && stale(stored)) {
+                    const next = reckoned(stored, now);
+                    yield* write(next, true);
+                    yield* changed(workspaceId);
+                    return yield* arm(next);
+                  }
+                  if (stored.enabled && stored.on !== undefined) {
+                    return yield* dueEvent(stored, state, now, looked);
+                  }
+                  return yield* dueSchedule(stored, state, now);
+                }),
+              ),
             ),
           ),
         )
@@ -954,33 +987,36 @@ export const RoutinesLive = Layer.effect(
       });
 
     const runNow: RoutinesShape["runNow"] = (workspaceId, id) =>
-      lock.withPermits(1)(
-        Effect.gen(function* () {
-          const state = yield* store.getWorkspace(workspaceId);
-          const routine = yield* load(state, id);
-          if (routine === undefined) return yield* notFound(id);
-          if (state.paused !== undefined) {
-            return yield* new InvalidState({
-              message: "The workspace is paused. Resume it to run its routines.",
-            });
-          }
-          const now = yield* Clock.currentTimeMillis;
-          const outcome = yield* runOnce(routine, state, now, true);
-          if ("busy" in outcome) {
-            if (outcome.routine !== routine) yield* changed(workspaceId);
-            return yield* new InvalidState({ message: outcome.busy });
-          }
-          if ("away" in outcome) {
-            return yield* new InvalidState({ message: ROUTINE_MACHINE_AWAY });
-          }
-          if ("stale" in outcome || "idle" in outcome) {
-            return yield* new InvalidState({ message: "The routine changed; try again." });
-          }
-          yield* record(outcome.routine, outcome.ran);
-          if (outcome.routine.nextRunAt !== routine.nextRunAt) yield* arm(outcome.routine);
-          const charterRoutine = charterRoutines(state).find((each) => each.id === id)!;
-          return statusOf(outcome.routine, charterRoutine);
-        }),
+      checkingStart(
+        registry,
+        lock.withPermits(1)(
+          Effect.gen(function* () {
+            const state = yield* store.getWorkspace(workspaceId);
+            const routine = yield* load(state, id);
+            if (routine === undefined) return yield* notFound(id);
+            if (state.paused !== undefined) {
+              return yield* new InvalidState({
+                message: "The workspace is paused. Resume it to run its routines.",
+              });
+            }
+            const now = yield* Clock.currentTimeMillis;
+            const outcome = yield* runOnce(routine, state, now, true);
+            if ("busy" in outcome) {
+              if (outcome.routine !== routine) yield* changed(workspaceId);
+              return yield* new InvalidState({ message: outcome.busy });
+            }
+            if ("away" in outcome) {
+              return yield* new InvalidState({ message: ROUTINE_MACHINE_AWAY });
+            }
+            if ("stale" in outcome || "idle" in outcome) {
+              return yield* new InvalidState({ message: "The routine changed; try again." });
+            }
+            yield* record(outcome.routine, outcome.ran);
+            if (outcome.routine.nextRunAt !== routine.nextRunAt) yield* arm(outcome.routine);
+            const charterRoutine = charterRoutines(state).find((each) => each.id === id)!;
+            return statusOf(outcome.routine, charterRoutine);
+          }),
+        ),
       );
 
     yield* hub
@@ -1047,8 +1083,8 @@ export const RoutinesLive = Layer.effect(
         Effect.forkScoped,
       );
 
-    yield* orchestration.setRoutineAdmission((state, input) =>
-      Effect.sync(() => {
+    yield* orchestration.setRoutineAdmission((state, input, held) =>
+      Effect.gen(function* () {
         const ref = input.routine!;
         const current = charterRoutines(state).find((each) => each.id === ref.id);
         if (current === undefined) {
@@ -1080,6 +1116,32 @@ export const RoutinesLive = Layer.effect(
             refuse: `The routine "${current.name}"'s project is no longer one of the workspace's.`,
           };
         }
+        if (held !== undefined && ref.manual !== true) {
+          const holder = yield* holderOf(state);
+          const now = yield* Clock.currentTimeMillis;
+          const expired =
+            held.permissionSince !== undefined && now - held.permissionSince >= PERMISSION_WAIT_MS;
+          const allowed =
+            holder === undefined
+              ? undefined
+              : holder.person === undefined || (yield* registry.mayRun(holder.id, holder.person));
+          if (allowed === undefined && !expired) {
+            return {
+              refuse: "The host didn't answer. The routine will try again in a minute.",
+              unanswered: true as const,
+            };
+          }
+          if (!allowed) {
+            const detail = allowed === false ? ACCESS_LOST : NO_ANSWER;
+            yield* orchestration.updateRoutineState(state.workspace.id, current.id, (saved) => {
+              if (saved?.claim?.heldId !== held.id) return saved;
+              const { claim: _claim, lastHeld: _held, ...rest } = saved;
+              return { ...rest, lastRun: { at: now, outcome: "failed", detail } };
+            });
+            yield* changed(state.workspace.id);
+            return { refuse: detail };
+          }
+        }
         const { model: _model, ...rest } = input;
         return {
           ...rest,
@@ -1092,22 +1154,12 @@ export const RoutinesLive = Layer.effect(
       }),
     );
 
-    const personOf = (state: WorkspaceState) =>
-      Effect.gen(function* () {
-        const holder = yield* holderOf(state);
-        if (holder === undefined) return undefined;
-        const thread = yield* store.getThread(holder).pipe(Effect.option);
-        return thread._tag === "Some"
-          ? ownerSubject(threadOwner(ownerOf, thread.value))
-          : undefined;
-      });
-
     const told = Effect.gen(function* () {
       const states = yield* store.listWorkspaces;
       const all: Array<ToldRoutine> = [];
       for (const state of states) {
         const workspaceId = state.workspace.id;
-        const person = yield* personOf(state);
+        const person = (yield* holderOf(state))?.person;
         for (const { routine, id, state: runs } of yield* list(workspaceId).pipe(
           Effect.orElseSucceed(() => []),
         )) {

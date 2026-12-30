@@ -8,6 +8,8 @@ export const withoutSender = (chunk: GramUIMessageChunk): GramUIMessageChunk => 
     !("author" in metadata) &&
     !("sentBy" in metadata) &&
     !("wordsFrom" in metadata) &&
+    !("wordsBy" in metadata) &&
+    !("ownWords" in metadata) &&
     !("quotesOthers" in metadata) &&
     !("fromOutside" in metadata) &&
     !("continues" in metadata)
@@ -17,6 +19,8 @@ export const withoutSender = (chunk: GramUIMessageChunk): GramUIMessageChunk => 
     author: _author,
     sentBy: _sentBy,
     wordsFrom: _wordsFrom,
+    wordsBy: _wordsBy,
+    ownWords: _ownWords,
     quotesOthers: _quotesOthers,
     fromOutside: _fromOutside,
     continues: _continues,

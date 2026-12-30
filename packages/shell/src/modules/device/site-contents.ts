@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { BrowserWindow, WebContents, WebPreferences } from "electron";
+import type { BrowserWindow, Input, WebContents, WebPreferences } from "electron";
 
 import { markDecisionWindow } from "../../electron/decision-windows.ts";
 import type { SiteSignIn } from "./hosted-site-sign-in.ts";
@@ -69,13 +69,19 @@ export interface SiteShared {
 const ONE_LINK_PROMPT_IN_MS = 3_000;
 
 /**
- * Gestures in `contents`, for its calls: keys and buttons, taken only while no page is on its way
- * in and no debugger is attached, and forgotten as a navigation starts or commits, the contents
- * lose focus, or a debugger leaves, so one made for one page, or dispatched by a debugger, is
- * never spent by another.
+ * Tells `gestures` the keys and buttons pressed in `contents`, only while no page is on its way in
+ * and no debugger is attached, and has it forget them as a navigation starts or commits, the
+ * contents lose focus, or a debugger leaves, so one made for one page, or dispatched by a
+ * debugger, is never spent by another.
  */
-export const watchSiteGestures = (contents: WebContents, elapsed?: () => number): SiteGestures => {
-  const gestures = makeSiteGestures(elapsed);
+export const watchSiteInput = (
+  contents: WebContents,
+  gestures: {
+    readonly input: (input: Input) => void;
+    readonly pointer: () => void;
+    readonly navigated: () => void;
+  },
+): void => {
   let navigating = false;
   const counts = () => !navigating && !contents.debugger.isAttached();
   contents.on("before-input-event", (_event, input) => {
@@ -98,6 +104,12 @@ export const watchSiteGestures = (contents: WebContents, elapsed?: () => number)
   });
   contents.on("blur", () => gestures.navigated());
   contents.debugger.on("detach", () => gestures.navigated());
+};
+
+/** Gestures in `contents`, for its calls (`watchSiteInput`). */
+export const watchSiteGestures = (contents: WebContents, elapsed?: () => number): SiteGestures => {
+  const gestures = makeSiteGestures(elapsed);
+  watchSiteInput(contents, gestures);
   return gestures;
 };
 

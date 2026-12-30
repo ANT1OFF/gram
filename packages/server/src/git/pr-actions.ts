@@ -11,6 +11,7 @@ import {
   updatePrBranch,
   type RepoMergeSettings,
 } from "@gram/git";
+import { awaited } from "../embedding/gh-thread.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -66,7 +67,7 @@ export class PrActions extends Context.Service<
       const provide = Effect.provideService(Proc, proc);
       return {
         merge: (workTree, repo, number, strategy, auto, head) =>
-          provide(mergePr(workTree, repo, number, strategy, auto, head)),
+          provide(mergePr(workTree, repo, number, strategy, auto, head)).pipe(awaited),
         merged: (workTree, repo, number) => provide(prMerged(workTree, repo, number)),
         setDraft: (workTree, repo, number, draft) =>
           provide(setPrDraft(workTree, repo, number, draft)),

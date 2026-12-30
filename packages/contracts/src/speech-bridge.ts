@@ -140,6 +140,21 @@ export type SpeechModelAnswer =
   | { readonly ok: true; readonly status: SpeechStatus }
   | { readonly ok: false; readonly error: SpeechModelFailure };
 
+/** What a hosted site's page wants done with models, for the app to put to the person itself. */
+export interface SpeechModelsRequest {
+  readonly to: "download" | "delete";
+  /** The models it is about, by id. */
+  readonly models: readonly string[];
+  /** To download as well, unless the person takes `models` alone. */
+  readonly optional?: readonly string[] | undefined;
+}
+
+/**
+ * What the person said in the app's own window: all of it, `models` without `optional`, or no.
+ * `unpressed` when they weren't asked, since no click or Enter of theirs came just before.
+ */
+export type SpeechModelsAnswer = "all" | "models" | "none" | "unpressed";
+
 /**
  * Local dictation's model store, which the shell keeps under `<dataDir>/speech`: one install at a
  * time per model, cancellable and resumable. Every call names a model the app version pins.
@@ -159,6 +174,11 @@ export interface SpeechModels {
   remove(model: string): Promise<SpeechModelAnswer>;
   /** `status` now and on each change, download progress included; returns the unsubscribe. */
   watch(model: string, callback: (answer: SpeechModelAnswer) => void): () => void;
+  /**
+   * There where the app doesn't take a page's word for what the person pressed: it asks them in a
+   * window of its own, and `install` and `remove` then do only what they said yes to.
+   */
+  ask?(request: SpeechModelsRequest): Promise<SpeechModelsAnswer>;
 }
 
 /** Local dictation on `window.gram.speech`; absent in a browser. */
@@ -192,6 +212,17 @@ export interface DesktopSpeech {
    * Absent from shells that predate it.
    */
   shutdown?(): Promise<void>;
+  /**
+   * Calls back when the app wants the microphone let go of now, whatever holds it: the computer is
+   * locked or going to sleep. Absent where the app asks for no such thing.
+   */
+  onLetGo?(callback: () => void): () => void;
+  /**
+   * Tells an app that counts only dictation's own key as a press which one it is now: a binding
+   * such as `altright`, or `null` for the default. False when the app doesn't take it, or the
+   * person said no when it asked them.
+   */
+  useKey?(keys: string | null): Promise<boolean>;
 }
 
 /** The window message that carries a session's port, `event.ports[0]`, from the preload. */

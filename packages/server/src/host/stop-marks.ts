@@ -60,6 +60,13 @@ export interface KeptRecord {
   readonly saved?: SavedDiff;
 }
 
+/** A folder whose saves go on failing until a person acts: other work in its place, or GitHub's no. */
+export interface UnsavedFolder {
+  readonly threadId: ThreadId;
+  readonly cwd: string;
+  readonly cause: "other-work" | "workflow-files";
+}
+
 /** What a machine said one thread's folders hold against their base, as it kept their work. */
 export interface HeardChanges {
   readonly threadId: ThreadId;
@@ -142,6 +149,8 @@ export const MachineMarks = Schema.Struct({
   back: Schema.optionalKey(Schema.Array(ThreadId)),
   /** The threads whose folders a resume couldn't put back, with why. */
   blocks: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /** The folders a person was told can't be saved, each with its cause, oldest first. */
+  toldUnsaved: Schema.optionalKey(Schema.Array(Schema.String)),
   kept: Schema.optionalKey(Schema.Record(Schema.String, KeptRecordStored)),
   /** The disk its host last said it runs on, the start of the host that said it, and when. */
   disk: Schema.optionalKey(
@@ -331,6 +340,14 @@ export interface StopMarks {
   /** A machine said what threads' folders hold: every listener of `onChanges` is told. */
   readonly changesHeard: (heard: HeardChanges) => void;
   readonly onChanges: (listener: (heard: HeardChanges) => void) => () => void;
+  /**
+   * A folder can't be saved until a person acts, for `cause`: `onUnsaved` is told once for each
+   * folder and cause, a restart of this Gram included, until `savedAgain`.
+   */
+  readonly unsaved: (id: HostId, work: UnsavedFolder) => void;
+  /** The folder was saved: `unsaved` tells of it again when it next can't be. */
+  readonly savedAgain: (id: HostId, threadId: ThreadId, cwd: string) => void;
+  readonly onUnsaved: (listener: (work: UnsavedFolder) => void) => () => void;
   /** Whether `threadBack` said so of this thread since the machine was last owed a resume. */
   readonly isThreadBack: (id: HostId, threadId: ThreadId) => boolean;
   /**
@@ -412,6 +429,7 @@ export const makeStopMarks = (
   const threadsAwaiting = new Map<HostId, Set<ThreadId>>();
   const readyListeners = new Set<(id: HostId) => void>();
   const changesListeners = new Set<(heard: HeardChanges) => void>();
+  const unsavedListeners = new Set<(work: UnsavedFolder) => void>();
   const ready = (id: HostId) => {
     for (const listener of readyListeners) {
       try {
@@ -718,6 +736,22 @@ export const makeStopMarks = (
     onChanges: (listener) => {
       changesListeners.add(listener);
       return () => void changesListeners.delete(listener);
+    },
+    unsaved: (id, work) => {
+      const key = `${folder(work.threadId, work.cwd)}\0${work.cause}`;
+      const told = get(id).toldUnsaved ?? [];
+      if (unsavedListeners.size === 0 || told.includes(key)) return;
+      note(id, { ...get(id), toldUnsaved: [...told, key].slice(-KEPT_FOLDERS_MAX) });
+      for (const listener of unsavedListeners) listener(work);
+    },
+    savedAgain: (id, threadId, cwd) => {
+      const told = get(id).toldUnsaved ?? [];
+      const left = told.filter((key) => !key.startsWith(`${folder(threadId, cwd)}\0`));
+      if (left.length < told.length) note(id, { ...get(id), toldUnsaved: left });
+    },
+    onUnsaved: (listener) => {
+      unsavedListeners.add(listener);
+      return () => void unsavedListeners.delete(listener);
     },
     isThreadBack: (id, threadId) => get(id).back?.includes(threadId) === true,
     folderOwed: (id, cwd, generation) => {

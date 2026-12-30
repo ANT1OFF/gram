@@ -4,6 +4,7 @@
     {
       "path": ".github/workflows/check.yml",
       "event": "pull_request",
+      "focusedBrowser": true,
       "jobs": [
         "classify",
         "qualification",

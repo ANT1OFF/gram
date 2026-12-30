@@ -11,6 +11,7 @@ import { useDraftStore } from "@/stores/drafts";
 import { useThreadsStore } from "@/stores/threads";
 
 import { Composer } from "./composer";
+import { putBack, resetOutgoing } from "./outgoing-kit";
 
 const A = "t-lifecycle-a" as ThreadId;
 const B = "t-lifecycle-b" as ThreadId;
@@ -99,6 +100,7 @@ const setup = async (saved: readonly DraftStash[] = []) => {
 };
 afterEach(() => {
   cleanup();
+  resetOutgoing();
   useThreadsStore.setState({ byId: {} });
   useDraftStore.setState({ text: {}, edits: {} });
   vi.restoreAllMocks();
@@ -208,6 +210,7 @@ describe("composer draft lifetime", () => {
       expect(field().value).toBe("Other thread");
       expect(screen.queryByRole("button", { name: "Remove first.txt" })).toBeNull();
       await s.switchTo(A);
+      await putBack("synthetic send refusal");
       expect(field().value).toBe("First draft\n\nNewer draft");
       expect(screen.getAllByTestId("attachment-chip")).toHaveLength(2);
       queue();
@@ -263,7 +266,9 @@ describe("composer transaction ordering", () => {
       if (succeeds) await s.finishStash();
       else await act(async () => s.pending.reject(new Error("synthetic earlier stash refusal")));
       await s.switchTo(A);
-      expect(field().value).toBe(succeeds ? "B\n\nC" : "A\n\nB\n\nC");
+      await putBack("synthetic newer send refusal");
+      // Put back last, so it stands first.
+      expect(field().value).toBe(succeeds ? "B\n\nC" : "B\n\nA\n\nC");
       expect(screen.getAllByTestId("attachment-chip")).toHaveLength(succeeds ? 2 : 3);
       expect(s.stashDraft).toHaveBeenCalledTimes(1);
       expect(s.send.mock.calls[0]![1]).toMatchObject({

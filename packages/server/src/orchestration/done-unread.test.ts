@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import { hasGit } from "../git/test-repo.ts";
 import type { FakeSession } from "../runtime/fake-agent.ts";
-import { inServer } from "./service-kit.ts";
+import { inLocalWorkerServer as inServer } from "./test-local-workers.ts";
 import {
   completeTurn,
   openOrchestrator,

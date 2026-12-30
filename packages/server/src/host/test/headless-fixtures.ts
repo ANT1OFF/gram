@@ -232,6 +232,16 @@ export const listMachines = (port: number, headers: Record<string, string>) =>
       (JSON.parse(response.body) as { machines?: ReadonlyArray<ListedMachine> }).machines ?? [],
   );
 
+/** Whether whoever runs the machines is told this one is wanted, so that they start it. */
+export const isWanted = (port: number, headers: Record<string, string>, hostId: HostId) =>
+  Effect.map(
+    raw(port, { path: "/machines/stop/status", method: "POST", headers, body: "{}" }),
+    (response) =>
+      (
+        JSON.parse(response.body) as { machines: ReadonlyArray<{ id: string; wanted: boolean }> }
+      ).machines.some((each) => each.id === hostId && each.wanted),
+  );
+
 /**
  * A machine joining the server at `port` as `gram-host join` does, the user confirming its key,
  * and its host dialling in as `gram-host run` does, over `agents`.

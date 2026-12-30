@@ -10,16 +10,22 @@ export interface RequestBy {
   readonly actor: { readonly id: string; readonly name: string };
   readonly othersWrote?: boolean;
   readonly anotherPerson?: boolean;
+  readonly inChat?: boolean;
+  readonly waitedMs?: number;
 }
 
 /** What an ask shows of who asks and why: the server's word, but for when the person wrote. */
-export const askFields = (payload: RequestBy & { readonly reason?: string }) => ({
+export const askFields = (
+  payload: RequestBy & { readonly reason?: string },
+  wroteAt = payload.grant?.grant.issuedAt ?? 0,
+) => ({
   thread: { id: payload.thread.id, title: payload.thread.title },
   actorName: payload.actor.name,
   ...(payload.reason === undefined ? {} : { reason: payload.reason }),
   othersWrote: payload.othersWrote === true,
   anotherPerson: payload.anotherPerson === true,
-  grantIssuedAt: payload.grant?.grant.issuedAt ?? 0,
+  inChat: payload.inChat === true,
+  grantIssuedAt: wroteAt,
 });
 
 /** A request as text, the same for the same request however its fields are ordered. */

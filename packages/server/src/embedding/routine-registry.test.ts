@@ -7,6 +7,7 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { ServerConfig } from "../config.ts";
 import { Embedding } from "./embedding.ts";
 import { EmbedInbound, type EmbedHandler } from "./inbound.ts";
 import {
@@ -71,6 +72,7 @@ const withRegistry = <A, E, R>(
     registry: (typeof RoutineRegistry)["Service"],
     routes: ReadonlyMap<string, EmbedHandler>,
   ) => Effect.Effect<A, E, R>,
+  options: { hook?: boolean; hosted?: boolean; scheduled?: boolean } = {},
 ) => {
   const routes = new Map<string, EmbedHandler>();
   const inbound = Layer.succeed(EmbedInbound, {
@@ -83,7 +85,20 @@ const withRegistry = <A, E, R>(
       RoutineRegistryLive.pipe(
         Layer.provide(inbound),
         Layer.provide(
-          Embedding.layerOf(url === undefined ? {} : { scheduler: { url, token: TOKEN } }),
+          ServerConfig.layer(
+            ServerConfig.fromEnv({
+              GRAM_DECISION_HOOK_URL: options.hook === false ? undefined : url,
+              GRAM_DECISION_HOOK_TOKEN: TOKEN,
+            }),
+          ),
+        ),
+        Layer.provide(
+          Embedding.layerOf(
+            url === undefined || options.scheduled === false
+              ? {}
+              : { scheduler: { url, token: TOKEN } },
+            Effect.succeed(options.hosted !== false),
+          ),
         ),
       ),
     ),
@@ -108,6 +123,53 @@ const until = (label: string, done: () => boolean) =>
   });
 
 describe("RoutineRegistry", () => {
+  it.effect("runs without asking when hosted checks do not apply", () =>
+    Effect.gen(function* () {
+      const { calls, url } = yield* scheduler;
+      for (const options of [{ scheduled: false }, { hook: false }, { hosted: false }]) {
+        expect(yield* withRegistry(url, (registry) => registry.mayRun("orc", "ada"), options)).toBe(
+          true,
+        );
+      }
+      expect(yield* withRegistry(url, (registry) => registry.mayRun("orc", undefined))).toBe(true);
+      expect(yield* Queue.size(calls)).toBe(0);
+    }),
+  );
+
+  it.effect("requires a fresh positive answer for each hosted run", () =>
+    Effect.gen(function* () {
+      const { calls, url, answer } = yield* scheduler;
+      yield* withRegistry(url, (registry) =>
+        Effect.gen(function* () {
+          expect(yield* registry.mayRun("orc", undefined)).toBe(true);
+          answer.body = { mayRun: true };
+          expect(yield* registry.mayRun("orc", "ada")).toBe(true);
+          expect(yield* Queue.take(calls)).toMatchObject({
+            path: "POST /v1",
+            auth: `Bearer ${TOKEN}`,
+            body: { routineStart: { threadId: "orc", person: "ada" } },
+          });
+          const burst = yield* Effect.all(
+            Array.from({ length: 32 }, () => registry.mayRun("orc", "ada")),
+            { concurrency: "unbounded" },
+          );
+          expect(burst.every(Boolean)).toBe(true);
+          answer.body = { mayRun: false };
+          expect(yield* registry.mayRun("orc", "ada")).toBe(false);
+          for (const body of [{}, { mayRun: "true" }, { mayRun: true, error: "unknown" }, null]) {
+            answer.body = body;
+            expect(yield* registry.mayRun("orc", "ada")).toBeUndefined();
+          }
+          answer.body = { mayRun: true };
+          for (const status of [400, 401, 503]) {
+            answer.status = status;
+            expect(yield* registry.mayRun("orc", "ada")).toBeUndefined();
+          }
+        }),
+      );
+    }),
+  );
+
   it.effect("tells the whole list at start and when it changed, and learns what is watched", () =>
     Effect.gen(function* () {
       const { calls, url, answer } = yield* scheduler;

@@ -149,4 +149,11 @@ describe("its conversation", () => {
     expect(stillSending(sending, [own("1", "Go"), own("2", "Go ")])).toEqual([second]);
     expect(stillSending(sending, [own("1", "Go"), own("2", "Go"), own("3", "Go")])).toEqual([]);
   });
+
+  it("settles by its key a message that a new chat took over, which shows no such message", () => {
+    const first = { account: "ada", key: "k1", text: "Go", before: ["1"] };
+    const second = { account: "ada", key: "k2", text: "Go", before: ["1"] };
+    expect(stillSending([first, second], [], ["k1", "other"])).toEqual([second]);
+    expect(stillSending([first, second], [own("2", "Go")], ["k2"])).toEqual([]);
+  });
 });

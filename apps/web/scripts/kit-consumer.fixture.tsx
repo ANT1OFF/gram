@@ -61,6 +61,7 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  WorkerMachinesRow,
   type ClassInput,
   type EmptyAction,
   type EmptyIcon,
@@ -104,6 +105,13 @@ export function KitPage({ pick }: { pick: (level: Level) => void }) {
           </InputGroup>
         </SettingRow>
         <Toggle label="On" checked onChange={() => {}} />
+        <WorkerMachinesRow
+          personal
+          value="shared"
+          fixed={false}
+          disabled={false}
+          onChange={() => {}}
+        />
         <Field label="Brief" htmlFor="brief">
           <Textarea id="brief" rows={3} invalid={false} />
         </Field>

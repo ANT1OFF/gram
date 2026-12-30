@@ -99,6 +99,16 @@ describe("a hosted companion in this window", () => {
     expect(sending()).toEqual([]);
   });
 
+  it("stops waiting for a message that the companion's next chat took over", () => {
+    const waits = { account: "ada", key: "k", text: "Go on", before: [] };
+    useHosted.setState({ sending: { [choice]: [waits] } });
+    const moved = seen(["Something else"]);
+    takeHosted(choice, moved);
+    expect(sending()).toEqual([waits]);
+    takeHosted(choice, { ...moved, conversation: { ...moved.conversation, takenOver: ["k"] } });
+    expect(sending()).toEqual([]);
+  });
+
   it("takes no message before the conversation is in, so an old one can't pass for it", () => {
     expect(tellHosted(away, where, "yes")).toBe(false);
     const problem = { kind: "offline" as const, text: "Can't reach Example." };

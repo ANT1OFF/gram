@@ -112,6 +112,26 @@ it("the Actions entrypoint uses actual base policy/diff and defaults main/manual
       classify("pull_request", base, tip, { pr: { CI_HEAD_REF: "feat/x", CI_DRAFT: "true" } }),
     ).toBe(laned(["static", "tests", "macos"]));
     expect(classify("push", base, git(["rev-parse", "HEAD"]))).toBe(FULL);
+    const pr = { CI_HEAD_REF: "feat/web" };
+    const source = () => {
+      writeFileSync(join(cwd, "packages/server/src/a.ts"), "export {};\n");
+      git(["add", "packages"]);
+      git(["commit", "-qm", "source"]);
+      return git(["rev-parse", "HEAD"]);
+    };
+    expect(classify("pull_request", tip, source(), { pr })).toBe(FULL);
+    git(["reset", "-q", "--hard", tip]);
+    writeFileSync(
+      join(cwd, ".gram/merge-ci.json"),
+      readFileSync(new URL("../../../.gram/merge-ci.json", import.meta.url)),
+    );
+    git(["commit", "-qam", "enable focused PRs"]);
+    const enabled = git(["rev-parse", "HEAD"]);
+    const feature = source();
+    expect(classify("pull_request", enabled, feature, { pr })).toBe(FULL + "browser=focused\n");
+    expect(classify("pull_request", enabled, feature, { pr: release })).toBe(FULL);
+    expect(classify("push", enabled, feature, { pr })).toBe(FULL);
+    expect(classify("workflow_dispatch", enabled, feature, { pr })).toBe(FULL);
     git(["reset", "-q", "--hard", head]);
     expect(classify("pull_request", unpolicied)).toBe(FULL);
     expect(classify("push")).toBe(FULL);
@@ -206,13 +226,31 @@ it("the qualification entrypoint passes only the lanes classify selected, every 
     ),
     ...override,
   });
-  const qualify = (value: unknown, event = "pull_request") =>
+  const qualify = (value: unknown, event = "pull_request", ref = "feat/web") =>
     execFileSync(process.execPath, [script], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, CI_EVENT: event, CI_NEEDS: JSON.stringify(value) },
+      env: { ...process.env, CI_EVENT: event, CI_HEAD_REF: ref, CI_NEEDS: JSON.stringify(value) },
     });
   const all = ["static", "tests", "macos", "package", "e2e"];
+  const focused: Record<string, unknown> = needs("code", all, {
+    classify: {
+      result: "success",
+      outputs: { kind: "code", lanes: JSON.stringify(all), browser: "focused" },
+    },
+    ...Object.fromEntries(
+      ids.filter((id) => /^e2e-[2-8]$/.test(id)).map((id) => [id, { result: "skipped" }]),
+    ),
+  });
+  expect(qualify(focused)).toContain("Qualified");
+  expect(() => qualify(focused, "push")).toThrow();
+  expect(() => qualify(focused, "workflow_dispatch")).toThrow();
+  expect(() => qualify(focused, "pull_request", "release-please--branches--main")).toThrow();
+  for (const result of ["skipped", "failure", "cancelled"])
+    expect(() => qualify({ ...focused, "e2e-1": { result } })).toThrow();
+  expect(() => qualify({ ...focused, "e2e-5": { result: "failure" } })).toThrow();
+  delete focused["e2e-8"];
+  expect(() => qualify(focused)).toThrow();
   expect(qualify(needs("code", all), "schedule")).toContain("Qualified");
   expect(() => qualify(needs("docs", []), "schedule")).toThrow();
   for (const omitted of all) {

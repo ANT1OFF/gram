@@ -10,7 +10,8 @@ import { makeJobTools } from "./start-job.ts";
 import * as TestClock from "effect/testing/TestClock";
 import { hasGit } from "../git/test-repo.ts";
 import { Orchestration } from "../orchestration/service.ts";
-import { allSent, inServer, sentCount } from "../orchestration/service-kit.ts";
+import { allSent, sentCount } from "../orchestration/service-kit.ts";
+import { inLocalWorkerServer as inServer } from "../orchestration/test-local-workers.ts";
 import {
   atAutonomy,
   completeTurn,
@@ -284,9 +285,10 @@ describe.skipIf(!hasGit)("workspace resource locks", () => {
               },
             ],
           }));
-          yield* makeJobTools.pipe(
-            Effect.provideService(EventHub, { ...hub, internalEvents: () => Stream.empty }),
-          );
+          yield* makeJobTools({
+            take: () => Effect.succeed({ kind: "run" }),
+            ended: () => Effect.void,
+          }).pipe(Effect.provideService(EventHub, { ...hub, internalEvents: () => Stream.empty }));
           expect((yield* store.getWorkspace(workspaceId)).resourceLocks?.[0]).toMatchObject({
             holders: [b.thread.id],
             releases: 1,
@@ -316,7 +318,9 @@ describe.skipIf(!hasGit)("workspace resource locks", () => {
           yield* orchestration.setFeaturePaused(workspaceId, "paused", true);
           yield* a.session.callTool("release_lock", { name });
           yield* c.session.callTool("acquire_lock", { name });
-          yield* completeTurn(c.session);
+          // Its grant may be in its queue by now, and then begins its next turn at once.
+          yield* c.session.completeTurn();
+          yield* settle;
           yield* TestClock.adjust("6 seconds");
           expect((yield* store.getWorkspace(workspaceId)).resourceLocks?.[0]?.holders).toEqual([
             c.thread.id,

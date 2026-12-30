@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as nodePath from "node:path";
 import { ServerConfig } from "../../config.ts";
 import { gitPlatformTest } from "../../git/platform.ts";
-import { hasGit, makeRepo, removeDir, run, tempDir } from "../../git/test-repo.ts";
+import { eventually, hasGit, makeRepo, removeDir, run, tempDir } from "../../git/test-repo.ts";
 import { GitTurnHooksLive } from "../../git/turn-hooks.ts";
 import { ServerCore } from "../../http/server.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
@@ -24,7 +24,7 @@ import {
   ORIGIN,
   NUMBERS,
 } from "../../device/device-tools.testing.ts";
-import { TEST_CONFIG, waitFor } from "../../runtime/test-harness.ts";
+import { TEST_CONFIG } from "../../runtime/test-harness.ts";
 
 const TestLayer = ServerCore.pipe(
   Layer.provideMerge(FakeAgentAdapter),
@@ -79,7 +79,7 @@ const offering = (chip: Partial<TaskChipData>) =>
 const mayAsk = (threadId: ThreadId) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore;
-    yield* waitFor("a turn", store.lastTurn(threadId).pipe(Effect.map((t) => t !== undefined)));
+    yield* eventually("a turn", store.lastTurn(threadId).pipe(Effect.map((t) => t !== undefined)));
     const { device } = fakeDevice(deviceKey(), ADA, {}, ["read", "exec"], {
       apps: [NUMBERS],
       standing: true,

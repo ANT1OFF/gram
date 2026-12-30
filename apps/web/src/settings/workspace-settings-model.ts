@@ -10,7 +10,6 @@ import {
   type ModelRef,
   type ModelSlot,
   type OrchestratorCharter,
-  type HeavySteps,
   type WorkerPackingDefault,
   type PermissionMode,
   type Project,
@@ -252,38 +251,10 @@ export const withRouteAtLimit = (
   return on ? { ...rest, routeAtLimit: true } : rest;
 };
 
-/**
- * The charter with where workers run by default; the orchestrator's own machine, which is what no
- * setting means, is stored as absent.
- */
 export const withWorkerPacking = (
   charter: OrchestratorCharter,
-  packing: WorkerPackingDefault,
-): OrchestratorCharter => {
-  const { workerPacking: _was, ...rest } = charter;
-  return packing === "orchestrator" ? rest : { ...rest, workerPacking: packing };
-};
-
-/**
- * The charter with what heavy steps do on a shared machine, as the user set it here: taking turns,
- * what no setting means, is stored as absent, and the orchestrator's record of setting it goes.
- */
-export const withHeavySteps = (
-  charter: OrchestratorCharter,
-  value: HeavySteps,
-): OrchestratorCharter => {
-  const { heavySteps: _was, heavyStepsSet: _set, ...rest } = charter;
-  return value === "takeTurns" ? rest : { ...rest, heavySteps: value };
-};
-
-/** The charter with its own cap on workers per machine, or none of its own (`undefined`). */
-export const withWorkersPerMachine = (
-  charter: OrchestratorCharter,
-  cap: number | undefined,
-): OrchestratorCharter => {
-  const { workersPerMachine: _was, ...rest } = charter;
-  return cap === undefined ? rest : { ...rest, workersPerMachine: cap };
-};
+  workerPacking: WorkerPackingDefault,
+): OrchestratorCharter => ({ ...charter, workerPacking });
 
 /** The charter letting the orchestrator go beyond the roster, or not; off is stored as absent. */
 export const withOtherWorkerModels = (

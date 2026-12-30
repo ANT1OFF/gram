@@ -7,6 +7,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
+import { ENDPOINT_UNUSABLE, ServerConfig } from "../config.ts";
+import { postJson } from "./endpoint.ts";
 import { Embedding } from "./embedding.ts";
 import { answer, EmbedInbound, refusal } from "./inbound.ts";
 import { callOutside } from "./outside.ts";
@@ -54,6 +56,10 @@ export interface KeptRoutines {
 }
 
 export interface RoutineRegistryShape {
+  readonly mayRun: (
+    threadId: string,
+    person: string | undefined,
+  ) => Effect.Effect<boolean | undefined>;
   /** An outside scheduler starts this server for its waits, so a look here costs a start. */
   readonly outside: Effect.Effect<boolean>;
   /** Since when the scheduler has been watching for `watch` on the routine `key`, if it is. */
@@ -78,6 +84,7 @@ export const RoutineRegistry = Context.Reference<RoutineRegistryShape>(
   {
     defaultValue: () => ({
       outside: Effect.succeed(false),
+      mayRun: () => Effect.succeed(true),
       watchedSince: () => undefined,
       changed: Effect.void,
       serve: () => Effect.void,
@@ -96,6 +103,7 @@ export const RoutineRegistryLive = Layer.effect(
   RoutineRegistry,
   Effect.gen(function* () {
     const embedding = yield* Embedding;
+    const { decisionHook } = yield* ServerConfig;
     const inbound = yield* EmbedInbound;
     const scope = yield* Effect.scope;
     const { scheduler } = embedding.config;
@@ -192,6 +200,34 @@ export const RoutineRegistryLive = Layer.effect(
 
     return {
       outside,
+      mayRun: (threadId, person) =>
+        Effect.gen(function* () {
+          if (scheduler === undefined || decisionHook === undefined || person === undefined)
+            return true;
+          if (!(yield* embedding.on)) return true;
+          const report = (reason: string) =>
+            Effect.logWarning("routine permission check failed").pipe(
+              Effect.annotateLogs({ threadId, reason }),
+            );
+          if (decisionHook === ENDPOINT_UNUSABLE || !person) {
+            yield* report("unusable decision hook or owner");
+            return undefined;
+          }
+          return yield* postJson(decisionHook, { routineStart: { threadId, person } }, 10_000).pipe(
+            Effect.flatMap((body) => {
+              if (
+                !Predicate.isObject(body) ||
+                Object.keys(body).length !== 1 ||
+                typeof body["mayRun"] !== "boolean"
+              )
+                return report("invalid answer").pipe(Effect.as(undefined));
+              return body["mayRun"]
+                ? Effect.succeed(true)
+                : report("access refused").pipe(Effect.as(false));
+            }),
+            Effect.catch((error) => report(error.message).pipe(Effect.as(undefined))),
+          );
+        }),
       watchedSince: (key, watch) => {
         const found = watched.get(key);
         return found?.watch === watchKey(watch) ? found.since : undefined;

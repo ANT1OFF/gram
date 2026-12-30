@@ -69,7 +69,7 @@ const namedFew = (paths: ReadonlyArray<string>) =>
     ? paths.join(", ")
     : `${paths.slice(0, NAMED_MOST).join(", ")} and ${paths.length - NAMED_MOST} more`;
 
-export const sideThatNotes = (side: SharedSide) => {
+export const sideThatNotes = (side: SharedSide, wrote: () => void) => {
   const seen: { listing?: SharedListing; full: boolean; placed: boolean } = {
     full: false,
     placed: false,
@@ -89,6 +89,7 @@ export const sideThatNotes = (side: SharedSide) => {
         side.write(write).pipe(
           Effect.tap(({ placed }) =>
             Effect.sync(() => {
+              wrote();
               if (placed) seen.placed = true;
             }),
           ),

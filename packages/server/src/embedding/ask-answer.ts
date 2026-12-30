@@ -12,12 +12,15 @@ import {
   type WaitItem,
   type WorkerQuestion,
   type WorkspaceId,
+  SignedTurnGrant,
+  waitAskId,
 } from "@gram/contracts";
 import { DESKTOP_ASK_REFUSAL, isDesktopAskId } from "@gram/contracts/host";
 import * as ByteSize from "effect/ByteSize";
 import { noteActed } from "../rpc/acted-words.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type { AppsWord } from "../orchestration/dream-handler.ts";
 import type { Actor } from "../http/fronted-identity.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { WaitResolution } from "../persistence/wait-resolution.ts";
@@ -42,7 +45,7 @@ import {
   orchestratorQuestionAskId,
   parseOrchestratorQuestionAskId,
 } from "./orchestrator-question-asks.ts";
-import { type AskedWait, parseWaitAskId, revisionOfShown, waitAskId } from "./wait-asks.ts";
+import { type AskedWait, parseWaitAskId, revisionOfShown } from "./wait-asks.ts";
 import {
   ANSWER_OVER_HTTP,
   ASK_ANSWER_MAX_BYTES,
@@ -64,6 +67,7 @@ const AnswerBody = Schema.Struct({
   requestId: RequestId,
   answer: Schema.Union([RequestAnswer, WaitAnswer]),
   shown: Schema.optionalKey(Schema.String),
+  deviceGrant: Schema.optionalKey(SignedTurnGrant),
 });
 const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(AnswerBody));
 
@@ -75,7 +79,7 @@ export interface AskAnswerDeps {
   readonly runtimes: Pick<ThreadRuntimesShape, "respond">;
   readonly store: Pick<
     ThreadStoreShape,
-    "addThreadWords" | "appendActorEvents" | "getWorkspace" | "listRequests"
+    "addThreadWords" | "appendActorEvents" | "getWorkspace" | "listRequests" | "noteWorkspaceAct"
   >;
   /**
    * For a worker question's ask (`worker-question-asks.ts`): reads it, and answers it as the
@@ -120,6 +124,7 @@ export interface AskAnswerDeps {
         readonly answer: string;
       },
       options: { readonly own: true; readonly beforeSend: Effect.Effect<void> },
+      app: AppsWord,
     ) => Effect.Effect<AnswerQuestionResult, { readonly _tag: string; readonly message: string }>;
     /** Whether this fiber's person may reach the orchestrator's thread. */
     readonly mayReach: (workspaceId: WorkspaceId, threadId: ThreadId) => Effect.Effect<boolean>;
@@ -181,7 +186,7 @@ export const answerAsk = (
     const parsed = decodeBody(body);
     if (parsed._tag === "None")
       return refusal(400, "BadRequest", "expected {threadId, requestId, answer}");
-    const { threadId, requestId, answer, shown } = parsed.value;
+    const { deviceGrant, threadId, requestId, answer, shown } = parsed.value;
     if (!readerMay({ subject: actor.id }, readableByOf(threadId)))
       return refusal(404, "NotFound", NOT_READABLE);
     const proof: AnswerProof = { statement, method: request.method, path: request.url, body };
@@ -227,6 +232,7 @@ export const answerAsk = (
         answer,
         actor.id,
         proof,
+        deviceGrant === undefined ? {} : { deviceGrant },
       );
       yield* record(failed);
       return failed === undefined
@@ -478,7 +484,8 @@ export const answerWorkerQuestion = (
 /**
  * A person's answer to an orchestrator question's ask: its words become the user's answer, as the
  * Answer button gives it, on record as theirs with the request's proof. The ask must name the
- * orchestrator's thread; `undefined` when it was taken.
+ * orchestrator's thread; `undefined` when it was taken. `app` is what the desktop app says of the
+ * answer, checked as a typed message's is.
  */
 export const answerOrchestratorQuestion = (
   deps: AskAnswerDeps,
@@ -487,6 +494,7 @@ export const answerOrchestratorQuestion = (
   answer: RequestAnswer,
   person: string,
   proof: AnswerProof,
+  app: AppsWord = {},
 ) =>
   answering.withLock(
     orchestratorQuestionAskId(asked.workspaceId, asked.questionId),
@@ -533,6 +541,7 @@ export const answerOrchestratorQuestion = (
             answer: text,
           },
           { own: true, beforeSend: note(askId, { answeredBy: person, proof }) },
+          app,
         )
         .pipe(
           Effect.provideService(ActingPerson, person),

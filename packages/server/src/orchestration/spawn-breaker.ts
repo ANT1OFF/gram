@@ -21,7 +21,12 @@ import type { ThreadStore } from "../persistence/thread-store.ts";
 import type { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { HELD_RETRY_MS, heldWords } from "./limit-pause.ts";
 import { defined } from "../defined.ts";
-import type { OutboxState, StoredHeldBrief, StoredSpawnBreaker } from "./outbox.ts";
+import {
+  withoutPermissionWait,
+  type OutboxState,
+  type StoredHeldBrief,
+  type StoredSpawnBreaker,
+} from "./outbox.ts";
 import {
   admittedForRole,
   featureSlug,
@@ -187,7 +192,11 @@ export const makeSpawnBreaker = (deps: Dependencies) =>
               keyOf(record.model) === keyOf(model) ? { ...record, cleared: true as const } : record,
             );
             const heldBriefs = (outbox.heldBriefs ?? []).map((held) => {
-              if (held.breaker === undefined || keyOf(held.breaker.model) !== keyOf(model))
+              if (
+                held.breaker === undefined ||
+                held.permissionSince !== undefined ||
+                keyOf(held.breaker.model) !== keyOf(model)
+              )
                 return held;
               touched = true;
               const { retryAt: _retry, ...rest } = held;
@@ -371,7 +380,7 @@ export const makeSpawnBreaker = (deps: Dependencies) =>
               heldBriefs: (outbox.heldBriefs ?? []).map((brief) =>
                 brief.id === held.id
                   ? {
-                      ...brief,
+                      ...withoutPermissionWait(brief),
                       until: probeAt,
                       retryAt: Math.max(probeAt, at + HELD_RETRY_MS),
                       breaker: state.failure(picked.model)!,

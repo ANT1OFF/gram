@@ -17,6 +17,7 @@ import { useDraftStore } from "@/stores/drafts";
 import { useThreadsStore } from "@/stores/threads";
 import { useDiffCommentsStore } from "@/stores/diff-comments";
 import { Composer } from "@/composer/composer";
+import { putBack, resetOutgoing } from "./outgoing-kit";
 const A = "t-independent110-a" as ThreadId,
   B = "t-independent110-b" as ThreadId;
 const summary = (id: ThreadId, createdAt: number) =>
@@ -96,6 +97,7 @@ const fixture = async (saved: readonly DraftStash[] = []) => {
 };
 afterEach(async () => {
   cleanup();
+  resetOutgoing();
   useThreadsStore.setState({ byId: {} });
   useDraftStore.setState({ text: {}, edits: {} });
   useDiffCommentsStore.setState({ byThread: {} });
@@ -148,6 +150,7 @@ it("repair oracle: late failed send recovers original refs across remount plus n
   await s.switchTo(B);
   await act(async () => p.reject(new Error("invented refusal")));
   await s.switchTo(A);
+  await putBack("invented refusal");
   expect(field().value).toBe("Sent A\n\nNew B");
   expect(screen.getAllByTestId("attachment-chip")).toHaveLength(2);
   expect(screen.getByRole("button", { name: "Steer" }).hasAttribute("disabled")).toBe(true);
@@ -172,6 +175,7 @@ it("countercontrol: same-lifetime snapshot conserves files and pending rollback"
   type("New");
   await s.paste("new.txt");
   await act(async () => p.reject(new Error("invented refusal")));
+  await putBack("invented refusal");
   expect(field().value).toBe("Old\n\nNew");
   expect(screen.getAllByTestId("attachment-chip")).toHaveLength(2);
 });

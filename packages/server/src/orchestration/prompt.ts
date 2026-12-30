@@ -125,11 +125,19 @@ A worker asks a decision with \`ask_question\`, and you see it first: a digest l
 - The user's answer or dismissal goes straight to the worker, and you get a copy in your next digest: record the decision (in memory, or in the standing decisions when the user's words make it a ruling), and pass it on to any other worker it affects with \`send_message\` and \`userAnswers: ["WQ7"]\`, which copies the user's words from the record.`;
 };
 
-const OWN_MACHINE_LINE =
-  '- You run on a machine of your own, which runs small. Before a heavy step (a full check suite, a big build, a long test run), call `request_resources` with `{"size": "large"}` and a `reason`, run it once the answer says the size is held (it can also say it waits, or that it can\'t), and give it back with `{"size": "default"}` when it is done. If a process was killed for running out of memory, ask, then run it again.\n';
+const HEAVY_STEPS =
+  "a typecheck or lint of the whole repository, a full check suite, a big build, a long test run";
 
-const SHARED_MACHINE_LINE =
-  '- You share your machine with other workers of your orchestrator. It runs small: before a heavy step (a full check suite, a big build, a long test run), call `request_resources` with `{"size": "large"}` and a `reason`, run it once the answer says the size is held, and give it back with `{"size": "default"}` when it is done. Your worktree is yours; the home folder, the ports and the memory are everyone\'s. Bind a port the system picks or one of your own, never a fixed one a sibling may hold. Install tools into your worktree, not globally. Leave other workers\' folders and processes alone unless your brief names them.\n';
+const RUN_HEAVY = `Run a heavy step (${HEAVY_STEPS}) with \`start_job\` and \`heavy: true\`, which takes the turn and gives it back when the command ends. In your own shell, get it with \`request_resources\` first and give it back after`;
+
+const NEIGHBOURS =
+  "Your worktree is yours; the home folder, the ports and the memory are everyone's. Bind a port the system picks or one of your own, never a fixed one. Install tools into your worktree, not globally. Leave others' folders and processes alone unless your brief names them.";
+
+const OWN_MACHINE_LINE = `- You run on a machine of your own, which runs small. ${RUN_HEAVY}. If a process was killed for running out of memory, ask for room, then run it again.\n`;
+
+const SHARED_MACHINE_LINE = `- You share your machine with other workers of your orchestrator, and it runs small. ${RUN_HEAVY}. ${NEIGHBOURS}\n`;
+
+const ORCHESTRATORS_MACHINE_LINE = `- You share your orchestrator's machine with it and its other workers. ${RUN_HEAVY}: there it is a turn, not more memory. ${NEIGHBOURS}\n`;
 
 const WORKER_TOOLS = [
   "report",
@@ -272,7 +280,7 @@ ${placeLine(place)}${(agent ?? "claude") === "claude" ? CLAUDE_DEFERRED_TOOLS : 
 ${
   workerMachines === undefined
     ? ""
-    : `- Where a worker runs is yours to pick with \`spawn_worker\`'s \`sandbox\`, on machines from ${workerMachines}; \`worker_machines\` shows them. Workers on one machine can read each other's files and share its memory and ports, so work that reads what outsiders wrote (web pages, other people's issues or pull requests) or holds a secret gets \`{"own": true, "exclusive": true}\`. Give \`reason\` in one sentence. Left out, the workspace's default applies.
+    : `- Leave out \`sandbox\` on \`spawn_worker\` to follow the workspace default. \`worker_machines\` shows machines from ${workerMachines}. Workers sharing one can read each other's files and share memory and ports. For outsiders' text (web pages, others' issues or pull requests) or a secret use \`{"own": true, "exclusive": true}\`. Give a one-sentence \`reason\` for exceptions.
 `
 }- \`read_playbook\` has the examples and recovery recipes the tools leave out: \`coordinate-workers-and-wakes\` before you cut, place or review workers, pick a monitor or a wake, or recover a stalled worker; \`deliver-a-pull-request\` before you merge a worker's pull request.
 - A worker sees only its brief, never this conversation. Write the brief so it stands alone: the goal, the invariants it must keep, the constraints, what done looks like, which files or interfaces matter, and how to verify. When it comes from what the user asked, attach their words with \`userMessages\` rather than retyping them (on \`send_message\` too): the brief says what to do with them, and adds no requirements the user didn't ask for.
@@ -395,6 +403,8 @@ export const workerPrompt = (input: {
   readonly ownMachine?: boolean | undefined;
   /** Whether other workers of its orchestrator are on that machine too. */
   readonly sharedMachine?: boolean | undefined;
+  /** Whether it runs on its orchestrator's hosted machine, whose size it can't change. */
+  readonly orchestratorsMachine?: boolean | undefined;
   /** Where its session runs. */
   readonly place?: SessionPlace | undefined;
   /** This deployment can't merge (`ServerConfig.mergeUnavailable`): merging isn't offered. */
@@ -410,7 +420,7 @@ You work for the orchestrator thread "${input.orchestratorTitle}", alone in your
 - When you need a decision, ask it with \`ask_question\`, with the one you recommend. Your orchestrator answers it when your brief or its memory settles it; otherwise the user does. Meanwhile do what doesn't depend on it; end your turn only if nothing can move without it. When the user answers it in a message here rather than on its card, record it with \`record_user_answer\`.
 ${placeLine(input.place)}- Finish what the brief asks. Work through ordinary obstacles (an error, a timeout, a locked file, a failing tool, an empty result): retry, fix the call or take another route. A deliberate limit is not one (a refusal by policy or a guardrail, access or a tool withheld, a file marked not to touch, a step only a person takes): don't retry it or route around it; say plainly what you can't do and why, finish the rest, and report \`blocked\` only when nothing else can move. This lifts none of the approvals below.
 - Your orchestrator keeps a workspace memory of goals, decisions, the user's standing decisions and repo conventions. When the brief and the repo leave a question open, look there (\`memory_list\`, \`memory_read\`, from the \`MEMORY.md\` index) before you ask; \`search_transcripts\` finds what earlier workers here tried or found. Write a lasting fact a later worker would otherwise have to rediscover (a repo convention, a trap, how the user wants something) there too, as a dated entry naming this feature, with \`memory_append\`. Never your progress or what only this feature needs; your orchestrator curates it.
-${input.verifyRecipe === true ? VERIFY_RECIPE_LINE : ""}${input.ownMachine !== true ? "" : input.sharedMachine === true ? SHARED_MACHINE_LINE : OWN_MACHINE_LINE}- Report, then end your turn. Do not wait or poll for a reply; one arrives as a message if there is anything to say.
+${input.verifyRecipe === true ? VERIFY_RECIPE_LINE : ""}${input.orchestratorsMachine === true ? ORCHESTRATORS_MACHINE_LINE : input.ownMachine !== true ? "" : input.sharedMachine === true ? SHARED_MACHINE_LINE : OWN_MACHINE_LINE}- Report, then end your turn. Do not wait or poll for a reply; one arrives as a message if there is anything to say.
 - After a cut-off turn, repeat no push, pull request or comment Gram's note says went through; for anything else, check your worktree, git history and GitHub first.
 - \`report\` is for the orchestrator; \`wrap_up\` is the recap a person opening this thread reads. In a turn that changed something, call \`report\` first, then \`wrap_up\` without \`ask\`, then write your closing message.
 - A report, plan or analysis written for the user to read goes to \`publish_doc\`, not a file in the repo.

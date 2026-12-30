@@ -5,6 +5,7 @@ import {
   drawAsk,
   guardAskContents,
   rearmAsk,
+  whenPointedAt,
   withdrawAsk,
 } from "./ask-contents.ts";
 import { ASK_ARM_MS, type AskColors, askPage, type AskPageAnswer, saysYes } from "./ask-page.ts";
@@ -162,6 +163,9 @@ export const makeAskCard = (options: AskCardOptions): AskSurface => {
     host.on("restore", cameBack);
     host.on("focus", cameBack);
     host.once("closed", gone);
+    const letPointerGo = whenPointedAt(host, (at) => {
+      if (view.getVisible() && at(view)) steady(shown);
+    });
     shown = {
       host,
       view,
@@ -176,6 +180,7 @@ export const makeAskCard = (options: AskCardOptions): AskSurface => {
         host.off("restore", cameBack);
         host.off("focus", cameBack);
         host.off("closed", gone);
+        letPointerGo();
       },
     };
     card = shown;

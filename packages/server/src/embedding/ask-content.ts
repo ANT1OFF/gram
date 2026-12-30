@@ -25,6 +25,34 @@ const said = (words: string | undefined, max: number): string | undefined => {
   return trimmed === undefined || trimmed === "" ? undefined : revealHidden(trimmed).slice(0, max);
 };
 
+const textOf = (value: unknown, max: number) =>
+  typeof value === "string" ? revealHidden(value).slice(0, max) : undefined;
+
+/**
+ * What a receiver shows of an approval that only the person's own computer can allow
+ * (`ApprovalRequest.onDevice`): for that person alone, in the words its card has. What it would do is
+ * under `device`, not in `command`, so a receiver that doesn't know these never offers a yes.
+ */
+export const deviceContent = (request: PendingRequest) => {
+  if (request.kind !== "approval" || request.onDevice === undefined) return {};
+  const { machine, name, person, place, requestId } = request.onDevice;
+  const { apps, command, folder, path } = request.input;
+  const target = textOf(command ?? path ?? apps, ASK_COMMAND_MAX_CHARS);
+  const where = textOf(folder, ASK_WORDS_MAX_CHARS);
+  return {
+    title: `${request.displayName} on your ${machine}`,
+    assignees: [{ kind: "person" as const, id: person }],
+    device: {
+      requestId,
+      place,
+      machine,
+      ...(name === undefined ? {} : { name }),
+      ...(target === undefined ? {} : { target }),
+      ...(where === undefined ? {} : { folder: where }),
+    },
+  };
+};
+
 /**
  * What a receiver shows beside an approval so a person can decide it away from the thread: the
  * exact command where the call runs one, the model's own words for why it makes the call, and why

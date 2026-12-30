@@ -1,7 +1,7 @@
 import type { AppHost } from "./app-use.ts";
 import type { AllowedBeforehand } from "./beforehand.ts";
 import type { LendBounds } from "./folders.ts";
-import type { AskAnswer, AskRequest } from "./gate.ts";
+import type { DeviceGateOptions } from "./gate.ts";
 import type { Presence } from "./hosted-device-state.ts";
 import type { Connect } from "./lending.ts";
 import type { Fetch } from "./hosted.ts";
@@ -32,7 +32,9 @@ export interface HostedDeviceOptions {
     readonly origin: string;
     readonly name: string;
   }) => Promise<boolean>;
-  readonly ask: (request: AskRequest, withdrawn: AbortSignal) => Promise<AskAnswer>;
+  readonly ask: DeviceGateOptions["ask"];
+  /** This app calls `ask`'s `asking`, and draws an ask in the place a page keeps for it. */
+  readonly asksInPages?: boolean;
   readonly presence: Presence;
   /**
    * What the person allowed beforehand, for when they are away, where the app that embeds this

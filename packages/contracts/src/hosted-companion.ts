@@ -106,6 +106,9 @@ export const HostedCompanionConversation = Schema.Struct({
   messages: Schema.Array(HostedCompanionMessage).check(Schema.isMaxLength(100)),
   /** There are older messages than these. */
   more: Schema.Boolean,
+  /** The keys of messages that an earlier chat still had when this one took over, which it answers
+   * without showing them as its own. */
+  takenOver: Schema.optionalKey(Schema.Array(Text(200)).check(Schema.isMaxLength(100))),
 });
 export type HostedCompanionConversation = typeof HostedCompanionConversation.Type;
 

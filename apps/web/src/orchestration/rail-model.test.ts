@@ -191,6 +191,18 @@ describe("archived work", () => {
     card("kept", [worker("b"), worker("c", { state: "archived", station: "review" })]),
   ];
 
+  it("draws one that runs or asks, unfinished, though its feature has no other worker", () => {
+    for (const at of [facts([], { a: "running" }), facts([], { a: "starting" }), facts(["a"])]) {
+      const rows = railRows(cards, at);
+      expect(rows.map((row) => [row.feature, row.finished, row.settled])).toEqual([
+        ["gone", false, false],
+        ["kept", false, false],
+      ]);
+      expect(rows[0]?.cells.merged.map((each) => each.threadId)).toEqual(["a"]);
+    }
+    expect(railRows(cards, facts()).map((row) => row.feature)).toEqual(["kept"]);
+  });
+
   it("puts them back as finished when shown", () => {
     const rows = railRows(cards, facts(), "all");
     expect(rows.map((row) => row.feature)).toEqual(["kept", "gone"]);

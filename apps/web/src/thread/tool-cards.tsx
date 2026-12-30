@@ -33,6 +33,8 @@ import {
   type ToolPartOf,
   type ToolPhase,
 } from "./parts";
+import { deviceDoing, deviceOutcome, isDeviceCall, toolAnswer } from "./device-call";
+import { DeviceEnded, DeviceOutcomeSaid } from "./device-outcome-said";
 import { DeferredCallContext, DeferredOutput, OutputSourceContext } from "./deferred-output";
 import { shownMessageOf } from "./shown-message";
 import { isGramTool, toolLabel, type ToolLabel } from "./tool-labels";
@@ -58,40 +60,30 @@ export interface ToolCardProps {
  * A tool call's row, with its approval card right under it while the call waits on one. The two
  * are one block, 8 px apart: the reply's wider gap between its blocks (message-block.tsx) would
  * set the card off from the row it decides. A command's row steps aside for its card, which shows
- * the whole command.
+ * the whole command, and so does one that asks the person's own computer.
  */
 export function ToolCard(props: ToolCardProps) {
   return (
-    <div className="flex min-w-0 flex-col gap-2 has-[>[data-testid=approval-slot]_[data-testid=approval-card]]:[&>[data-tool=Bash]]:hidden">
+    <div className="flex min-w-0 flex-col gap-2 has-[>[data-testid=approval-slot]_[data-testid=approval-card]]:[&>:is([data-tool=Bash],[data-tool=Device])]:hidden">
       <ToolCardRow {...props} />
       <HostToolCard part={props.part} />
       <ApprovalSlot toolCallId={props.part.toolCallId} />
+      {isDeviceCall(props.part) && <DeviceOutcomeSaid part={props.part} />}
     </div>
   );
 }
 
-const answered = (output: unknown): unknown => {
-  const only = Array.isArray(output) && output.length === 1 ? record(output[0]) : {};
-  const inner = only["type"] === "text" ? only["text"] : undefined;
-  const text = typeof output === "string" ? output : typeof inner === "string" ? inner : undefined;
-  if (text === undefined) return output;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return output;
-  }
-};
-
 /**
  * Whether a call shows more than its row (`HasCard`): the embedding app's card, as `HostToolCard`
- * draws it, or the message it sent the person.
+ * draws it, the message it sent the person, or what they answered on their own computer.
  */
 export function useHasHostCard(): HasCard {
   const cards = useHostToolCards();
   return useMemo(
     () => (part: AnyToolPart) =>
       (cards.length > 0 && toolCardFor(cards, toolNameOf(part)) !== undefined) ||
-      shownMessageOf(part) !== undefined,
+      shownMessageOf(part) !== undefined ||
+      deviceOutcome(part)?.asked === true,
     [cards],
   );
 }
@@ -106,7 +98,7 @@ export function HostToolCard({ part: arriving }: { part: AnyToolPart }) {
   if (call !== undefined) return <DeferredOutput call={call} />;
   return (
     <div data-testid="host-tool-card" data-tool={name} className="min-w-0">
-      {createElement(Card, { name, input: part.input, output: answered(part.output) })}
+      {createElement(Card, { name, input: part.input, output: toolAnswer(part.output) })}
     </div>
   );
 }
@@ -657,11 +649,18 @@ function GenericCard({ part, children }: { part: AnyToolPart; children?: ReactNo
   const otherInputs = Object.fromEntries(
     Object.entries(inputFields).filter(([key]) => key !== "command"),
   );
+  const device = isDeviceCall(part);
+  const outcome = device ? deviceOutcome(part) : undefined;
   return (
     <ToolShell
       part={part}
-      name={part.title ?? toolNameOf(part)}
-      label={(phase) => toolLabel(toolNameOf(part), phase, part.title)}
+      name={device ? "Device" : (part.title ?? toolNameOf(part))}
+      {...(outcome?.phase === undefined ? {} : { phase: outcome.phase })}
+      label={(phase) => ({
+        ...toolLabel(toolNameOf(part), phase, part.title),
+        ...(device ? { label: outcome?.label ?? deviceDoing(phase) } : {}),
+      })}
+      meta={outcome && <DeviceEnded outcome={outcome} />}
       summary={nativeWeb ? nativeWebSummary(part.input) : toolDetail(part)}
     >
       {children}

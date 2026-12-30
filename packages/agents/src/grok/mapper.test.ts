@@ -1,4 +1,4 @@
-import { MessageId, RequestId, type AgentEvent } from "@gram/contracts";
+import { MessageId, RequestId, type AgentEvent } from "@gram/contracts/core";
 import { describe, expect, it } from "vitest";
 
 import { makeGrokMapper, optionFor, scopeOf, toolFor } from "./mapper.ts";

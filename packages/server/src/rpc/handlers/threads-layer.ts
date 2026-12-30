@@ -7,6 +7,7 @@ import { checkoutUseHandlers } from "./checkout-use.ts";
 import { closedThreadHandlers } from "./closed-threads.ts";
 import { logDefects } from "./common.ts";
 import { sidebarHandlers } from "./sidebar.ts";
+import { threadSummaryHandlers } from "./thread-summary.ts";
 import { threadWaitHandlers } from "./thread-waits.ts";
 import { threadHandlers } from "./threads.ts";
 
@@ -19,6 +20,7 @@ export const ThreadHandlersLive = ThreadRpcs.toLayer(
     const handlers = {
       ...(yield* threadHandlers),
       ...(yield* threadWaitHandlers),
+      ...(yield* threadSummaryHandlers),
       ...(yield* searchHandlers),
       ...(yield* babysitHandlers),
       ...(yield* closedThreadHandlers),

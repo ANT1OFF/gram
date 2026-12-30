@@ -20,6 +20,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
@@ -36,6 +37,7 @@ import { type HostShared, sharedOnHost } from "./host-shared.ts";
 import { makeSharedFolders, type SharedNotice } from "./shared-folders.ts";
 import { sharedLog, type SharedVersion } from "./shared-log.ts";
 import { SHARED_STORE_DIR } from "./shared-store.ts";
+import { holdThreadLookup } from "./test-thread-lookup.ts";
 import { storeBodies } from "./store-bodies.ts";
 import { copyBounded, sharedTree } from "./tree.ts";
 
@@ -210,12 +212,18 @@ const leftInStore = async () => ({
 const shape = (versions: ReadonlyArray<SharedVersion>) =>
   versions.map((v) => [v.sha256, v.hostId, v.conflict, v.kept] as const);
 
+// A scan between chunks of writeFile could legitimately store a smaller
+// version. Publish each fixture at its full, over-limit size.
+const publish = (path: string, text: string) =>
+  Effect.promise(async () => {
+    const temporary = join(dir, "incoming");
+    await writeFile(temporary, text);
+    await rename(temporary, path);
+  });
+
 const admitAll = () => true;
 
 const at = (path: string, seconds: number) => utimes(path, seconds, seconds);
-
-const slowThreads = (ms: number) =>
-  Effect.sleep(`${ms} millis`).pipe(Effect.as([threadOn(REMOTE)]));
 
 describe("the shared store", () => {
   it("keeps what a machine's overwrite and delete replaced, and logs each with the machine and its one thread", async () => {
@@ -273,10 +281,12 @@ describe("the shared store", () => {
     it(`logs a conflict the machine's later write won, the control plane's loser kept${slow ? ", however slow the store" : ""}`, async () => {
       await run(
         Effect.gen(function* () {
-          const s = yield* folders(slow ? { threads: slowThreads(1500) } : {});
+          const store = holdThreadLookup(threadOn(REMOTE));
+          const s = yield* folders(slow ? { threads: store.threads } : {});
           yield* Effect.promise(() => writeFile(join(s.own, "verdict.md"), "agreed"));
           yield* s.f.forSession(threadOn(REMOTE));
           yield* s.logged("verdict.md", "agreed");
+          if (slow) store.hold();
           yield* Effect.promise(async () => {
             await writeFile(join(s.own, "verdict.md"), "here");
             await at(join(s.own, "verdict.md"), 1_800_000_000);
@@ -285,6 +295,7 @@ describe("the shared store", () => {
           });
           const started = Date.now();
           yield* s.inStep;
+          if (slow) yield* store.release;
           // The round never waits on the store.
           if (slow) expect(Date.now() - started).toBeLessThan(1000);
           expect(yield* Effect.promise(() => readFile(join(s.own, "verdict.md"), "utf8"))).toBe(
@@ -308,13 +319,15 @@ describe("the shared store", () => {
     it(`logs a conflict the control plane's later write won, the machine's loser kept${slow ? ", however slow the store and the machine" : ""}`, async () => {
       await run(
         Effect.gen(function* () {
+          const store = holdThreadLookup(threadOn(REMOTE));
           const s = yield* folders(
-            slow ? { threads: slowThreads(1500), readsAfterFirst: "300 millis" } : {},
+            slow ? { threads: store.threads, readsAfterFirst: "300 millis" } : {},
           );
           const large = slow ? "y".repeat(5 * 2 ** 20) : "there";
           yield* Effect.promise(() => writeFile(join(s.own, "verdict.md"), "agreed"));
           yield* s.f.forSession(threadOn(REMOTE));
           yield* s.logged("verdict.md", "agreed");
+          if (slow) store.hold();
           yield* Effect.promise(async () => {
             await writeFile(join(s.there, "verdict.md"), large);
             await at(join(s.there, "verdict.md"), 1_800_000_000);
@@ -322,6 +335,7 @@ describe("the shared store", () => {
             await at(join(s.own, "verdict.md"), 1_800_000_100);
           });
           yield* s.inStep;
+          if (slow) yield* store.release;
           expect(yield* Effect.promise(() => readFile(join(s.there, "verdict.md"), "utf8"))).toBe(
             "here",
           );
@@ -428,9 +442,9 @@ describe("the shared store", () => {
         );
         const s = yield* folders({ maxBytes: 2 ** 20 });
         const large = "x".repeat(5 * 2 ** 20);
-        yield* Effect.promise(() => writeFile(join(s.own, "frames.bin"), large));
+        yield* publish(join(s.own, "frames.bin"), large);
         yield* s.f.forSession(threadOn(REMOTE));
-        yield* Effect.promise(() => writeFile(join(s.there, "big.md"), large.slice(1)));
+        yield* publish(join(s.there, "big.md"), large.slice(1));
         yield* s.inStep;
         const local = yield* s.entries("frames.bin", 1);
         const remote = yield* s.entries("big.md", 1);
@@ -476,7 +490,9 @@ describe("the shared store", () => {
   it("holds back neither a round nor a stop's flush while the store is slow, and loses nothing", async () => {
     await run(
       Effect.gen(function* () {
-        const s = yield* folders({ threads: slowThreads(2000) });
+        const store = holdThreadLookup(threadOn(REMOTE));
+        store.hold();
+        const s = yield* folders({ threads: store.threads });
         const names = Array.from({ length: 30 }, (_, n) => `frames/f-${n}.txt`);
         yield* Effect.promise(async () => {
           await mkdir(join(s.own, "frames"));
@@ -505,6 +521,7 @@ describe("the shared store", () => {
         const stopping = Date.now();
         expect(yield* s.f.flush(REMOTE)).toBe(0);
         expect(Date.now() - stopping).toBeLessThan(1000);
+        yield* store.release;
         expect(yield* Effect.promise(() => readFile(join(s.own, "last.md"), "utf8"))).toBe(
           "sent at the stop",
         );
@@ -700,6 +717,9 @@ describe("the shared store", () => {
         yield* Effect.promise(() => writeFile(join(s.own, "plan.md"), "fifteen bytes.."));
         const versions = yield* s.logged("plan.md", "fifteen bytes..");
         expect(versions.map((v) => v.kept)).toEqual([true]);
+        // A log entry can be visible before startup cleanup. The worker answers
+        // a history request from its queue only after that first sweep.
+        yield* s.f.manage.history(threadOn(REMOTE), { path: "plan.md" });
         expect(yield* Effect.promise(partials)).toEqual([]);
         expect(s.storeNotices()).toHaveLength(0);
       }),
@@ -924,7 +944,9 @@ describe("the shared store's lifetime and its machines", () => {
   it("leaves nothing staged when the server stops with changes still queued", async () => {
     await run(
       Effect.gen(function* () {
-        const s = yield* folders({ threads: slowThreads(3000) });
+        const store = holdThreadLookup(threadOn(REMOTE));
+        store.hold();
+        const s = yield* folders({ threads: store.threads });
         yield* Effect.promise(async () => {
           for (const n of [1, 2, 3]) await writeFile(join(s.own, `note-${n}.md`), "first");
         });
@@ -936,6 +958,7 @@ describe("the shared store's lifetime and its machines", () => {
           }
         });
         yield* s.inStep;
+        yield* store.reading;
       }),
     );
     expect(await leftInStore()).toEqual({ partials: [], staged: [] });

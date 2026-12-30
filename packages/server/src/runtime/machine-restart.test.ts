@@ -9,6 +9,7 @@ import {
   HostId,
   HostUnavailable,
   MessageId,
+  type Thread,
   type ThreadId,
   type ThreadStatus,
 } from "@gram/contracts";
@@ -51,6 +52,8 @@ import {
   machineRestartToolText,
   type RestartFacts,
 } from "./machine-restart.ts";
+import type { Runtime } from "./runtime-state.ts";
+import { leftArchived } from "./session-continuations.ts";
 import { makeRuntimeTestLayer, replyStart } from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
 
@@ -637,6 +640,80 @@ describe("a joined machine whose host restarts mid-turn", () => {
   );
 });
 
+const archive = (threadId: ThreadId, parked: boolean) =>
+  Effect.gen(function* () {
+    yield* (yield* ThreadRuntimes).updateThread(threadId, (t) => ({ ...t, parked }));
+  });
+
+describe("an archived thread on a joined machine", () => {
+  it.live(
+    "rests when the machine restarts under its turn, however often, and fails nowhere",
+    () => {
+      const machine = fakeMachine();
+      return Effect.gen(function* () {
+        const { thread, first } = yield* midTurn(machine);
+        yield* archive(thread.id, true);
+        yield* restart(machine, first);
+        yield* statusIs(thread.id, "cold");
+        yield* Effect.sleep("300 millis");
+        const kept = yield* (yield* ThreadStore).getThread(thread.id);
+        expect(kept.parked).toBe(true);
+        expect(kept.lastError).toBeUndefined();
+        expect(machine.opened).toEqual([thread.id]);
+        expect(yield* (yield* ThreadStore).listQueue(thread.id)).toEqual([]);
+        // Brought back, it takes a message as any thread at rest does.
+        yield* archive(thread.id, false);
+        yield* (yield* ThreadRuntimes).send(thread.id, { text: "carry on" });
+        const second = yield* nthSession(thread.id, 2);
+        yield* second.emit({ type: "status", status: "idle" });
+        yield* eventually(
+          "the message",
+          Effect.sync(() => second.sent.length === 1),
+        );
+        expect(second.sent[0]).toMatchObject({ text: "carry on" });
+      }).pipe(Effect.ensuring(machine.stop), Effect.scoped, Effect.provide(onMachine(machine)));
+    },
+    30_000,
+  );
+
+  it.live(
+    "isn't opened again for a note of Gram's its queue still holds",
+    () => {
+      const machine = fakeMachine();
+      return Effect.gen(function* () {
+        const { thread, first } = yield* midTurn(machine);
+        const store = yield* ThreadStore;
+        const note = { text: "run 9 finished" };
+        yield* (yield* ThreadRuntimes).sendNotice(thread.id, "run:o/r#9", note, {
+          steer: false,
+        });
+        yield* archive(thread.id, true);
+        yield* first.completeTurn();
+        yield* statusIs(thread.id, "idle");
+        const held = () =>
+          Effect.map(store.listQueue(thread.id), (q) => q.map((i) => i.input.text));
+        expect(yield* held()).toEqual([note.text]);
+        yield* restart(machine, first);
+        yield* statusIs(thread.id, "cold");
+        yield* Effect.sleep("300 millis");
+        expect(machine.opened).toEqual([thread.id]);
+        expect((yield* store.getThread(thread.id)).lastError).toBeUndefined();
+        expect(yield* held()).toEqual([note.text]);
+        // What it held is still there for whoever brings it back.
+        yield* archive(thread.id, false);
+        const second = yield* nthSession(thread.id, 2);
+        yield* second.emit({ type: "status", status: "idle" });
+        yield* eventually(
+          "the held note",
+          Effect.sync(() => second.sent.length === 1),
+        );
+        expect(second.sent[0]).toMatchObject(note);
+      }).pipe(Effect.ensuring(machine.stop), Effect.scoped, Effect.provide(onMachine(machine)));
+    },
+    30_000,
+  );
+});
+
 /** What the agent's process ends with when the host's shutdown kills it (SIGTERM). */
 const KILLED: AgentEvent = {
   type: "ended",
@@ -861,9 +938,37 @@ const facts = (over: Partial<RestartFacts> = {}): RestartFacts => ({
   stopAsked: false,
   queued: false,
   waitingOnUser: false,
+  archived: false,
   recent: [],
   now: 10 * MACHINE_RESTART_WINDOW_MS,
   ...over,
+});
+
+const left = (parked: boolean, over: Partial<Runtime>) =>
+  Effect.runPromise(
+    leftArchived({ getThread: () => Effect.succeed({ parked } as Thread) }, {
+      threadId: "t",
+      queue: [],
+      deliveries: new Map(),
+      noticeKeys: new Map([["note", "run:9"]]),
+      launch: undefined,
+      ...over,
+    } as unknown as Runtime),
+  );
+const queued = (id: string) => ({ queue: [{ id, input: { text: "x" } }] as never });
+
+describe("leftArchived", () => {
+  it("is an archived thread with nothing but Gram's own notices to send", async () => {
+    expect(await left(true, {})).toBe(true);
+    expect(await left(true, queued("note"))).toBe(true);
+    expect(await left(false, queued("note"))).toBe(false);
+  });
+
+  it("isn't one somebody sent something to", async () => {
+    expect(await left(true, queued("message"))).toBe(false);
+    expect(await left(true, { launch: { id: "m" } as never })).toBe(false);
+    expect(await left(true, { deliveries: new Map([["k", {} as never]]) })).toBe(false);
+  });
 });
 
 describe("what a machine restart leaves a thread to do", () => {
@@ -886,6 +991,21 @@ describe("what a machine restart leaves a thread to do", () => {
     expect(afterMachineRestart(facts({ turnOpen: false, turnCut: false })).next.kind).toBe("rest");
     expect(afterMachineRestart(facts({ stopAsked: true })).next.kind).toBe("rest");
     expect(afterMachineRestart(facts({ stopAsked: true, queued: true })).next.kind).toBe("rest");
+  });
+
+  it("lets an archived thread rest, whatever was going on and however often it was continued", () => {
+    const spent = [1, 2, 3].map((minutes) => facts().now - minutes * 60_000);
+    for (const over of [
+      {},
+      { queued: true },
+      { turnOpen: false, turnCut: false, queued: true },
+      { waitingOnUser: true },
+      { recent: spent },
+    ]) {
+      const { next, recent } = afterMachineRestart(facts({ ...over, archived: true }));
+      expect(next).toEqual({ kind: "rest", machine: NAME });
+      expect(recent).toEqual("recent" in over ? spent : []);
+    }
   });
 
   it("never continues a turn waiting on the user", () => {

@@ -12,12 +12,12 @@ import { continuationBudgetAt } from "../runtime/continuation-budget.ts";
 import { MACHINE_RESTART_CONTINUATIONS } from "../runtime/machine-restart.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { Orchestration } from "./service.ts";
-import { allSent, sessionsOf } from "./service-kit.ts";
+import { allSent, sentCount, sessionsOf } from "./service-kit.ts";
 import {
   completeTurn,
   makeWorld,
   openOrchestrator,
-  settle,
+  settleBoot,
   spawn,
   stopSilently,
   waitSent,
@@ -53,16 +53,18 @@ const cutThread = (world: World, title: string) =>
     return thread.id;
   });
 
-/** What the next server over `world` sent `threadId`. */
+/** What the next server over `world` sent `threadId`, once it is `least` messages or more. */
 const sentAfterRestart = (
   world: World,
   threadId: ThreadId,
   config: Partial<ServerConfigShape> = ON,
+  least = 0,
 ) =>
   withServer(
     world,
     Effect.gen(function* () {
-      yield* settle;
+      yield* sentCount(threadId, least);
+      yield* settleBoot(world);
       return yield* allSent(threadId);
     }),
     config,
@@ -108,7 +110,7 @@ describe.skipIf(!hasGit)("a deployment that continues cut turns", () => {
       yield* withServer(
         world,
         Effect.gen(function* () {
-          yield* settle;
+          yield* settleBoot(world);
           const session = yield* waitSent(own, 1);
           expect(session.options.resumeId).toBeDefined();
           const text = session.sent[0]?.text ?? "";
@@ -161,7 +163,7 @@ describe.skipIf(!hasGit)("a deployment that continues cut turns", () => {
       yield* withServer(
         world,
         Effect.gen(function* () {
-          yield* settle;
+          yield* settleBoot(world);
           for (const threadId of left) expect(yield* sessionsOf(threadId)).toEqual([]);
         }),
         ON,
@@ -236,7 +238,8 @@ describe.skipIf(!hasGit)("a deployment that continues cut turns", () => {
         world,
         Effect.gen(function* () {
           expect((yield* ThreadRuntimes).cutAtBoot).toMatchObject([{ waitedOnUser: true }]);
-          yield* settle;
+          yield* sentCount(own, 1);
+          yield* settleBoot(world);
           expect(yield* allSent(own)).toEqual([expect.stringContaining("it is gone: ask again")]);
         }),
         ON,
@@ -273,7 +276,7 @@ describe.skipIf(!hasGit)("a deployment that continues cut turns", () => {
             return true;
           }),
       };
-      expect(yield* sentAfterRestart(world, cut.goesOn)).toHaveLength(1);
+      expect(yield* sentAfterRestart(world, cut.goesOn, ON, 1)).toHaveLength(1);
       expect(told).toEqual([cut.left]);
       expect(new Set(cuts)).toEqual(
         new Set([
@@ -329,7 +332,9 @@ describe.skipIf(!hasGit)("a deployment that continues cut turns", () => {
     Effect.gen(function* () {
       const working = yield* makeWorld;
       const lead = yield* cutLead(working, false);
-      expect(yield* sentAfterRestart(working, lead)).toEqual([expect.stringContaining(CONTINUED)]);
+      expect(yield* sentAfterRestart(working, lead, ON, 1)).toEqual([
+        expect.stringContaining(CONTINUED),
+      ]);
 
       const held = yield* makeWorld;
       const pausedLead = yield* cutLead(held, true);
@@ -342,7 +347,7 @@ describe.skipIf(!hasGit)("a deployment that continues cut turns", () => {
       const follows = yield* makeWorld;
       const worker = yield* cutWorker(follows);
       // The workers' own note, once: not this one's as well.
-      expect(yield* sentAfterRestart(follows, worker)).toEqual([
+      expect(yield* sentAfterRestart(follows, worker, ON, 1)).toEqual([
         expect.stringContaining("after checking your worktree, git history and GitHub"),
       ]);
 

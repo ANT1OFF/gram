@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { HostId, ThreadId } from "@gram/contracts";
+import { HostId, ThreadId } from "@gram/contracts/core";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -72,7 +72,7 @@ describe("reported memory kills", () => {
       const admittedBusy: Array<ReadonlyArray<ThreadId> | undefined> = [];
       const windows: Array<{ host: HostId; since: number }> = [];
       let sample: HostMemorySample = { counterId: "1:2", oomKills: 10 };
-      let provisioned = true;
+      let kind: "worker" | "personal" | undefined = "worker";
       let available = true;
       const memoryEvents = Effect.sync(() => (available ? sample : undefined));
       let connection = { memoryEvents };
@@ -85,7 +85,7 @@ describe("reported memory kills", () => {
       const scan = yield* memoryReports(
         {
           machines: {
-            list: () => [{ id, name, ...(provisioned ? { onDemand: "worker" as const } : {}) }],
+            list: () => [{ id, name, ...(kind === undefined ? {} : { onDemand: kind }) }],
           },
           connection: () => Effect.sync(() => connection),
         },
@@ -132,11 +132,16 @@ describe("reported memory kills", () => {
       expect(notified).toHaveLength(4);
       expect(notified.at(-1)?.fresh).toBe(false);
       expect(admitted).toEqual([name, name, name]);
-      provisioned = false;
+      kind = undefined;
       sample = { ...sample, oomKills: 29 };
       yield* scan;
       expect(notified).toHaveLength(5);
       expect(admitted).toEqual([name, name, name]);
+      // An orchestrator's hosted machine takes turns too, so its kills count as well.
+      kind = "personal";
+      sample = { ...sample, oomKills: 30 };
+      yield* scan;
+      expect(admitted).toEqual([name, name, name, name]);
     }).pipe(Effect.provideService(MemoryKills, kills));
   });
 });

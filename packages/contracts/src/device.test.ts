@@ -424,6 +424,7 @@ describe("the device's service", () => {
   it("is exactly these calls, and none of a host's", () => {
     expect([...DeviceRpcs.requests.keys()].toSorted()).toEqual([
       "device.app",
+      "device.asked",
       "device.cancel",
       "device.exec",
       "device.files.list",
@@ -457,18 +458,25 @@ describe("the device's service", () => {
       folders: [{ id: "f-0123456789abcdef", label: "app" }],
     };
     expect(Object.keys(DeviceHello.fields).toSorted()).toEqual([
+      "anyThread",
       "appTasks",
       "apps",
+      "asks",
       "capabilities",
       "deviceId",
       "folders",
+      "name",
       "platform",
       "protocol",
       "standing",
+      "waits",
     ]);
     expect(Schema.decodeUnknownSync(DeviceHello)(hello)).toEqual(hello);
     expect(() =>
       Schema.decodeUnknownSync(DeviceHello)({ ...hello, standing: "/Users/ada/code/app" }),
+    ).toThrow();
+    expect(() =>
+      Schema.decodeUnknownSync(DeviceHello)({ ...hello, waits: "/Users/ada/code/app" }),
     ).toThrow();
     expect(() =>
       Schema.decodeUnknownSync(DeviceHello)({

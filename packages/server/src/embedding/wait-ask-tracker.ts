@@ -1,9 +1,9 @@
-import { type ThreadId, type WaitId, type WaitItem, waitIsKept } from "@gram/contracts";
+import { type ThreadId, type WaitId, type WaitItem, waitIsKept, waitAskId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { AnswerNote } from "./event-sink.ts";
 import type { OpenAsk } from "./open-asks.ts";
-import { parseWaitAskId, waitAsk, waitAskId, waitResolution, waitShown } from "./wait-asks.ts";
+import { parseWaitAskId, waitAsk, waitResolution, waitShown } from "./wait-asks.ts";
 
 /** Threads' Waiting on you as the sink reads it (`EventSinkOptions.waits`). */
 export interface SinkWaits {
