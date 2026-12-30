@@ -1,5 +1,29 @@
 # Changelog
 
+## [2.5.0](https://github.com/ANT1OFF/gram/compare/v2.4.0...v2.5.0) (2026-12-30)
+
+
+### Features
+
+* show a sent message at once, keep it through a dropped connection, and open long thread lists faster ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+* **agents:** follow Claude Code's own point for compacting a session ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+* **device:** ask about your own computer in the conversation, and allow commands for a while or for as long as a worker lasts where the app offers it ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+* **orchestrator:** share a hosted worker machine by default, and offer Together or One each ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+* **orchestrator:** start new workspaces with memory updates that run when asked and apply themselves ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+* **server:** give a heavy job's turn back when its command ends ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+
+
+### Bug Fixes
+
+* **agents:** carry on when Codex misses the end of a finished turn ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+* **device:** dial again when a connection falls silent, and keep it for as long as a command may take ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+* **git:** give one answer for a worktree when a repository's own git config is checked ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+* **git:** let a clearly refused merge hold no other one back ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+* **server:** leave archived threads at rest when their machine restarts ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+* **server:** save more work when a machine stops, and say when a folder can't be saved ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+* **server:** try a stalled comparison of shared folders again, and a first clone whose connection broke ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+* **web:** keep steers and worker cards in their place in the conversation ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+
 ## [2.4.0](https://github.com/ANT1OFF/gram/compare/v2.3.0...v2.4.0) (2026-12-27)
 
 
