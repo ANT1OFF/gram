@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.6.0](https://github.com/ANT1OFF/gram/compare/v2.5.0...v2.6.0) (2026-12-31)
+
+
+### Features
+
+* let a thread work towards a number, group its subagents, and check repositories more strictly ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+
 ## [2.5.0](https://github.com/ANT1OFF/gram/compare/v2.4.0...v2.5.0) (2026-12-30)
 
 
