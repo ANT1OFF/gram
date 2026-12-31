@@ -1,5 +1,28 @@
 # Changelog
 
+## [2.6.0](https://github.com/ANT1OFF/gram/compare/v2.5.0...v2.6.0) (2026-12-31)
+
+
+### Features
+
+* let a thread work towards a number, group its subagents, and check repositories more strictly ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+* **goals:** hold a thread to a number that Gram measures after each change ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+* **subagents:** put several subagents behind one bar, and let Codex, Grok Build and OpenCode helpers run and ask as their thread does ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+* **permissions:** rename the levels to Allow all, Allow edits, Ask first, Ask before merging and Allow ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+* **worktrees:** start a thread again from the default branch when its own branch is gone ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+* **codex:** give each thread an app-server of its own ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+* **labs:** cut old tool outputs in Gram's database, off by default ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+* **agents:** remove GitHub Copilot as an agent, and the private screen for agents ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+
+
+### Bug Fixes
+
+* **git:** run none of the programs a repository's config can name in Gram's own git calls ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+* **device:** end a here-document where the shell does in the facts beside a command ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+* **companion:** keep Allow on a request that fits when its height rounds up by a pixel ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+* **dictation:** keep the words when the microphone goes away ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+* **threads:** tell a session that came back older than its thread what it missed ([#1503](https://github.com/ANT1OFF/gram/issues/1503)) ([3d117c4](https://github.com/ANT1OFF/gram/commit/3d117c42eae381290b441c86e98a7f40d188c50a))
+
 ## [2.5.0](https://github.com/ANT1OFF/gram/compare/v2.4.0...v2.5.0) (2026-12-30)
 
 
