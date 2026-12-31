@@ -17,7 +17,7 @@ import { ServerConfig } from "../../config.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
 import type { SqlClient } from "../../platform/unstable.ts";
 import { canSymlink } from "../../fs/test-symlinks.ts";
-import { TEST_CONFIG } from "../../runtime/test-harness.ts";
+import { TEST_CONFIG } from "../../runtime/test-config.ts";
 import { draftStashHandlers } from "./draft-stash.ts";
 
 /** A migrated database and a data dir in one temp folder, removed when the test's scope closes. */

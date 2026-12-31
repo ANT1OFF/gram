@@ -16,7 +16,7 @@ import {
   ModeRefused,
   type UserInput,
 } from "@gram/contracts";
-import { HostFailed, type HostSessionOpen } from "@gram/contracts/host";
+import { HostFailed } from "@gram/contracts/host";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -26,18 +26,26 @@ import * as Stream from "effect/Stream";
 import { LocalHostProcess } from "../host/local-process.ts";
 import * as Option from "effect/Option";
 import { KeptSessions } from "./kept-sessions.ts";
-import { REATTACH_WITHIN_MS } from "../host/following-sessions.ts";
 import { type KeepHooks, type KeepSessions, type KeptSession, keepFor } from "./kept-session.ts";
 import { sessionProgress } from "./session-progress.ts";
 import { HOST_MCP_PATH } from "../host/machine-keys.ts";
-import { HOST_COPILOT_MISSING } from "../host/session-gates.ts";
+import { COPILOT_REMOVED } from "../host/session-gates.ts";
 import { type AttachmentsOnMachine, carryAttachments } from "../host/carry-attachments.ts";
 import type { HostSessionsConnection } from "../host/protocol.ts";
 import { openAfterRedial, type StartRetry } from "../host/start-retry.ts";
+import { sayingStartWaits } from "../host/start-waits.ts";
 import { AgentHosts } from "./agent-hosts.ts";
 import { STOPPING } from "../host/stop.ts";
+import {
+  machineRestartedEnded,
+  machineReplacedEnded,
+  machineMovedEnded,
+  machineMoveTimedOutEnded,
+  machineAwayEnded,
+} from "./machine-ended.ts";
+import { modelOnHost } from "./model-on-host.ts";
+import { openRequest } from "./open-request.ts";
 import { InputUndelivered } from "./undelivered.ts";
-import { defined } from "../defined.ts";
 
 /** The event a session whose host went ends with. */
 export const HOST_STOPPED_ENDED: AgentEvent = {
@@ -55,60 +63,6 @@ const HOST_SESSION_GONE_ENDED: AgentEvent = {
   type: "ended",
   reason: "This machine's host no longer has the session.",
 };
-
-/**
- * The event a joined machine's session ends with when the machine came back without it: its host
- * restarted (an update, a reboot, a crash), and the agent with it. The runtime can resume the
- * conversation there (`restartedMachine`).
- */
-export const machineRestartedEnded = (machine: string): AgentEvent => ({
-  type: "ended",
-  reason: `${machine} restarted, and the agent with it.`,
-  restartedMachine: machine,
-});
-
-/**
- * The event a joined machine's session ends with when the machine came back without it on another
- * disk (`HostSessionsConnection.replaced`): a new machine under the same key, its folders not there
- * until a resume puts them back. Lost, not restarted: the conversation isn't carried on there.
- */
-export const machineReplacedEnded = (machine: string): AgentEvent => ({
-  type: "ended",
-  reason: `${machine} came back on a new disk, without the session, so the agent stopped with it.`,
-  lostMachine: machine,
-});
-
-/**
- * The event a joined machine's session ends with when the machine was being replaced and came back
- * on the same disk without the session: the conversation carries on there, as after a restart.
- */
-export const machineMovedEnded = (machine: string): AgentEvent => ({
-  type: "ended",
-  reason: `${machine} was replaced, and the agent stopped with it.`,
-  restartedMachine: machine,
-  moved: true,
-});
-
-/**
- * The event a joined machine's session ends with when the machine was being replaced and didn't
- * come back within the time a move is waited for.
- */
-export const machineMoveTimedOutEnded = (machine: string, withinMs: number): AgentEvent => ({
-  type: "ended",
-  reason: `${machine} was being replaced and didn't come back within ${Math.round(
-    withinMs / 60_000,
-  )} minutes, so the agent stopped with it.`,
-  lostMachine: machine,
-});
-
-/** The event a joined machine's session ends with when the machine didn't come back in time. */
-export const machineAwayEnded = (machine: string): AgentEvent => ({
-  type: "ended",
-  reason: `${machine} stopped or restarted and didn't come back within ${Math.round(
-    REATTACH_WITHIN_MS / 60_000,
-  )} minutes, so the agent stopped with it.`,
-  lostMachine: machine,
-});
 
 const awayEnded = (machine: string, moved: number | undefined): AgentEvent =>
   moved === undefined ? machineAwayEnded(machine) : machineMoveTimedOutEnded(machine, moved);
@@ -156,56 +110,6 @@ const dreamOpensOnMachine = (agent: AgentKind, options: OpenSessionOptions): boo
   options.switchStartup === undefined &&
   options.waitForPreviousSession === undefined;
 
-const openRequest = (handle: string, agent: AgentKind, o: OpenSessionOptions): HostSessionOpen =>
-  defined({
-    handle,
-    agent,
-    threadId: o.threadId,
-    cwd: o.cwd,
-    resumeId: o.resumeId,
-    fork: o.fork,
-    resumeAt: o.resumeAt,
-    sessionId: o.sessionId,
-    model: o.model,
-    permissionMode: o.permissionMode,
-    mcp: o.mcp === undefined ? undefined : { url: o.mcp.url, headers: { ...o.mcp.headers } },
-    additionalDirectories: o.additionalDirectories,
-    audience: o.audience,
-    instructions: o.instructions,
-    outwardGate: o.outwardGate,
-    gateConnectors: o.gateConnectors,
-    outwardLog: o.outwardLog,
-    confineWrites: o.confineWrites,
-    untrustedTree: o.untrustedTree,
-    pinCwd: o.pinCwd,
-    mcpAllowlist: o.mcpAllowlist,
-    mcpDenylist: o.mcpDenylist,
-    mcpServer: o.mcpServer === undefined ? undefined : { ...o.mcpServer },
-    sharedMcpServers:
-      o.sharedMcpServers === undefined
-        ? undefined
-        : o.sharedMcpServers.map((server) => ({ ...server })),
-    mcpNoneWithoutToolSearch: o.mcpNoneWithoutToolSearch,
-    noBlockingAsk: o.noBlockingAsk,
-    peerMessaging: o.peerMessaging,
-    browser: o.browser,
-    browserSurfaces: o.browserSurfaces === undefined ? undefined : { ...o.browserSurfaces },
-    browserAsk: o.browserAsk,
-    personAnswersForms: o.personAnswersForms === true ? (true as const) : undefined,
-    codexHome: o.codexHome,
-    waitForPrevious: o.waitForPreviousSession === undefined ? undefined : true,
-    dreamFilesOnly: o.dreamFilesOnly,
-    readOnly: o.readOnly,
-    sideOf: o.sideOf,
-    browserScope:
-      o.browserScope === undefined
-        ? undefined
-        : {
-            ...(o.browserScope.sites === undefined ? {} : { sites: [...o.browserScope.sites] }),
-            ...(o.browserScope.apps === undefined ? {} : { apps: [...o.browserScope.apps] }),
-          },
-  });
-
 const undelivered = (error: HostFailed) =>
   Effect.die(
     new InputUndelivered({
@@ -249,7 +153,11 @@ const openOnHost = (
     );
     const opened =
       attach?.opened ??
-      (yield* host.open(openRequest(handle, agent, o)).pipe(
+      (yield* sayingStartWaits(
+        host.open(openRequest(handle, agent, o)),
+        agent === "antigravity" ? host.startWaits?.(handle) : undefined,
+        o.onStartWait,
+      ).pipe(
         Effect.catchTag("HostFailed", (error) =>
           Effect.fail(
             new AgentUnavailable({
@@ -313,6 +221,7 @@ const openOnHost = (
       call: Effect.Effect<void, HostFailed>,
       ended = new HostFailed({ message: "The session ended." }),
     ) => Effect.raceFirst(call, Deferred.await(over).pipe(Effect.andThen(Effect.fail(ended))));
+    const model = yield* modelOnHost((wanted) => host.setModel(handle, wanted), attach && o.model);
     let received = attach?.confirmed ?? 0;
     let acked = received;
     let wentAway = false;
@@ -321,8 +230,14 @@ const openOnHost = (
     yield* Effect.suspend(() => {
       const upTo = keep === undefined ? received : progress.confirmed();
       if (upTo <= acked) return Effect.void;
-      acked = upTo;
-      return host.ack(handle, acked);
+      return (keep?.hooks.saved ?? Effect.void).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            acked = upTo;
+            return host.ack(handle, acked);
+          }),
+        ),
+      );
     }).pipe(Effect.repeat(Schedule.spaced(ACK_EVERY)), Effect.forkScoped);
 
     const events: Stream.Stream<AgentEvent> = Stream.suspend(() =>
@@ -413,7 +328,9 @@ const openOnHost = (
             ),
           }),
       ...(attach === undefined
-        ? {}
+        ? opened.behind === true
+          ? { behind: true as const }
+          : {}
         : { reattached: true, heardBefore: Math.max(0, (attach.handled ?? 0) - attach.confirmed) }),
       ...(keep === undefined
         ? {}
@@ -427,10 +344,14 @@ const openOnHost = (
         carry(input).pipe(
           Effect.flatMap((carried) =>
             whileOpen(
-              host.send(handle, carried, {
-                ...sendOptions,
-                deliveryId: sendOptions?.messageId ?? randomUUID(),
-              }),
+              model.settled.pipe(
+                Effect.andThen(
+                  host.send(handle, carried, {
+                    ...sendOptions,
+                    deliveryId: sendOptions?.messageId ?? randomUUID(),
+                  }),
+                ),
+              ),
             ),
           ),
           Effect.catch(undelivered),
@@ -445,10 +366,14 @@ const openOnHost = (
             : carry(input).pipe(
                 Effect.flatMap((carried) =>
                   whileOpen(
-                    host.steer(handle, carried, {
-                      deliveryId: steerOptions?.deliveryId ?? randomUUID(),
-                      interrupt: steerOptions?.interrupt === true,
-                    }),
+                    model.settled.pipe(
+                      Effect.andThen(
+                        host.steer(handle, carried, {
+                          deliveryId: steerOptions?.deliveryId ?? randomUUID(),
+                          interrupt: steerOptions?.interrupt === true,
+                        }),
+                      ),
+                    ),
                     new HostFailed({ message: "The session ended.", steerUnconfirmed: true }),
                   ),
                 ),
@@ -475,7 +400,7 @@ const openOnHost = (
               Effect.fail(new ModeRefused({ mode, message: e.message })),
             ),
           ),
-      setModel: (model) => host.setModel(handle, model).pipe(Effect.orDie),
+      setModel: (wanted) => model.set(wanted).pipe(Effect.catch(logFailed("setModel"))),
       ...(opened.closeToolGate
         ? {
             closeToolGate: host
@@ -712,7 +637,7 @@ export const agentHostOnMachine = (
                 reason: "startup-failed",
                 message:
                   kind === "copilot"
-                    ? HOST_COPILOT_MISSING
+                    ? COPILOT_REMOVED
                     : `${machineName} is offline; its workers start once it's back.`,
               }),
             )

@@ -53,6 +53,7 @@ import { runningSubagents, type RunningSubagent } from "./subagent-strip-model";
 import type { ScrollAnchor } from "./scroll-anchor";
 import { ConversationRail } from "./table-of-contents";
 import { showsInConversation } from "./conversation-only";
+import { openToolCard } from "./find-highlight";
 import { showsRowInSimple } from "./simple-view";
 import { SilentTurnLine } from "./silent-turn-line";
 import { useTranscriptView } from "./transcript-view";
@@ -143,21 +144,16 @@ export interface JumpRequest {
 
 /**
  * One step toward the last card of `chain`, each nested in the one before: opens the first closed
- * card on the way, or brings the last to the top and focuses it. False while a card isn't rendered
- * yet or has just been opened, so the caller tries again a frame later.
+ * card or bar of subagents on the way, or brings the last to the top, open, and focuses it. False
+ * while a card isn't rendered yet or has just been opened, so the caller tries again a frame later.
  */
 export function revealCard(root: ParentNode, chain: readonly string[]): boolean {
   for (const [i, id] of chain.entries()) {
+    if (!openToolCard(root, id)) return false;
     const card = root.querySelector<HTMLElement>(`[data-tool-call-id=${JSON.stringify(id)}]`);
     if (!card) return false;
+    if (i < chain.length - 1) continue;
     const trigger = card.querySelector<HTMLElement>("button");
-    if (i < chain.length - 1) {
-      if (trigger && !trigger.hasAttribute("data-panel-open")) {
-        trigger.click();
-        return false;
-      }
-      continue;
-    }
     card.scrollIntoView({ block: "start" });
     trigger?.focus({ preventScroll: true });
     return true;

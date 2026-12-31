@@ -1,13 +1,14 @@
 import {
   AgentUnavailable,
   AnswerUndelivered,
+  COMMANDS_NEEDED,
   ModeRefused,
   RequestId,
   type AgentCapabilities,
+  type BackgroundTask,
   type AgentEvent,
   type PermissionMode,
   type RequestAnswer,
-  type SessionMcpServer,
   type SlashCommand,
 } from "@gram/contracts";
 import type * as Cause from "effect/Cause";
@@ -20,7 +21,6 @@ import { randomUUID } from "node:crypto";
 
 import type { AgentSession, OpenSessionOptions } from "../host.ts";
 import { declineReason, interruptNote, senderOf } from "../interruption.ts";
-import { sharedServersFor } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
 import { isSteerUnconfirmed } from "../steering.ts";
 import {
@@ -31,6 +31,7 @@ import {
   resumeFailure,
   SESSION_INITIALIZE_PARAMS,
   type AcpAgentSpec,
+  type AcpHeld,
   type AcpHostConfig,
 } from "./agent.ts";
 import { ACP_LIMITS, budget, dropLog, quotable } from "./bounds.ts";
@@ -40,6 +41,7 @@ import { elicitationForm, FORM_LIMITS, type ElicitationForm } from "./elicitatio
 import { type Json, record, text } from "./json.ts";
 import type { AcpMapper } from "./mapper.ts";
 import { offeredOptions, optionFor, type PermissionOption, withinScopes } from "./permissions.ts";
+import { mcpServersOf, scrubberFor, withoutServerConfig } from "./servers.ts";
 import { makeAcpTurns, type AcpTurns } from "./turn.ts";
 
 type Waiting =
@@ -67,8 +69,12 @@ export interface AcpLaunch {
   readonly additionalDirectories?: ReadonlyArray<string>;
   /** Tells the thread what it should know about how the agent signed in. */
   readonly notice?: (message: string) => void;
+  /** Tells the thread what its agent waits for. */
+  readonly waiting?: (message: string) => void;
   /** The thread's own temp folder (`OpenSessionOptions.tmpDir`): its agent's `TMPDIR`. */
   readonly tmpDir?: string | undefined;
+  /** What holds the session to running no commands. */
+  readonly held?: Pick<AcpHeld, "args" | "env"> | undefined;
 }
 
 /**
@@ -87,56 +93,26 @@ export const launchAcp = (
     if (refused !== undefined)
       return yield* Effect.fail(new AgentUnavailable({ agent: spec.kind, message: refused }));
     const binary = yield* config.binary;
-    const inherited = yield* config.env;
+    const inherited = { ...(yield* config.env), ...launch.held?.env };
     const env = launch.tmpDir === undefined ? inherited : { ...inherited, TMPDIR: launch.tmpDir };
     const extra = config.args === undefined ? [] : yield* config.args;
     return yield* Effect.try({
       try: () =>
         spec.signIn(
-          config.start({ binary, args: [...spec.args, ...extra], env, cwd, handlers }),
+          config.start({
+            binary,
+            args: [...(launch.held?.args ?? spec.args), ...extra],
+            env,
+            cwd,
+            handlers,
+          }),
           env,
           launch.notice ?? (() => {}),
+          launch.waiting ?? (() => {}),
         ),
       catch: (error) => acpFailure(spec, `${spec.name} didn't start`, error),
     });
   });
-
-const acpServerOf = (server: SessionMcpServer) =>
-  server.type === "http"
-    ? {
-        type: "http",
-        name: server.name,
-        url: server.url,
-        headers: Object.entries(server.headers ?? {}).map(([name, value]) => ({ name, value })),
-      }
-    : {
-        name: server.name,
-        command: server.command,
-        args: [...server.args],
-        env: Object.entries(server.env ?? {}).map(([name, value]) => ({ name, value })),
-      };
-
-/**
- * The servers an ACP session is given: Gram's app tools, the session's one `mcpServer`, and the
- * shared servers it keeps. Nothing from the user's own CLI configs: the agent runs in a home Gram
- * owns, so these are all it has.
- */
-export const mcpServersOf = (options: OpenSessionOptions, appToolsServer: string) => [
-  ...(options.mcp === undefined
-    ? []
-    : [
-        {
-          type: "http",
-          name: appToolsServer,
-          url: options.mcp.url,
-          headers: Object.entries(options.mcp.headers).map(([name, value]) => ({ name, value })),
-        },
-      ]),
-  ...(options.mcpServer === undefined
-    ? []
-    : [{ type: "http", name: options.mcpServer.name, url: options.mcpServer.url, headers: [] }]),
-  ...sharedServersFor(options, [appToolsServer]).map(acpServerOf),
-];
 
 /**
  * The thread's instructions as `session/new`, `session/resume` and `session/load` carry them: ACP's
@@ -157,58 +133,11 @@ export const instructionsOf = (
 
 const MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
   default: "Ask",
-  acceptEdits: "Accept edits",
+  acceptEdits: "Allow edits",
   plan: "Plan",
   auto: "Auto",
   dontAsk: "Don't ask",
-  bypassPermissions: "Bypass",
-};
-
-/**
- * Text from the agent with each address, command, argument and header or env value of `servers`
- * replaced by its server's name, as written and as JSON escapes it, so an agent that echoes the
- * config it was given never puts it in a log, an event or a thread. A one-character value is
- * replaced only where it stands quoted on its own (`"x"`), so ordinary words survive.
- */
-export const scrubberFor = (servers: ReadonlyArray<Record<string, unknown>>) => {
-  const values = servers.flatMap((server) => {
-    const name = String(server["name"]);
-    const pairs = [server["headers"], server["env"]].flatMap((list) =>
-      Array.isArray(list) ? list.map((pair) => record(pair)["value"]) : [],
-    );
-    const args: ReadonlyArray<unknown> = Array.isArray(server["args"]) ? server["args"] : [];
-    return [server["url"], server["command"], ...args, ...pairs].flatMap((value) =>
-      typeof value === "string" && value !== "" ? [[value, name] as const] : [],
-    );
-  });
-  const forms = values
-    .flatMap(([value, name]) => {
-      const escaped = JSON.stringify(value).slice(1, -1);
-      return [
-        [`"${escaped}"`, `"<${name}>"`],
-        ...(value.length > 1
-          ? [[escaped, `<${name}>`] as const, [value, `<${name}>`] as const]
-          : []),
-      ] as const;
-    })
-    .toSorted((a, b) => b[0].length - a[0].length);
-  return (said: string): string =>
-    forms.reduce((scrubbed, [form, name]) => scrubbed.replaceAll(form, name), said);
-};
-
-/** `error` with its message through `scrubberFor(servers)`. */
-export const withoutServerConfig = (
-  error: AgentUnavailable,
-  servers: ReadonlyArray<Record<string, unknown>>,
-): AgentUnavailable => {
-  const message = scrubberFor(servers)(error.message);
-  return message === error.message
-    ? error
-    : new AgentUnavailable({
-        agent: error.agent,
-        message,
-        ...(error.reason === undefined ? {} : { reason: error.reason }),
-      });
+  bypassPermissions: "Allow all",
 };
 
 const AGENT_AT_WORK_UPDATES: ReadonlySet<string> = new Set([
@@ -225,11 +154,23 @@ const AGENT_AT_WORK_UPDATES: ReadonlySet<string> = new Set([
 export const openAcpSession = (
   config: AcpHostConfig,
   spec: AcpAgentSpec,
-  options: OpenSessionOptions,
+  given: OpenSessionOptions,
 ) =>
   Effect.gen(function* () {
     const name = spec.name;
     const unavailable = (message: string) => new AgentUnavailable({ agent: spec.kind, message });
+    let held: AcpHeld | undefined;
+    if (given.commands === "none") {
+      const { hold } = spec;
+      if (hold === undefined) return yield* Effect.fail(unavailable(COMMANDS_NEEDED));
+      const env = yield* config.env;
+      held = yield* Effect.acquireRelease(hold(given, env), (holding) =>
+        Effect.promise(holding.remove),
+      );
+      const { modeId } = held;
+      spec = { ...spec, modeIdFor: () => modeId };
+    }
+    const options = held?.options ?? given;
     if (options.dreamFilesOnly === true || options.confineWrites === true)
       return yield* Effect.fail(
         unavailable(`${name} can't keep a session's writes, shell and network bounded.`),
@@ -267,6 +208,7 @@ export const openAcpSession = (
       );
     };
     const pending = new Map<RequestId, Waiting>();
+    const helpers = new Map<string, BackgroundTask>();
     const forms = formsOffered(spec, options);
     let takingForms = false;
     let closed = false;
@@ -292,7 +234,9 @@ export const openAcpSession = (
     const onUpdate = (params: Json) => {
       const update = record(params["update"]);
       if (update["sessionUpdate"] === "available_commands_update") {
-        commands = spec.commandsOf(update);
+        commands = spec
+          .commandsOf(update)
+          .filter((command) => held === undefined || held.takes(command.name));
         if (identity !== undefined) {
           identity = { ...identity, commands };
           offer(identity);
@@ -339,7 +283,27 @@ export const openAcpSession = (
 
     const handlers: AcpHandlers = {
       notification: (method, params) => {
+        const widened = held?.heard(method, params);
+        if (widened !== undefined && identity !== undefined) {
+          stopHeld(widened);
+          return;
+        }
+        const own = sessionId === undefined ? undefined : spec.ownWork?.(method, params, sessionId);
+        if (own?.kind === "turnStarted") activeTurns?.ownStarted(own.id);
         if (spec.updateMethods.includes(method)) onUpdate(params);
+        if (own?.kind === "turnEnded") activeTurns?.ownEnded(own.id, own.stopReason);
+        if (own?.kind === "helperStarted")
+          helpers.set(own.id, {
+            taskId: own.id,
+            kind: "subagent",
+            description: own.description,
+            startedAt: Date.now(),
+          });
+        if (
+          own?.kind === "helperStarted" ||
+          (own?.kind === "helperEnded" && helpers.delete(own.id))
+        )
+          offer({ type: "backgroundTasks", tasks: [...helpers.values()] });
       },
       request: (method, asked) => {
         if (method === "elicitation/create" || method === "session/request_permission")
@@ -350,14 +314,19 @@ export const openAcpSession = (
         const params = withinScopes(asked, spec.capabilities.approvalScopes);
         const call = record(params["toolCall"]);
         const offered = offeredOptions(params);
-        const own = spec.autoAnswer(
-          approvalMode(),
-          gate,
-          call,
-          roots,
-          appToolsServer,
-          text(params["sessionId"]),
-        );
+        const own =
+          held?.refuses(call, approvalMode()) === true
+            ? "deny"
+            : held?.allows?.(call, approvalMode(), gate) === true
+              ? "allow"
+              : spec.autoAnswer(
+                  approvalMode(),
+                  gate,
+                  call,
+                  roots,
+                  appToolsServer,
+                  text(params["sessionId"]),
+                );
         if (own !== undefined) {
           const option = optionFor(offered, own, "once");
           return Promise.resolve(
@@ -369,7 +338,8 @@ export const openAcpSession = (
         return new Promise((resolve) => {
           const requestId = RequestId.make(randomUUID());
           pending.set(requestId, { kind: "approval", options: offered, answer: resolve });
-          if (mapper !== undefined) emit(mapper.permission(requestId, params));
+          const helper = sessionId !== undefined && spec.askedByHelper?.(call, sessionId) === true;
+          if (mapper !== undefined) emit(mapper.permission(requestId, params, helper));
         });
       },
     };
@@ -377,8 +347,21 @@ export const openAcpSession = (
     const connection = yield* launchAcp(config, spec, options.cwd, handlers, {
       additionalDirectories: options.additionalDirectories ?? [],
       notice: (message) => offer({ type: "notice", level: "warning", message }),
+      waiting: (message) => {
+        if (identity !== undefined) offer({ type: "notice", level: "info", message });
+        else if (options.onStartWait !== undefined) runLog(options.onStartWait(message));
+      },
       tmpDir: options.tmpDir,
+      held,
     });
+    const stopHeld = (problem: string) => {
+      offer({
+        type: "notice",
+        level: "error",
+        message: `${name} can't be held to running no commands: ${problem}. Gram stopped it.`,
+      });
+      void connection.stop();
+    };
     yield* Effect.addFinalizer(() =>
       Effect.promise(async () => {
         takingForms = false;
@@ -448,6 +431,14 @@ export const openAcpSession = (
       call,
     });
     current.setModel(controls.model);
+    if (held !== undefined) {
+      const { ready } = held;
+      const problem = yield* Effect.promise(ready);
+      if (problem !== undefined)
+        return yield* Effect.fail(
+          unavailable(`${name} can't be held to running no commands: ${problem}.`),
+        );
+    }
 
     identity = { type: "identity", agentSessionId: id, model: controls.model, tools: [], commands };
     offer(identity);
@@ -470,6 +461,7 @@ export const openAcpSession = (
         formsThisTurn = 0;
       },
       onEnd: endForms,
+      said: held?.said,
       ensureMode: async () => {
         if (agentModeId !== spec.modeIdFor(mode, gate)) await withinCorrectionTime(putBack());
       },
@@ -654,9 +646,10 @@ export const openAcpSession = (
           );
         }
         if (!turns.running() || interject === undefined) return restartWithInterrupt();
-        return quietly(`${name} didn't take the message`, async () =>
-          interject([...(await promptOf(input))], input.text),
-        );
+        return quietly(`${name} didn't take the message`, async () => {
+          const told = held === undefined ? input : await held.said(input);
+          return interject([...(await promptOf(told))], told.text);
+        });
       },
       interrupt: Effect.sync(cancel),
       respond: (requestId, answer: RequestAnswer) => {
@@ -694,9 +687,10 @@ export const openAcpSession = (
         const why = declineReason(answer);
         return why === undefined || !turns.running() || interject === undefined
           ? Effect.void
-          : quietly(`${name} didn't take why the call was declined`, async () =>
-              interject([...(await promptOf({ text: why }))], why),
-            );
+          : quietly(`${name} didn't take why the call was declined`, async () => {
+              const told = held === undefined ? { text: why } : await held.said({ text: why });
+              return interject([...(await promptOf(told))], told.text);
+            });
       },
       setMode: (next) =>
         Effect.tryPromise({

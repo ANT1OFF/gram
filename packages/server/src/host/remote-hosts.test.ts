@@ -1057,6 +1057,27 @@ describe("the disk a joined machine's host says it is on", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("a host that served a later holder of the records refuses an earlier one", () =>
+    Effect.gen(function* () {
+      const { hosts, base } = yield* servedWith(undefined, { marks: memoryMarks() });
+      const { hostId, dial } = yield* joinedAndConfirmed(hosts, base);
+      const kept = yield* service(hostId, { features: ["server-epoch"] });
+      let epoch = 2;
+      hosts.epochFrom(() => epoch);
+      const later = yield* Effect.forkScoped(dialOnce(dial, Effect.succeed(kept)));
+      yield* online(hosts, hostId);
+      yield* Fiber.interrupt(later);
+      while (hosts.origin(hostId) !== undefined) yield* Effect.sleep("20 millis");
+      epoch = 1;
+      yield* dialOnce(dial, Effect.succeed(kept)).pipe(Effect.timeout("10 seconds"));
+      expect(hosts.origin(hostId)).toBeUndefined();
+      epoch = 3;
+      const next = yield* Effect.forkScoped(dialOnce(dial, Effect.succeed(kept)));
+      yield* online(hosts, hostId);
+      yield* Fiber.interrupt(next);
+    }).pipe(Effect.scoped),
+  );
+
   it.live("refuses the host of a disk its machine was replaced from, keeping the new one", () =>
     Effect.gen(function* () {
       const { hosts, base } = yield* servedWith(undefined, { marks: memoryMarks() });

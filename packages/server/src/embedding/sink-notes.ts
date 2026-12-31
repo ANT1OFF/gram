@@ -3,10 +3,19 @@ import type { DecisionAssignee } from "@gram/contracts/server";
 import type { AnswerProof } from "./answer-proof.ts";
 
 /** What the decision hook said about an approval it sent to a person, for its `ask.opened`. */
+export interface Withheld {
+  /** Why nobody signed in through a proxy can allow it. */
+  readonly allowWithheld?: string;
+  /** Why they can't answer it at all. */
+  readonly answerWithheld?: string;
+}
+
 export interface AskNote {
-  readonly decisionId: string;
+  /** The decision hook's call that asked, where one did. */
+  readonly decisionId?: string;
   readonly assignees?: ReadonlyArray<DecisionAssignee>;
   readonly title?: string;
+  readonly withheld?: Withheld;
 }
 
 /** A person's answer to a card, for its `ask.resolved`. */

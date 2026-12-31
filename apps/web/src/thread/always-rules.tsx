@@ -6,9 +6,12 @@ import { ALLOW_ONCE, alwaysAllowLabel, alwaysRuleLines, type AlwaysRule } from "
 export function AlwaysRules({
   rules,
   compact,
+  once = ALLOW_ONCE,
 }: {
   rules: readonly AlwaysRule[];
   compact: boolean;
+  /** The answer that saves nothing, as its button says it. */
+  once?: string;
 }) {
   const save = alwaysAllowLabel(rules.length);
   return (
@@ -52,7 +55,7 @@ export function AlwaysRules({
         })}
       </ul>
       <p className="text-meta text-muted-foreground">
-        Nothing is saved until you choose {save}. {ALLOW_ONCE} saves nothing.
+        Nothing is saved until you choose {save}. {once} saves nothing.
       </p>
     </div>
   );

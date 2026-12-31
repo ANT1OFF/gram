@@ -10,9 +10,10 @@
 # app. `--target host` is the worker host alone, for a machine that only runs another Gram's work
 # (docs/PACKAGES.md#images).
 
-# The full image builds: it has the compilers node-pty needs. The slim one runs.
-ARG BUILD_IMAGE=node:26.15.1-bookworm
-ARG NODE_IMAGE=node:26.15.1-bookworm-slim
+# The full image builds: it has the compilers node-pty needs. The slim one runs. The host's two
+# native modules, built here, ask for glibc 2.34 at most, so its folder still runs on Debian 12.
+ARG BUILD_IMAGE=node:26.15.1-trixie
+ARG NODE_IMAGE=node:26.15.1-trixie-slim
 
 FROM ${BUILD_IMAGE} AS build
 RUN npm install -g bun@1.5.0
@@ -62,7 +63,7 @@ RUN if [ -n "${GH_VERSION}" ]; then \
     rm "${name}.tar.gz"; \
   fi
 # The agents Gram runs, from npm. Codex only when CODEX_VERSION is set.
-ARG CLAUDE_CODE_VERSION=2.1.354
+ARG CLAUDE_CODE_VERSION=2.1.358
 ARG CODEX_VERSION=
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
   && if [ -n "${CODEX_VERSION}" ]; then npm install -g "@openai/codex@${CODEX_VERSION}"; fi \

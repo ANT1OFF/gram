@@ -154,6 +154,12 @@ export type DecisionResponse = typeof DecisionResponse.Type;
  *   but for `answered`, a person's Done through `asks/answer`.
  * - `featureCard.upsert` `{id: "<workspaceId>/<feature>", title, status, version, paused?, openPr?,
  *   workers}`. `openPr` is true while GitHub has a pull request of the feature open.
+ * - `workspace.described` `{workspaces, id?, readableBy?, readers?, description?, leftOut?}`: how the
+ *   workspace `id` works, as `workspace-controls` answers it, sent at the server's start and when it
+ *   changes. `workspaces` names every workspace there is, so a receiver drops the others; with none
+ *   left it comes alone. `readableBy` is the one person who may read it, with `readers` beside them;
+ *   absent, everyone may. What did not fit `SINK_DESCRIPTION_MAX_BYTES` is counted in `leftOut`, by
+ *   its name in the description, and a setting left out is named in `leftOut.settings`.
  * - `usage` `{turnId?, model?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?,
  *   costUsd?, contextTokens?, contextWindow?, cacheExpiresAt?}`. `contextTokens` is the latest
  *   request's whole prompt and `contextWindow` the model's, where the agent reports them. A
@@ -171,27 +177,36 @@ export type DecisionResponse = typeof DecisionResponse.Type;
  *   the loss of its machine cut off; `startedAt` is when it began, epoch ms. Sent before anything
  *   carries it on, so a receiver that guards calls made outside knows which came before the cut.
  *   Whether it is carried on, the thread's next `thread.status` says.
- * - `message` `{id, rev, role, turnId?, at, seq, message, truncated?}`: a thread's stored message,
+ * - `message` `{id, rev, role, turnId?, at, seq, message, truncated?, kept?}`: a thread's stored message,
  *   sent only when the deployment asks for messages. Once when the message settles (a person's
  *   message as it is stored, a reply when it has finished streaming), and again each time the
  *   stored message changes afterwards; never while it streams. `rev` is the stored revision: a
  *   receiver keeps the highest it has seen for an `id`. `at` is when the message was written,
  *   epoch ms, and `seq` its place in its thread. `message` is the stored message as the server
- *   gives it to its own web app. One event is at most `SINK_MESSAGE_EVENT_MAX_BYTES`: a message
- *   over that keeps its text and has its largest tool results cut first, each cut marked, and
- *   `truncated` is then true. The event's `actor` is the signed-in person, on a message a person
+ *   gives it to its own web app. One event is at most `SINK_MESSAGE_EVENT_MAX_BYTES`, or what the
+ *   deployment says its receiver takes (`GRAM_EVENT_SINK_MESSAGE_MAX_BYTES`): a message over that
+ *   keeps its text and has its largest tool results cut first, each cut marked, and
+ *   `truncated` is then true. A server whose state is in a store (`GRAM_STORE_URL`) says `kept`:
+ *   the store has this revision whole, so an event stays within `SINK_MESSAGE_EVENT_MAX_BYTES`
+ *   and is for finding the message, not for keeping it. The event's `actor` is the signed-in person, on a message a person
  *   sent. A thread's `thread.removed` takes its messages with it.
+ * - `messages.removed` `{ids}`: messages a rewind took out of the thread for good, sent as `message`
+ *   is: a receiver drops what it holds of them. More than 500 are told in several events.
  */
 export const SinkEventType = Schema.Literals([
   "sink.started",
   "thread.upsert",
   "thread.removed",
   "thread.status",
+  "thread.queue",
+  "thread.background",
   "ask.opened",
   "ask.resolved",
   "featureCard.upsert",
+  "workspace.described",
   "usage",
   "sideChat.usage",
+  "messages.removed",
   "decision",
   "message",
   "conversation.reply",
@@ -205,7 +220,10 @@ export const SinkEventType = Schema.Literals([
 ]);
 export type SinkEventType = typeof SinkEventType.Type;
 
-/** The most one `message` event is, in bytes of its JSON. */
+/** The most one workspace's `description` is, in bytes of its JSON. */
+export const SINK_DESCRIPTION_MAX_BYTES = 256 * 1024;
+
+/** The most one `message` event is, in bytes of its JSON, unless the deployment allows more. */
 export const SINK_MESSAGE_EVENT_MAX_BYTES = 256 * 1024;
 
 /**
@@ -256,7 +274,63 @@ export type SinkBatch = typeof SinkBatch.Type;
  * The sink endpoint's 200 answer: the highest `seq` it durably holds for the source, with nothing
  * missing below it. It is the authority: the next batch starts at `ack + 1`, whether that is
  * ahead of the batch just sent or behind it. Delivery is at least once, so a receiver ignores a
- * `seq` at or below its own.
+ * `seq` at or below its own. `takes` names the event types it keeps of those that are sent only to
+ * a receiver that says so: `workspace.described`, whose description another would log whole.
  */
-export const SinkAck = Schema.Struct({ ack: Schema.Int });
+export const SinkAck = Schema.Struct({
+  ack: Schema.Int,
+  takes: Schema.optional(Schema.Array(Schema.String)),
+});
 export type SinkAck = typeof SinkAck.Type;
+
+/**
+ * A piece of a message still being written, by its message, part and place in the part. Part `-1` is
+ * the message without its parts. Piece `0` of a part is the part as JSON, and each piece after it a
+ * JSON string that its `text` goes on with. No piece ends inside a word or a private key block, so
+ * a receiver can hide what a piece must not show without seeing the others.
+ */
+export const LivePiece = Schema.Struct({
+  message: Schema.String,
+  part: Schema.Int,
+  piece: Schema.Int,
+  body: Schema.String,
+});
+export type LivePiece = typeof LivePiece.Type;
+
+/**
+ * What a turn has written so far, POSTed beside the sink (`GRAM_EVENT_SINK_LIVE_URL`) for a receiver
+ * that shows it to people. Only the threads the last answer named are sent, and only what changed;
+ * `full` says the pieces are all there are. `run` is when the server started, so a later server's
+ * always win, and `rev` counts a thread's sends in it. Nothing here is a record: a message's own
+ * `message` event is.
+ */
+export const LivePush = Schema.Struct({
+  v: Schema.Literal(EMBEDDING_WIRE_VERSION),
+  run: Schema.Int,
+  turns: Schema.Array(
+    Schema.Struct({
+      threadId: Schema.String,
+      turnId: Schema.String,
+      rev: Schema.Int,
+      full: Schema.Boolean,
+      /** The messages of the turn still open, in order, each with how many parts it has. */
+      messages: Schema.Array(Schema.Struct({ id: Schema.String, parts: Schema.Int })),
+      pieces: Schema.Array(LivePiece),
+    }),
+  ),
+  /** Threads whose turn is over: what is held of them goes. */
+  over: Schema.Array(Schema.String),
+});
+export type LivePush = typeof LivePush.Type;
+
+/** The answer: the threads somebody follows, each with the `run` and `rev` held of it, if any. */
+export const LiveAnswer = Schema.Struct({
+  watched: Schema.Array(
+    Schema.Struct({
+      threadId: Schema.String,
+      run: Schema.optionalKey(Schema.Int),
+      rev: Schema.optionalKey(Schema.Int),
+    }),
+  ),
+});
+export type LiveAnswer = typeof LiveAnswer.Type;

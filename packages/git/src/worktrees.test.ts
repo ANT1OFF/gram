@@ -1,9 +1,12 @@
 import * as fs from "node:fs";
+import * as http from "node:http";
+import type { AddressInfo } from "node:net";
 import * as nodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { readPermissionRules, seedWorktreePermissions, settingsPath } from "./claude-settings.ts";
-import { ProcLive } from "./proc.ts";
+import { ProcTimeout } from "./errors.ts";
+import { Proc, ProcLive } from "./proc.ts";
 import { originBaseRef } from "./refs.ts";
 import { hasGit, makeRepo, removeDir, run, tempDir, write } from "./test-utils.ts";
 import { copyWorktreeIncludes } from "./worktree-include.ts";
@@ -409,12 +412,13 @@ describe.skipIf(!hasGit)("worktrees", () => {
         run(dir, "add", "a.txt");
         run(dir, "commit", "-qm", "a");
         const head = run(dir, "rev-parse", "HEAD").trim();
-        const restore = (fromPr?: number) =>
+        const restore = (fromPr?: number, afresh?: boolean) =>
           restoreWorktree({
             repoPath: repo,
             worktreeDir: dir,
             branch: "feat/x",
             fromPr,
+            afresh,
             openCheckouts: [],
           });
 
@@ -447,6 +451,86 @@ describe.skipIf(!hasGit)("worktrees", () => {
         expect(run(dir, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("feat/x");
         // The PR's head was fetched into a ref of its own, and that ref is gone again.
         expect(run(repo, "for-each-ref", "refs/gram").trim()).toBe("");
+
+        // Starting again never goes over a branch that is still there.
+        fs.rmSync(dir, { recursive: true, force: true });
+        expect(yield* restore(undefined, true)).toEqual({ kind: "restored", source: "local" });
+        expect(run(dir, "rev-parse", "HEAD").trim()).toBe(head);
+
+        // Gone everywhere, it is made anew from origin's default branch as that is now.
+        run(repo, "commit", "-q", "--allow-empty", "-m", "newer main");
+        const main = run(repo, "rev-parse", "HEAD").trim();
+        run(repo, "push", "-q", origin, "main");
+        fs.rmSync(dir, { recursive: true, force: true });
+        run(repo, "worktree", "prune");
+        run(repo, "branch", "-D", "feat/x");
+        expect(yield* restore(undefined, true)).toEqual({
+          kind: "restored",
+          source: "origin",
+          afresh: true,
+        });
+        expect(run(dir, "rev-parse", "HEAD").trim()).toBe(main);
+        expect(run(dir, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("feat/x");
+        expect(fs.existsSync(nodePath.join(dir, "a.txt"))).toBe(false);
+        expect(run(repo, "for-each-ref", "--format=%(upstream)", "refs/heads/feat/x").trim()).toBe(
+          "",
+        );
+      }).pipe(provide),
+    );
+
+    it.live("makes nothing when origin can't be asked, though the branch isn't here", () =>
+      Effect.gen(function* () {
+        const root = tmp();
+        const repo = makeRepo(root);
+        const origin = nodePath.join(root, "origin.git");
+        run(root, "init", "-q", "--bare", origin);
+        run(repo, "remote", "add", "origin", origin);
+        run(repo, "push", "-q", "origin", "main");
+        run(repo, "fetch", "-q", "origin");
+        const dir = nodePath.join(repo, ".worktrees", "gone");
+        const restore = restoreWorktree({
+          repoPath: repo,
+          worktreeDir: dir,
+          branch: "feat/x",
+          afresh: true,
+          openCheckouts: [],
+        });
+        const madeNothing = () => {
+          expect(fs.existsSync(dir)).toBe(false);
+          expect(run(repo, "branch", "--list", "feat/x")).toBe("");
+        };
+        const refusing = http.createServer((_request, response) => {
+          response.writeHead(401, { "www-authenticate": 'Basic realm="x"' }).end();
+        });
+        yield* Effect.promise(
+          () => new Promise<void>((resolve) => refusing.listen(0, "127.0.0.1", resolve)),
+        );
+        const { port } = refusing.address() as AddressInfo;
+        const refused = `http://127.0.0.1:${port}/x.git`;
+        const lookup = "couldn't ask origin for feat/x";
+        run(repo, "remote", "set-url", "origin", refused);
+        expect((yield* Effect.flip(restore)).message).toContain(lookup);
+        madeNothing();
+        yield* Effect.promise(() => new Promise((resolve) => refusing.close(resolve)));
+        // Nothing listens there now, as with the machine offline.
+        expect((yield* Effect.flip(restore)).message).toContain(lookup);
+        madeNothing();
+
+        run(repo, "remote", "set-url", "origin", origin);
+        const real = yield* Proc;
+        const late = yield* restore.pipe(
+          Effect.provideService(Proc, {
+            run: (bin, args, options) =>
+              args.includes("ls-remote")
+                ? Effect.fail(new ProcTimeout({ bin, message: "git ls-remote timed out" }))
+                : real.run(bin, args, options),
+          }),
+          Effect.flip,
+        );
+        expect(late.message).toContain("timed out");
+        madeNothing();
+        // Asked and answered, the same call starts it again.
+        expect(yield* restore).toMatchObject({ kind: "restored", afresh: true });
       }).pipe(provide),
     );
 

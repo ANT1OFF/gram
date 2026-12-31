@@ -60,4 +60,48 @@ describe("Codex reports idle without the turn completion", () => {
       expect(yield* check("turn_9", "completed", 42, true)).toEqual([]);
     }),
   );
+
+  it.effect("asks again after a failed answer and after one that came too early", () =>
+    Effect.gen(function* () {
+      let answer: "fails" | "running" | "completed" = "fails";
+      const stored = {
+        cwd: "/repo",
+        get pages() {
+          if (answer === "fails") throw new Error("synthetic failure");
+          return [
+            [{ id: "turn_9", status: answer, completedAt: answer === "running" ? null : 42 }],
+          ];
+        },
+      };
+      const h = harness({ stored: { user: { thr_1: stored } } });
+      const session = yield* openSession().pipe(Effect.provide(h.layer));
+      const ends: string[] = [];
+      yield* session.events.pipe(
+        Stream.runForEach((event) =>
+          Effect.sync(() => {
+            if (event.type === "turnEnd") ends.push(event.reason);
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      yield* session.send({ text: "one" });
+      h.push({
+        method: "turn/started",
+        params: { threadId: "thr_1", turn: { id: "turn_9", status: "inProgress" } },
+      } as never);
+      h.push({
+        method: "thread/status/changed",
+        params: { threadId: "thr_1", status: { type: "idle" } },
+      });
+      yield* TestClock.adjust("11 seconds");
+      answer = "running";
+      yield* TestClock.adjust("20 seconds");
+      expect(ends).toEqual([]);
+      answer = "completed";
+      yield* TestClock.adjust("40 seconds");
+      expect(ends).toEqual(["completed"]);
+      yield* TestClock.adjust("10 minutes");
+      expect(ends).toHaveLength(1);
+    }),
+  );
 });

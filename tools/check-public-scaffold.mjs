@@ -125,18 +125,18 @@ for (const path of tracked) {
   // Credentials in every tracked text file, whatever its kind or folder (docs, fixtures, snapshots).
   const token = syntheticCredentialTests.has(path) ? -1 : (tokenCredential.exec(text)?.index ?? -1);
   const credential = token === -1 ? bootUrl.indexIn(text) : token;
-  assert(
-    credential === -1,
-    `Possible embedded credential in ${path}:${text.slice(0, credential).split("\n").length}. ` +
-      "Write a placeholder (`?boot=<token>`) and keep real tokens out of tracked files.",
-  );
+  if (credential !== -1)
+    assert.fail(
+      `Possible embedded credential in ${path}:${text.slice(0, credential).split("\n").length}. ` +
+        "Write a placeholder (`?boot=<token>`) and keep real tokens out of tracked files.",
+    );
   const named = privateName.indexIn(text);
-  assert(
-    named === -1,
-    `Private product or host name in ${path}:${text.slice(0, named).split("\n").length}. ` +
-      "This repository is public: say what the code does without naming it (the hashed list " +
-      "is in tools/scaffold-boundaries.mjs).",
-  );
+  if (named !== -1)
+    assert.fail(
+      `Private product or host name in ${path}:${text.slice(0, named).split("\n").length}. ` +
+        "This repository is public: say what the code does without naming it (the hashed list " +
+        "is in tools/scaffold-boundaries.mjs).",
+    );
 }
 
 console.log(`Scaffold boundaries pass (${checked} text files checked).`);

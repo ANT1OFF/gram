@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { COPILOT_REMOVED } from "../host/session-gates.ts";
 import { AgentHosts } from "./agent-hosts.ts";
 import { FakeAgentAdapter, FakeAgentControl } from "./fake-agent.ts";
 import { makeRuntimeTestLayer, waitFor } from "./test-harness.ts";
@@ -85,7 +86,12 @@ const hostsWith = (agy: ReturnType<typeof syntheticAgy>) =>
       return Context.make(
         AgentHosts,
         AgentHosts.of({
-          get: (kind) => (kind === "antigravity" ? Effect.succeed(antigravity) : hosts.get(kind)),
+          get: (kind) =>
+            kind === "antigravity"
+              ? Effect.succeed(antigravity)
+              : kind === "copilot"
+                ? AgentHosts.fromHosts([]).get(kind)
+                : hosts.get(kind),
         }),
       ).pipe(Context.add(FakeAgentControl, control));
     }),
@@ -176,6 +182,47 @@ describe("a started thread on an ACP agent", () => {
       }),
     ).pipe(Effect.provide(makeRuntimeTestLayer(undefined, undefined, undefined, hostsWith(agy))));
   });
+
+  it.effect("moves off GitHub Copilot, which Gram no longer runs, with the turns it had", () =>
+    withFolder((folder) =>
+      Effect.gen(function* () {
+        const runtimes = yield* ThreadRuntimes;
+        const store = yield* ThreadStore;
+        const fake = yield* FakeAgentControl;
+        const thread = yield* runtimes.create({
+          projectRoot: folder,
+          checkout: { kind: "main", path: folder },
+          input: { text: "sort the history" },
+        });
+        const first = yield* waitFor(
+          "the first send",
+          fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
+        );
+        yield* first.completeTurn("Sorted.");
+        yield* idle(thread.id);
+        const { model } = yield* store.getThread(thread.id);
+        yield* store.updateThread(thread.id, (t) => ({
+          ...t,
+          model: { agent: "copilot", model: "gpt-test" },
+        }));
+        const switched = yield* Effect.flip(runtimes.switchAgent(thread.id, model));
+        expect(switched.message).toBe(COPILOT_REMOVED);
+
+        expect((yield* runtimes.startFreshOn(thread.id, model)).model).toEqual(model);
+        yield* runtimes.send(thread.id, { text: "ship it" });
+        const again = yield* waitFor(
+          "the turn on the new agent",
+          fake.latest(thread.id).pipe(Effect.map((s) => s !== first && s.sent.length === 1 && s)),
+        );
+        expect(again.sent[0]!.text).toContain("sort the history");
+        expect(again.sent[0]!.text.endsWith("ship it")).toBe(true);
+      }),
+    ).pipe(
+      Effect.provide(
+        makeRuntimeTestLayer(undefined, undefined, undefined, hostsWith(syntheticAgy())),
+      ),
+    ),
+  );
 
   it.effect("refuses a worker an agent that isn't admitted as one, leaving it where it was", () => {
     const agy = syntheticAgy();

@@ -43,28 +43,23 @@ const rowOf = (scroller: ParentNode, messageId: string) =>
   scroller.querySelector<HTMLElement>(`[data-message-id=${JSON.stringify(messageId)}]`);
 
 /**
- * Opens the closed card of `toolCallId`, or first the closed group it is in, one step a call. True
- * once its card is open or there is nothing more to open.
+ * Opens the closed group `toolCallId`'s card is in, then its card, one step a call. True once its
+ * card is open or there is nothing more to open.
  */
 export function openToolCard(row: ParentNode, toolCallId: string): boolean {
   const id = JSON.stringify(toolCallId);
-  const card = row.querySelector<HTMLElement>(`[data-tool-call-id=${id}]`);
-  if (card) {
-    const trigger = card.querySelector<HTMLElement>("button");
-    if (trigger && !trigger.hasAttribute("data-panel-open")) {
-      trigger.click();
-      return false;
-    }
-    return true;
-  }
-  const toggle = row.querySelector<HTMLElement>(
+  const group = row.querySelector<HTMLElement>(
     `[data-tool-call-ids~=${id}] > button[aria-expanded="false"]`,
   );
-  if (toggle) {
-    toggle.click();
+  if (group) {
+    group.click();
     return false;
   }
-  return true;
+  const card = row.querySelector<HTMLElement>(`[data-tool-call-id=${id}]`);
+  const trigger = card?.querySelector<HTMLElement>("button");
+  if (!trigger || trigger.hasAttribute("data-panel-open")) return true;
+  trigger.click();
+  return false;
 }
 
 export interface FindTarget {
@@ -122,6 +117,7 @@ export function useFindHighlight(
       }
       if (target.toolCallId !== undefined && opening > 0 && !openToolCard(row, target.toolCallId)) {
         opening--;
+        schedule();
         return;
       }
       if (current === undefined && target.toolCallId === undefined && !asked) {

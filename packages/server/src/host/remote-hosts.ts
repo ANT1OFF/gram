@@ -202,6 +202,8 @@ export interface RemoteHostsShape {
   readonly putAway: (id: HostId) => boolean;
   /** The address provisioned hosts dial, when this Gram listens for them. */
   readonly provisionedOrigin: string | undefined;
+  /** Reads this server's epoch, which every host is told as it connects (`ConnectOptions.epoch`). */
+  readonly epochFrom: (read: () => number | undefined) => void;
   /**
    * The machines readied to stop with their disks kept, and what waits on one to be started
    * (`stop-marks.ts`). A machine that dials in is no longer stopped.
@@ -416,6 +418,7 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
         for (const end of ends ?? []) end();
       };
       let kept: string | null | undefined;
+      let readEpoch: (() => number | undefined) | undefined;
       const stillAdmitted = ({ machine, origin, generation }: AdmittedDial) => {
         const current = machines.get(machine.id);
         return (
@@ -475,6 +478,7 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
                 gone: Deferred.await(ended),
                 onEnded: (reason) => Effect.sync(() => lose(reason)),
                 ...(options.pingEveryMs === undefined ? {} : { pingEveryMs: options.pingEveryMs }),
+                epoch: readEpoch?.(),
                 onHello: (said) => {
                   hello = said;
                 },
@@ -717,6 +721,9 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
           readAccess = read;
           changed();
         },
+        epochFrom: (read) => {
+          readEpoch = read;
+        },
         provisionedOrigin: options.provisionedOrigin,
         closeProvisioned: () => {
           for (const machine of machines.list()) {
@@ -756,6 +763,7 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
             return removed;
           } finally {
             close(id);
+            changed();
           }
         },
         keepOrigin: (origin) => {

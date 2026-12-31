@@ -15,6 +15,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { EventHub } from "../events/event-hub.ts";
 import { AppActivity } from "../git/activity.ts";
+import { clonedTestStore } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { UsageLimitReadings } from "./limit-readings.ts";
@@ -43,7 +44,7 @@ const withPoller = <A, E>(
       UsageLimitPoller.layer.pipe(
         Layer.provideMerge(UsageLimitReadings.layer),
         Layer.provideMerge(EventHub.layer),
-        Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+        Layer.provideMerge(clonedTestStore),
         Layer.provide(Layer.succeed(AgentHosts)(AgentHosts.fromHosts(hosts))),
       ),
     ),
@@ -175,7 +176,7 @@ describe("subscription limit polling", () => {
           UsageLimitPoller.layer.pipe(
             Layer.provideMerge(UsageLimitReadings.layer),
             Layer.provideMerge(EventHub.layer),
-            Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+            Layer.provideMerge(clonedTestStore),
             Layer.provideMerge(AppActivity.layer),
             Layer.provide(
               Layer.succeed(AgentHosts)(
@@ -240,7 +241,7 @@ describe("subscription limit polling", () => {
           UsageLimitPoller.layer.pipe(
             Layer.provideMerge(UsageLimitReadings.layer),
             Layer.provideMerge(EventHub.layer),
-            Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+            Layer.provideMerge(clonedTestStore),
             Layer.provideMerge(AppActivity.layer),
             Layer.provide(
               Layer.succeed(AgentHosts)(
@@ -431,7 +432,7 @@ describe("subscription limit polling", () => {
             UsageLimitPoller.layer.pipe(
               Layer.provideMerge(UsageLimitReadings.layer),
               Layer.provideMerge(EventHub.layer),
-              Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+              Layer.provideMerge(clonedTestStore),
               Layer.provide(
                 Layer.succeed(AgentHosts)(
                   AgentHosts.fromHosts([
@@ -575,7 +576,7 @@ describe("subscription limit polling", () => {
             UsageLimitPoller.layer.pipe(
               Layer.provideMerge(UsageLimitReadings.layer),
               Layer.provideMerge(EventHub.layer),
-              Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+              Layer.provideMerge(clonedTestStore),
               Layer.provide(
                 Layer.succeed(AgentHosts)(
                   AgentHosts.fromHosts([

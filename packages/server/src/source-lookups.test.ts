@@ -15,9 +15,7 @@ const LOOKS_BESIDE_ITSELF =
 /** What finds a file or package from where the code is, and where the server's folder has it. */
 const LOOKUPS = {
   "agents/src/claude/environment.ts": "the SDK's own Claude Code, which the image leaves out",
-  "agents/src/copilot/runtime.ts": "node_modules/@microsoft",
   "git/src/proc-worker-client.ts": "proc-worker.js",
-  "server/src/agent-runtime/copilot-tree.ts": "node:sqlite",
   "server/src/embedding/outbox.ts": "node:sqlite",
   "server/src/gateway/owned-home.ts": "owned-walker.js",
   "server/src/host/child.ts": "gram-host.js",

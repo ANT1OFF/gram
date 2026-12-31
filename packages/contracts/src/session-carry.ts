@@ -1,7 +1,16 @@
 import * as Schema from "effect/Schema";
 import { CodexHome } from "./codex-home.ts";
 import { isLocalHost } from "./hosts.ts";
-import { HostId } from "./ids.ts";
+import { HostId, TurnId } from "./ids.ts";
+
+const MoveContinuation = Schema.Struct({
+  turnId: TurnId,
+  hostId: HostId,
+  at: Schema.Number,
+  saved: Schema.Boolean,
+  words: Schema.optionalKey(Schema.String),
+  background: Schema.optionalKey(Schema.Literal(true)),
+});
 
 /**
  * Carrying an agent's own session to another machine (docs/design/move-a-worker.md): the files
@@ -218,6 +227,12 @@ export const ThreadRelocated = Schema.Struct({
   ),
 });
 export type ThreadRelocated = typeof ThreadRelocated.Type;
+
+/** The last worker move and any interrupted turn waiting for dispatch on a replacement machine. */
+export const ThreadMoveFields = {
+  relocated: Schema.optionalKey(ThreadRelocated),
+  moveContinuation: Schema.optionalKey(MoveContinuation),
+};
 
 interface TrustedFolder {
   readonly path: string;

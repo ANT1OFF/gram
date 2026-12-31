@@ -142,7 +142,7 @@ test("Stop leaves a receipt at the turn's end, and Continue picks the turn up", 
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   const receipt = page.getByTestId("stop-receipt");
   await expect(receipt.getByTestId("stop-receipt-label")).toHaveText(
-    /^Stopped by you · \d\d:\d\d$/,
+    /^Stopped by you at \d\d:\d\d$/,
   );
   // The reply it stopped on stays above it, the receipt right under it, not by the composer.
   const said = page.getByText("I'll start by reading the test");

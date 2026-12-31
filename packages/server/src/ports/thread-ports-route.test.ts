@@ -70,6 +70,7 @@ interface World {
   readonly ownerOf?: OwnerOf;
   readonly host?: Partial<WorkerHost>;
   readonly lifetimeMs?: number;
+  readonly inUse?: (hostId: HostId) => Effect.Effect<void>;
 }
 
 /** The routes on a real server over `world`; `x-actor` names who asks. */
@@ -109,6 +110,7 @@ const serving = (world: World) =>
             : Effect.fail(new Error("offline")),
       } as never,
       ownerOf: () => world.ownerOf ?? (() => undefined),
+      inUse: world.inUse,
     });
     const app = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
@@ -473,6 +475,28 @@ describe("a connection to one of them", () => {
       socket.send(`took ${got.length}`);
       expect(yield* Effect.promise(() => closed)).toBe(1000);
       expect(sum(Buffer.concat(got.bytes))).toBe(sum(answer));
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("is use of the machine as the caller sends, not as it stays open or the port sends", () =>
+    Effect.gen(function* () {
+      const used: HostId[] = [];
+      const { port: at, sockets } = yield* portServer((socket) => {
+        socket.write("hello");
+        socket.on("data", () => socket.write("again"));
+      });
+      const { port } = yield* serving({
+        threads: [threadOn("one", MACHINE)],
+        open: () => [{ port: at, host: "localhost", command: "vite" }],
+        inUse: (hostId) => Effect.sync(() => void used.push(hostId)),
+      });
+      const { socket, got } = yield* dial(port, connectPath("one", at), asGrace);
+      yield* until(() => sockets.size === 1 && got.length === 5);
+      yield* Effect.sleep("50 millis");
+      expect(used).toEqual([]);
+      socket.send(Buffer.from("x"));
+      yield* until(() => got.length === 10);
+      expect(used).toEqual([MACHINE]);
     }).pipe(Effect.scoped),
   );
 

@@ -39,7 +39,7 @@ export function AutonomyField({
   const note = gateNote(value);
   return (
     <Field
-      label="Autonomy"
+      label="Pushes and merges"
       description="What may leave your machine without asking you."
       learnMore={
         <>
@@ -60,7 +60,7 @@ export function AutonomyField({
     >
       <div data-testid="autonomy" data-value={value} className="flex flex-col gap-2">
         <OptionGroup
-          label="Autonomy"
+          label="Pushes and merges"
           options={autonomyLevels(personMerges)}
           value={value}
           disabled={disabled}
@@ -77,15 +77,15 @@ export function AutonomyField({
           {confirming && (
             <div
               role="alertdialog"
-              aria-label="Turn on Full autonomy?"
+              aria-label="Allow pushes and merges without asking?"
               data-testid="autonomy-confirm"
               className="flex flex-col gap-2 rounded-md border border-warning/50 p-2.5 text-meta"
             >
               <p {...{ [LONG_COPY]: "consent" }} className="flex items-start gap-1.5">
                 <TriangleAlert aria-hidden className="mt-px size-icon-row shrink-0 text-warning" />
                 <span>
-                  <span className="font-medium">Turn on Full autonomy?</span> {full.description}{" "}
-                  {full.detail}
+                  <span className="font-medium">Allow pushes and merges without asking?</span>{" "}
+                  {full.description} {full.detail}
                 </span>
               </p>
               <div className="flex flex-wrap gap-2">
@@ -97,7 +97,7 @@ export function AutonomyField({
                     onChange("full");
                   }}
                 >
-                  Turn on Full
+                  Allow them
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
                   Keep {level.label}

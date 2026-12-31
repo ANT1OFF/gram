@@ -96,6 +96,8 @@ export const flightKey = (identity: string, name: string) => JSON.stringify([ide
 export interface SeatedInstead {
   /** The machine planned, whose provider had no room for the worker. */
   readonly refused: string;
+  /** Whether it took no one because it was being put to rest, rather than for room. */
+  readonly pausing?: true;
   readonly name: string;
   readonly placement: WorkerPlacement;
   /** Whether it joined a machine another spawn was bringing up, rather than starting one. */
@@ -216,8 +218,13 @@ export const PICKS_ARE_FOR_OWN =
  * What an orchestrator is told when the machine planned had no room for its worker (`refused`,
  * in its provider's words) and the new shared machine asked for it in its place failed too.
  */
-export const movedAndFailedWords = (planned: string, refused: string, failed: string): string =>
-  `${planned} had no memory room for this worker (${refused}), so a new shared machine was asked for it, and that failed too: ${failed}`;
+export const movedAndFailedWords = (
+  planned: string,
+  refused: string,
+  failed: string,
+  pausing = false,
+): string =>
+  `${planned} ${pausing ? "was being put to rest" : "had no memory room for this worker"} (${refused}), so a new shared machine was asked for it, and that failed too: ${failed}`;
 
 /**
  * The plan of a spawn whose request already made its worker, on `name`: nothing to bring up or

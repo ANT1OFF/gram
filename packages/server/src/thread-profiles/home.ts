@@ -29,10 +29,31 @@ export const modelOf = (profile: ThreadProfile): ModelRef => ({
     : { profileId: profile.model.gatewayProfile }),
 });
 
+const workerRoster = (
+  profile: ThreadProfile,
+): Pick<OrchestratorCharter, "workerModels" | "routeAtLimit"> => {
+  const own = modelOf(profile);
+  const others = (profile.workerModels ?? []).filter(
+    (each) => each.agent !== own.agent || each.model !== own.model,
+  );
+  if (others.length === 0) return { workerModels: [own] };
+  return {
+    workerModels: [
+      { ...own, default: true },
+      ...others.map(({ agent, model, effort }) => ({
+        agent,
+        model,
+        ...(effort === undefined ? {} : { variant: effort }),
+      })),
+    ],
+    routeAtLimit: true,
+  };
+};
+
 /**
  * The charter of the workspace `profile`'s orchestrator is started for: the profile's level, and
- * its model for the orchestrator and as the one model its workers run on, and the memory updates
- * it asks for. The rest is a new workspace's.
+ * its model for the orchestrator and as its workers' default, the other models it offers them, and
+ * the memory updates it asks for. The rest is a new workspace's.
  */
 export const homeCharter = (profile: ThreadProfile): OrchestratorCharter => {
   const after =
@@ -41,7 +62,7 @@ export const homeCharter = (profile: ThreadProfile): OrchestratorCharter => {
     ...DEFAULT_CHARTER,
     autonomy: profile.autonomy ?? "publish",
     orchestratorModel: modelOf(profile),
-    workerModels: [modelOf(profile)],
+    ...workerRoster(profile),
     ...(after === undefined ? {} : { automaticDreamThreshold: after }),
   };
 };
@@ -72,7 +93,8 @@ export interface HomeWorker {
   /** The profile's files and skills, laid in the worker's own folder. */
   readonly profile: ThreadProfile;
   /**
-   * What the worker keeps of the profile: its MCP server, level and source, and none of its
+   * What the worker keeps of the profile: its MCP server, level and source, the models it and the
+   * other workers may run, and none of its
    * charter, which is the orchestrator's, nor its way of answering the person, whom a worker
    * doesn't answer. The worker is told its work in its brief.
    */
@@ -99,6 +121,14 @@ export const readHomeProfile = (home: string): Effect.Effect<HomeWorker, Invalid
         message: `This workspace's profile can't be applied. ${decoded.problems.join(" ")}`,
       });
     const profile = decoded.profile;
-    const { replies: _, ...kept } = profileBindingOf(profile);
-    return { profile, binding: { ...kept, charter: "" } };
+    const { replies: _, models, ...kept } = profileBindingOf(profile);
+    const offered = (profile.workerModels ?? []).map((each) => each.model.toLowerCase());
+    return {
+      profile,
+      binding: {
+        ...kept,
+        ...(models === undefined ? {} : { models: [...new Set([...models, ...offered])] }),
+        charter: "",
+      },
+    };
   });

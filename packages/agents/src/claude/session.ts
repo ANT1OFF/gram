@@ -17,7 +17,6 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import {
   AgentUnavailable,
-  coveredBy,
   fastSelectionProblem,
   InterruptHung,
   MessageId,
@@ -35,10 +34,8 @@ import {
 } from "@gram/contracts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { randomUUID, type UUID } from "node:crypto";
 import { homedir } from "node:os";
-import { join } from "node:path";
 import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -62,7 +59,7 @@ import {
 } from "../child-process.ts";
 import type { AgentHost, AgentSession, ConnectorStatus, OpenSessionOptions } from "../host.ts";
 import { offSiteAddress } from "../browser-scope.ts";
-import { narrowsMcp, reportedLists, withoutSharedValues, type McpLists } from "../mcp-lists.ts";
+import { narrowsMcp, reportedLists, withoutSharedValues } from "../mcp-lists.ts";
 import { givenCarryValues, givenServers } from "./given-servers.ts";
 import { gateAsks, gateLevel } from "../outward.ts";
 import { outwardLogFor } from "../outward-log.ts";
@@ -74,10 +71,12 @@ import {
   APP_TOOL_ALLOWED,
   askFirst,
   GATE_CLOSED,
+  HELD_READ_ALLOWED,
   offSiteDenied,
   PEER_DENIED,
   SUBAGENT_DENIED,
 } from "./hook-verdicts.ts";
+import { asHeld, HELD_SETTINGS, heldEnv, holdSession } from "./held.ts";
 import { CANCELLED, CLOSED, withInterruptNote } from "./cut-off.ts";
 import {
   APP_TOOL_SERVER,
@@ -117,6 +116,13 @@ import { AsyncPushQueue } from "./input-queue.ts";
 import { advertisedRate } from "./cost-estimate.ts";
 import { identityFromInitialization, makeMapper } from "./mapper.ts";
 import { TaskOutputRead } from "./task-output.ts";
+import {
+  ALL_SETTING_SOURCES,
+  claudeSettingsDir,
+  mcpListSettings,
+  otherAllowlists,
+  widenedEntries,
+} from "./mcp-list-settings.ts";
 import { addTokens } from "./usage.ts";
 import { toAgentModel, userModelSwitch } from "./models.ts";
 import { addedPermissions, attachedDenySettings } from "./attached-deny.ts";
@@ -131,7 +137,7 @@ import {
 } from "./elicitation.ts";
 import { ClaudeSdk } from "./sdk.ts";
 import {
-  savedSessionCost,
+  resumedFrom,
   toSessionPreview,
   toSessionSummary,
   toSessionTranscript,
@@ -151,73 +157,6 @@ import * as Predicate from "effect/Predicate";
 /** Claude Code's ask tool, which holds the turn until the user answers (`noBlockingAsk`). */
 export const BLOCKING_ASK_TOOL = "AskUserQuestion";
 
-const mcpServerEntry = (entry: string): { serverName: string } | { serverUrl: string } =>
-  entry.includes("://") ? { serverUrl: entry } : { serverName: entry };
-
-/**
- * Claude Code's user settings folder for a session's environment: `CLAUDE_CONFIG_DIR`, else
- * `.claude` in the home it is given, `HOME` or, on Windows, where `os.homedir()` looks without one,
- * `USERPROFILE`; `undefined` with none, so nothing else is read.
- */
-export const claudeSettingsDir = (env: Readonly<Record<string, string | undefined>>) => {
-  const home = env["HOME"] || env["USERPROFILE"];
-  return env["CLAUDE_CONFIG_DIR"] || (home ? join(home, ".claude") : undefined);
-};
-
-/**
- * What another settings source adds to an allowlist, to be denied: Claude Code unions every
- * source's `allowedMcpServers`, so the user's settings or a repo's `.claude/settings.json` listing a
- * server widens Gram's list to it (measured on SDK 0.3.292: a repo's `beta` beside a flag list of `alpha` loaded both),
- * while `deniedMcpServers` wins over every allowlist. An entry `allowlist` already lets through
- * isn't a widening and stays; one by command or an unknown shape is denied as written.
- */
-export const widenedEntries = (
-  allowlist: ReadonlyArray<string>,
-  added: ReadonlyArray<unknown>,
-): ReadonlyArray<object> =>
-  added.flatMap((entry): ReadonlyArray<object> => {
-    if (typeof entry !== "object" || entry === null) return [];
-    const record = Predicate.isObject(entry) ? entry : {};
-    const as =
-      typeof record["serverName"] === "string"
-        ? record["serverName"]
-        : typeof record["serverUrl"] === "string"
-          ? record["serverUrl"]
-          : undefined;
-    return as !== undefined && coveredBy(allowlist, as) ? [] : [entry];
-  });
-
-const ALL_SETTING_SOURCES: ReadonlyArray<SettingSource> = ["user", "project", "local"];
-
-const decodeAllowedMcpServers = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({ allowedMcpServers: Schema.optionalKey(Schema.Array(Schema.Unknown)) }),
-  ),
-);
-
-const otherAllowlists = async (
-  cwd: string,
-  userDir: string | undefined,
-  sources: ReadonlyArray<SettingSource> | undefined,
-): Promise<ReadonlyArray<unknown>> => {
-  const files: ReadonlyArray<{ readonly source: SettingSource; readonly path: string }> = [
-    ...(userDir === undefined
-      ? []
-      : [{ source: "user" as const, path: join(userDir, "settings.json") }]),
-    { source: "project", path: join(cwd, ".claude", "settings.json") },
-    { source: "local", path: join(cwd, ".claude", "settings.local.json") },
-  ];
-  const found: Array<unknown> = [];
-  for (const { source, path } of files) {
-    if (sources !== undefined && !sources.includes(source)) continue;
-    const text = await readFile(path, "utf8").catch(() => undefined);
-    if (text === undefined) continue;
-    const listed = decodeAllowedMcpServers(text);
-    if (Option.isSome(listed)) found.push(...(listed.value.allowedMcpServers ?? []));
-  }
-  return found;
-};
-
 /**
  * Claude in Chrome for a session given the browser: `--chrome`, the only switch that turns it on
  * for a session the SDK starts (CLI 2.1.322; there is no Agent SDK option of its own). Every other
@@ -234,22 +173,6 @@ export const chromeArgs = (
   o.browser === true && o.confineWrites !== true && o.dreamFilesOnly !== true && !onGateway
     ? { chrome: null }
     : { "no-chrome": null };
-
-const mcpListSettings = (
-  o: McpLists,
-  widened: ReadonlyArray<object> = [],
-): {
-  allowedMcpServers?: Array<{ serverName: string } | { serverUrl: string }>;
-  deniedMcpServers?: Array<object>;
-} => {
-  const denied = [...(o.mcpDenylist ?? []).map(mcpServerEntry), ...widened];
-  return {
-    ...(o.mcpAllowlist === undefined
-      ? {}
-      : { allowedMcpServers: o.mcpAllowlist.map(mcpServerEntry) }),
-    ...(denied.length === 0 ? {} : { deniedMcpServers: denied }),
-  };
-};
 
 export const CLAUDE_CAPABILITIES: AgentCapabilities = {
   fork: true,
@@ -477,7 +400,7 @@ export const makeClaudeHost = (
       { allowSpawn: boolean; spawned: boolean; notStarted: boolean }
     >();
     const openSession = Effect.fnUntraced(function* (o: OpenSessionOptions) {
-      o = asReadOnly(o.dreamFilesOnly === true ? { ...o, confineWrites: true } : o);
+      o = asHeld(asReadOnly(o.dreamFilesOnly === true ? { ...o, confineWrites: true } : o));
       if (
         o.dreamFilesOnly === true &&
         o.audience === "dream" &&
@@ -491,11 +414,13 @@ export const makeClaudeHost = (
         });
       const prepared = yield* environment.prepare;
       const settingSources: ReadonlyArray<SettingSource> | undefined =
-        o.untrustedTree === true
-          ? (config.settingSources ?? ALL_SETTING_SOURCES).filter(
-              (source) => source !== "project" && source !== "local",
-            )
-          : config.settingSources;
+        o.commands === "none"
+          ? []
+          : o.untrustedTree === true
+            ? (config.settingSources ?? ALL_SETTING_SOURCES).filter(
+                (source) => source !== "project" && source !== "local",
+              )
+            : config.settingSources;
       const profileId = o.model?.profileId;
       const gateway =
         profileId === undefined
@@ -528,7 +453,9 @@ export const makeClaudeHost = (
               gatewayModelEnv(gateway.profile.models, o.model?.model),
             );
       const operator =
-        gateway === undefined && environment.keyAuth === true && o.dreamFilesOnly === true
+        gateway === undefined &&
+        environment.keyAuth === true &&
+        (o.dreamFilesOnly === true || o.commands === "none")
           ? environment.operatorSignIn
           : undefined;
       const noToolSearch = o.mcpNoneWithoutToolSearch === true && !toolSearchOn(childEnv);
@@ -536,7 +463,27 @@ export const makeClaudeHost = (
       const whole = gateway === undefined && o.confineWrites !== true && !narrowsMcp(lists);
       const seen = (detailed: boolean, connectors: ReadonlyArray<ConnectorStatus>) =>
         o.onConnectorsSeen?.({ detailed, whole, connectors });
-      const env = sessionEnv(childEnv, o, operator?.baseUrl);
+      const env =
+        o.commands === "none"
+          ? heldEnv(sessionEnv(childEnv, o, operator?.baseUrl))
+          : sessionEnv(childEnv, o, operator?.baseUrl);
+      const agentSessionId =
+        o.resumeId !== undefined && o.fork !== true ? o.resumeId : (o.sessionId ?? newId());
+      const held =
+        o.commands === "none"
+          ? yield* Effect.acquireRelease(
+              Effect.tryPromise({
+                try: () => holdSession(o, claudeSettingsDir(env), () => agentSessionId),
+                catch: (error) =>
+                  new AgentUnavailable({
+                    agent: "claude",
+                    reason: "startup-failed",
+                    message: `The thread's skills couldn't be readied: ${describeError(error)}`,
+                  }),
+              }),
+              (session) => Effect.promise(session.remove),
+            )
+          : undefined;
       const widened =
         o.confineWrites !== true && lists.mcpAllowlist !== undefined
           ? widenedEntries(
@@ -572,18 +519,15 @@ export const makeClaudeHost = (
       };
       const rates = learnedRates.get(profileId ?? "") ?? new Map<string, number>();
       learnedRates.set(profileId ?? "", rates);
-      const readTranscript = sdk.importSessionToStore;
-      const resumeId = o.resumeId;
-      const carriedCost =
-        resumeId === undefined || readTranscript === undefined || !restoresSessionCost(runningCli)
-          ? 0
-          : yield* Effect.tryPromise(() => savedSessionCost(readTranscript, resumeId, o.cwd)).pipe(
-              Effect.orElseSucceed(() => 0),
-            );
+      const saved = yield* resumedFrom(
+        sdk.importSessionToStore,
+        o,
+        restoresSessionCost(runningCli),
+      );
       const mapper = makeMapper({
         newMessageId: () => MessageId.make(newId()),
         rates,
-        carriedCost,
+        carriedCost: saved.cost,
       });
       let lapsed = NO_LAPSED_CONNECTORS;
       let everConnected: ReadonlySet<string> = new Set();
@@ -748,6 +692,11 @@ export const makeClaudeHost = (
           toolGate.finished(toolUseId ?? hookInput.tool_use_id);
           return deniedCall(READ_ONLY_REFUSAL);
         }
+        const beyond = held?.refusal(hookInput.tool_name, hookInput.tool_input);
+        if (beyond !== undefined) {
+          toolGate.finished(toolUseId ?? hookInput.tool_use_id);
+          return deniedCall(beyond);
+        }
         if (limitedSites !== undefined && hookInput.tool_name.startsWith(CHROME_TOOL_PREFIX)) {
           const address = offSiteAddress(hookInput.tool_input, limitedSites);
           if (address !== undefined) {
@@ -762,6 +711,7 @@ export const makeClaudeHost = (
           return askFirst(BROWSER_GATE_REASON);
         }
         if (asksAboutConnector(hookInput.tool_name)) return askFirst(CONNECTOR_GATE_REASON);
+        if (held?.reads(hookInput.tool_name) === true) return HELD_READ_ALLOWED;
         return {};
       };
       const gated =
@@ -772,6 +722,7 @@ export const makeClaudeHost = (
         appServer !== undefined ||
         o.dreamFilesOnly === true ||
         o.readOnly === true ||
+        held !== undefined ||
         o.gateConnectors === true;
       const toolEnded: HookCallbackMatcher["hooks"][number] = async (hookInput, toolUseId) => {
         if (
@@ -795,6 +746,8 @@ export const makeClaudeHost = (
               message: "Dream may use only its bounded file bridge",
             });
           if (o.readOnly === true) return resolve({ behavior: "deny", message: READ_ONLY_REFUSAL });
+          const beyond = held?.refusal(toolName, toolInput);
+          if (beyond !== undefined) return resolve({ behavior: "deny", message: beyond });
           if (closed) return resolve(CLOSED);
           const request = toPendingRequest(
             toolName,
@@ -851,8 +804,6 @@ export const makeClaudeHost = (
           emit({ type: "status", status: "awaitingApproval" });
         });
 
-      const agentSessionId =
-        o.resumeId !== undefined && o.fork !== true ? o.resumeId : (o.sessionId ?? newId());
       let processId: number | undefined;
       let ownedChild: ChildProcess | undefined;
       let acceptSwitchStartup: (() => void) | undefined;
@@ -965,6 +916,14 @@ export const makeClaudeHost = (
           : { additionalDirectories: [...o.additionalDirectories] }),
         ...(o.dreamFilesOnly === true ? { tools: [] } : {}),
         ...(o.readOnly === true ? { tools: [...READ_ONLY_TOOLS] } : {}),
+        ...(held === undefined
+          ? {}
+          : {
+              tools: held.tools.filter((tool) => !disallowedTools.includes(tool)),
+              skills: [...held.skills],
+              plugins: [{ type: "local" as const, path: held.stage, skipMcpDiscovery: true }],
+              strictMcpConfig: true,
+            }),
         ...(disallowedTools.length === 0 ? {} : { disallowedTools }),
         ...(o.confineWrites === true ? { strictMcpConfig: CONFINED_MCP.strictMcpConfig } : {}),
         settings: {
@@ -974,6 +933,7 @@ export const makeClaudeHost = (
           ...(operator === undefined ? {} : { apiKeyHelper: operator.apiKeyHelper }),
           ...(speed === undefined ? {} : { fastMode: speed === "fast" }),
           ...denied,
+          ...(held === undefined ? {} : HELD_SETTINGS),
           ...REFUSE_PEER_MESSAGES,
         },
         systemPrompt: {
@@ -1027,7 +987,7 @@ export const makeClaudeHost = (
           return new AgentUnavailable({
             agent: "claude",
             reason:
-              o.resumeId !== undefined && /No conversation found/i.test(detail)
+              o.resumeId !== undefined && /No (?:conversation|message) found/i.test(detail)
                 ? "session-not-found"
                 : "startup-failed",
             message:
@@ -1059,7 +1019,11 @@ export const makeClaudeHost = (
         agentSessionId,
         model: o.model?.model ?? "default",
       });
-      mapper.setCommands(init.commands);
+      mapper.setCommands(
+        held === undefined
+          ? init.commands
+          : init.commands.filter((command) => held.takes(command.name)),
+      );
       const advertise = (picked: string): void =>
         mapper.setAdvertisedRate(
           advertisedRate(init.models.find((m) => m.value === picked)?.description),
@@ -1415,7 +1379,8 @@ export const makeClaudeHost = (
           ),
         ),
         processId: Effect.sync(() => processId),
-        send: (message, sendOptions) => {
+        send: (raw, sendOptions) => {
+          const message = held === undefined ? raw : held.said(raw);
           const messageId = sendOptions?.messageId;
           if (messageId !== undefined && !isUuid(messageId)) {
             return Effect.die(new Error(`send: messageId must be a UUID, got "${messageId}"`));
@@ -1431,8 +1396,9 @@ export const makeClaudeHost = (
             );
           });
         },
-        steer: (message, steerOptions) =>
+        steer: (raw, steerOptions) =>
           Effect.sync(() => {
+            const message = held === undefined ? raw : held.said(raw);
             turnStarts();
             if (steerOptions?.interrupt === true) {
               interrupts++;
@@ -1507,6 +1473,7 @@ export const makeClaudeHost = (
             p.settle(resolution.result);
           }),
         setMode,
+        ...(saved.behind ? { behind: true as const } : {}),
         needsReopenFor: (model) =>
           gateway !== undefined &&
           (inEuZone(model) !== inEuZone(o.model?.model) ||
@@ -1571,12 +1538,14 @@ export const makeClaudeHost = (
           ...(o.confineWrites === true ? { allowlist: [] } : reportedLists(lists)),
         },
         addDirectories: (paths) =>
-          Effect.tryPromise(async () =>
-            q.applyFlagSettings({ permissions: await addedPermissions(o.cwd, paths) }),
-          ).pipe(
-            Effect.as(true),
-            Effect.orElseSucceed(() => false),
-          ),
+          held === undefined
+            ? Effect.tryPromise(async () =>
+                q.applyFlagSettings({ permissions: await addedPermissions(o.cwd, paths) }),
+              ).pipe(
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
+              )
+            : Effect.succeed(false),
       };
       return session;
     });

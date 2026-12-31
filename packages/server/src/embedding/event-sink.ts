@@ -1,19 +1,17 @@
-import { errorDetailData, threadData } from "./thread-data.ts";
+import { statusData, threadData } from "./thread-data.ts";
 import {
-  approvalSubject,
   embeddingOn,
   type FeatureCard,
   type MemoryQuestion,
   type OrchestrationPause,
-  type PendingRequest,
   type RequestId,
   type ServerEvent,
   type Thread,
-  ThreadId,
+  type ThreadId,
   type WorkerQuestion,
   type WorkspaceId,
 } from "@gram/contracts";
-import type { SinkEventType } from "@gram/contracts/server";
+import { SINK_MESSAGE_EVENT_MAX_BYTES, type SinkEventType } from "@gram/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -24,15 +22,24 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import { ENDPOINT_UNUSABLE, type EndpointConfig, ServerConfig } from "../config.ts";
 import { EventHub, isOwnEvent, type OwnEvent } from "../events/event-hub.ts";
-import { type StoredMessage, ThreadStore } from "../persistence/thread-store.ts";
-import { askContent, deviceContent } from "./ask-content.ts";
+import {
+  type StoredMessage,
+  type StoredMessageSelect,
+  ThreadStore,
+} from "../persistence/thread-store.ts";
+import { KeptBeside } from "../persistence/kept-beside-port.ts";
+import { askContent, askTitle, deviceContent } from "./ask-content.ts";
+import {
+  DESCRIPTIONS_TAKEN,
+  type DescriptionsTaken,
+  makeDescriptionsTaken,
+} from "./descriptions-taken.ts";
+import { MESSAGES_PAGE, sendStoredMessages } from "./message-backfill.ts";
+import { KeptState } from "../persistence/kept-store.ts";
 import { messageEvent } from "./message-event.ts";
-import { backfillPage } from "./backfill-page.ts";
 import { featureCardEvent } from "./feature-card-event.ts";
 import {
   isUsersQuestion,
@@ -41,7 +48,13 @@ import {
   workerQuestionHow,
 } from "./worker-question-asks.ts";
 import { makeForgottenThreads } from "./forgotten-threads.ts";
-import { openOutbox, type Outbox, type SinkEventInput } from "./outbox.ts";
+import {
+  eventSinkFile,
+  openOutbox,
+  type Outbox,
+  type OutboxOptions,
+  type SinkEventInput,
+} from "./outbox.ts";
 import type { AnswerNote, AskNote, CutTurn } from "./sink-notes.ts";
 import {
   isOrchestratorAsk,
@@ -53,7 +66,9 @@ import { cacheExpiresAtOf } from "../orchestration/idle-compact.ts";
 import { memoryHere } from "./memory-store.ts";
 import type { OpenAsk } from "./open-asks.ts";
 import { makeWaitAsks, type SinkWaits, type WaitAskRecord } from "./wait-ask-tracker.ts";
+import { makeBackgroundCounts, makeQueueCounts, type QueuedCounts } from "./queue-counts.ts";
 import { sendOutbox, type SinkSend } from "./sink-sender.ts";
+import { makeSentMessages } from "./sent-messages.ts";
 import { storeSinkReaders } from "./sink-readers.ts";
 
 /** An event as server code records it: the sink adds when, and the outbox its number. */
@@ -63,7 +78,7 @@ const ANSWER_NOTES_KEPT = 1000;
 
 export type { AnswerNote, AskNote, CutTurn };
 
-export interface EventSinkShape {
+export interface EventSinkShape extends DescriptionsTaken {
   /** Records one event, if the sink is on. Never fails: a sink that can't write logs it. */
   record(event: SinkRecord): Effect.Effect<void>;
   /**
@@ -147,8 +162,12 @@ export interface EventSinkOptions {
   readonly on: Effect.Effect<boolean>;
   /** Every open thread, for `sink.started`. */
   readonly threads: Effect.Effect<ReadonlyArray<Thread>>;
+  /** Messages waiting per thread, for `sink.started`; absent, it says nothing of queues. */
+  readonly queued?: QueuedCounts;
   /** The cards open now, for a `sink.started` that isn't the server's start. */
   readonly openAsks?: Effect.Effect<ReadonlyArray<OpenAsk>>;
+  /** Those of them that outlive the restart the server is starting from. */
+  readonly keptAsks?: Effect.Effect<ReadonlyArray<OpenAsk>>;
   /**
    * A workspace's worker questions, or every workspace's without one, for the asks of those that
    * wait on the user (`worker-question-asks.ts`). Absent, none is sent.
@@ -176,8 +195,12 @@ export interface EventSinkOptions {
    */
   readonly messages?: (
     threadId: ThreadId,
-    select: { readonly messageId: string } | { readonly afterSeq: number; readonly limit: number },
+    select: StoredMessageSelect,
   ) => Effect.Effect<ReadonlyArray<StoredMessage>>;
+  /** The most one `message` event is; `SINK_MESSAGE_EVENT_MAX_BYTES` when absent. */
+  readonly messageMaxBytes?: number;
+  /** The state is in a store elsewhere, which has every message whole (`KeptState`). */
+  readonly messagesKept?: boolean;
   readonly batchSize?: number;
   /** With `messages`: the bytes of events one batch carries before it takes no more. */
   readonly batchBytes?: number;
@@ -190,6 +213,8 @@ export interface EventSinkOptions {
   readonly maxUnsent?: number;
   /** How many confirmed events the outbox keeps (`OUTBOX_KEEPS_CONFIRMED`). */
   readonly keepsConfirmed?: number;
+  /** Told of the outbox's rows as they change, where they are kept elsewhere. */
+  readonly changed?: OutboxOptions["changed"];
   /** With `messages`: the wait between two pages of the backfill. */
   readonly backfillPause?: Duration.Duration;
 }
@@ -209,8 +234,6 @@ export const SINK_BATCH_BYTES = 1024 * 1024;
 
 const noneStreaming = (): ReadonlySet<string> => new Set();
 
-const MESSAGES_PAGE = 50;
-
 /**
  * The backfill's pace: one page of a thread's stored messages (`MESSAGES_PAGE` of them, or one
  * batch's bytes if that is fewer) each time this has passed and the receiver holds everything
@@ -218,19 +241,7 @@ const MESSAGES_PAGE = 50;
  */
 export const SINK_BACKFILL_PAUSE = Duration.millis(500);
 
-const SENT_MESSAGES_KEPT = 5000;
-
-const askTitle = (request: PendingRequest): string => {
-  if (request.kind === "approval") {
-    return `${request.displayName}: ${approvalSubject(request)}`.slice(0, 300);
-  }
-  if (request.kind === "question") return request.questions[0]?.question ?? "Question";
-  return "Plan";
-};
-
 const CONFIRMED_LOOK = Duration.millis(50);
-
-const IDLE_STATUSES: ReadonlySet<string> = new Set(["idle", "cold"]);
 
 /** The detail of the `error` a cut turn that nothing carries on leaves its thread in. */
 export const LEFT_CUT_DETAIL =
@@ -255,13 +266,21 @@ export const makeEventSink = (
     const maxUnsent = options.maxUnsent ?? SINK_MAX_UNSENT;
     const batchBytes = options.batchBytes ?? SINK_BATCH_BYTES;
     const backfillPause = options.backfillPause ?? SINK_BACKFILL_PAUSE;
+    const messageMaxBytes = options.messageMaxBytes ?? SINK_MESSAGE_EVENT_MAX_BYTES;
     const outbox: Outbox = yield* Effect.acquireRelease(
-      Effect.sync(() => openOutbox(options.file, options.keepsConfirmed)),
+      Effect.sync(() =>
+        openOutbox(options.file, {
+          keepsConfirmed: options.keepsConfirmed,
+          changed: options.changed,
+        }),
+      ),
       (opened) => Effect.sync(() => opened.close()),
     );
     const wake = yield* Queue.sliding<true>(1);
     const workspaces = new Map<string, string>();
     const models = new Map<string, string>();
+    const queues = makeQueueCounts(options.queued);
+    const background = makeBackgroundCounts();
     const pauses = new Map<string, string>();
     const pausedThreads = new Map<WorkspaceId, string>();
     const pausedOf = (threadId: string): Record<string, unknown> => {
@@ -277,6 +296,7 @@ export const makeEventSink = (
       const person = creators.get(threadId);
       return person === undefined ? {} : { createdBy: person };
     };
+    const { answered, onDescriptionsTaken } = makeDescriptionsTaken();
     let booting = true;
     let refreshCards: ((workspaceId: WorkspaceId) => Effect.Effect<void>) | undefined;
     let streaming: (threadId: ThreadId) => ReadonlySet<string> = noneStreaming;
@@ -527,7 +547,8 @@ export const makeEventSink = (
         if (thread.workspaceId !== undefined) workspaces.set(thread.id, thread.workspaceId);
         models.set(thread.id, thread.model.model);
       }
-      const openAsks = booting ? [] : yield* options.openAsks ?? Effect.succeed([]);
+      const waiting = yield* queues.opening;
+      const openAsks = yield* (booting ? options.keptAsks : options.openAsks) ?? Effect.succeed([]);
       return {
         type: "sink.started",
         actor: { kind: "system" },
@@ -537,6 +558,8 @@ export const makeEventSink = (
             ...threadData(thread),
             ...createdBy(thread.id),
             ...pausedOf(thread.id),
+            ...waiting(thread.id),
+            ...background.opening(thread.id),
             ...(thread.workspaceId === undefined ? {} : { workspaceId: thread.workspaceId }),
           })),
           openAsks,
@@ -591,9 +614,7 @@ export const makeEventSink = (
 
     const eventsOf = (event: ServerEvent): ReadonlyArray<SinkRecord> => {
       if (event.type === "thread.removed") {
-        for (const key of sentMessages.keys()) {
-          if (key.startsWith(`${event.threadId} `)) sentMessages.delete(key);
-        }
+        sentMessages.forgetThread(event.threadId);
         if (backfilling) removed.add(event.threadId);
       }
       switch (event.type) {
@@ -615,6 +636,8 @@ export const makeEventSink = (
           const where = scoped(event.threadId);
           workspaces.delete(event.threadId);
           models.delete(event.threadId);
+          queues.removed(event.threadId);
+          background.removed(event.threadId);
           if (creators.delete(event.threadId)) {
             try {
               outbox.setCreator(event.threadId, undefined);
@@ -623,18 +646,13 @@ export const makeEventSink = (
           return [...withdrawn, { type: "thread.removed", ...where, data: { id: event.threadId } }];
         }
         case "thread.status":
-          return [
-            {
-              type: "thread.status",
-              ...scoped(event.threadId),
-              data: {
-                id: event.threadId,
-                status: event.status,
-                idle: IDLE_STATUSES.has(event.status),
-                ...errorDetailData(event.status, event.detail),
-              },
-            },
-          ];
+          if (event.status === "ended" || event.status === "cold" || event.status === "error")
+            background.removed(event.threadId);
+          return [{ type: "thread.status", ...scoped(event.threadId), data: statusData(event) }];
+        case "thread.queue":
+          return queues.changed(event, scoped(event.threadId));
+        case "thread.background":
+          return background.changed(event, scoped(event.threadId));
         case "thread.request": {
           const { request } = event;
           const note = askNotes.get(noteKey(request.id, event.threadId));
@@ -649,7 +667,8 @@ export const makeEventSink = (
                 title: note?.title ?? askTitle(request),
                 ...(request.kind === "approval" ? { toolName: request.toolName } : {}),
                 ...askContent(request),
-                ...(note === undefined ? {} : { decisionId: note.decisionId }),
+                ...note?.withheld,
+                ...(note?.decisionId === undefined ? {} : { decisionId: note.decisionId }),
                 ...(note?.assignees === undefined ? {} : { assignees: note.assignees }),
                 ...deviceContent(request),
               },
@@ -712,26 +731,16 @@ export const makeEventSink = (
 
     let backfilling = false;
     const removed = new Set<string>();
-    const sentMessages = new Map<string, string>();
-    const owed = (threadId: ThreadId, stored: StoredMessage, again: boolean): boolean => {
-      const key = `${threadId} ${stored.message.id}`;
-      const held = createHash("sha256")
-        .update(JSON.stringify([stored.role, stored.turnId ?? null, stored.message]))
-        .digest("base64");
-      if (!again && sentMessages.get(key) === held) return false;
-      sentMessages.delete(key);
-      sentMessages.set(key, held);
-      if (sentMessages.size > SENT_MESSAGES_KEPT) {
-        sentMessages.delete(sentMessages.keys().next().value!);
-      }
-      return true;
-    };
+    const sentMessages = makeSentMessages();
     const messageRecord = (
       threadId: ThreadId,
       stored: StoredMessage,
       now: number,
       again: boolean,
-    ) => (owed(threadId, stored, again) ? [messageEvent(scoped(threadId), stored, now)] : []);
+    ) =>
+      sentMessages.owed(threadId, stored, again)
+        ? [messageEvent(scoped(threadId), stored, now, messageMaxBytes, options.messagesKept)]
+        : [];
 
     const recordMessages = (
       event: Extract<OwnEvent, { type: "message.settled" | "messages.replaced" }>,
@@ -773,6 +782,10 @@ export const makeEventSink = (
       }
     }).pipe(Effect.forkScoped);
 
+    if (outbox.cutOff && options.messages !== undefined) {
+      const threads = yield* options.threads;
+      yield* Effect.sync(() => outbox.queueRecent(threads));
+    }
     yield* isOn;
     booting = false;
 
@@ -780,7 +793,12 @@ export const makeEventSink = (
       yield* options.events.pipe(
         Stream.runForEach((event) =>
           Effect.gen(function* () {
-            if (!(yield* isOn)) return;
+            if (!(yield* isOn)) {
+              if (event.type === "thread.background" || event.type === "thread.status")
+                eventsOf(event);
+              if (event.type === "thread.removed") background.removed(event.threadId);
+              return;
+            }
             if (isOwnEvent(event)) {
               if (event.type === "sideChat.used") {
                 const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } =
@@ -803,6 +821,12 @@ export const makeEventSink = (
                   },
                 ]);
               }
+              if (event.type === "messages.removed")
+                return yield* write(
+                  options.messages === undefined
+                    ? []
+                    : sentMessages.removed(scoped(event.threadId), event.ids),
+                );
               if (event.type !== "turn.leftCut") return yield* recordMessages(event);
               return yield* write(
                 eventsOf({
@@ -831,7 +855,7 @@ export const makeEventSink = (
             ),
           ),
         ),
-        Effect.forkScoped,
+        Effect.forkScoped({ startImmediately: true }),
       );
     }
 
@@ -840,6 +864,7 @@ export const makeEventSink = (
       endpoint: options.endpoint,
       isOn,
       wake,
+      answered,
       newSource: newSource("all"),
       batchSize,
       batchBytes:
@@ -852,65 +877,33 @@ export const makeEventSink = (
 
     const read = options.messages;
     if (read !== undefined) {
-      const step = Effect.gen(function* () {
-        if (!(yield* isOn)) return "wait" as const;
-        if (!outbox.backfillPlanned()) {
-          const threads = yield* options.threads;
-          outbox.planBackfill(
+      yield* sendStoredMessages({
+        outbox,
+        read,
+        isOn,
+        messageMaxBytes,
+        messagesKept: options.messagesKept,
+        batchBytes,
+        threadIds: options.threads.pipe(
+          Effect.map((threads) =>
             threads
               .filter((thread) => models.has(thread.id))
               .toSorted((a, b) => a.createdAt - b.createdAt)
               .map((thread) => thread.id),
-          );
-        }
-        const next = outbox.backfillNext();
-        backfilling = next !== undefined;
-        if (next === undefined) {
-          removed.clear();
-          return "done" as const;
-        }
-        if (outbox.last() > outbox.confirmed()) return "wait" as const;
-        const threadId = ThreadId.make(next.threadId);
-        const streamingBefore = streaming(threadId);
-        const page = yield* read(threadId, { afterSeq: next.afterSeq, limit: MESSAGES_PAGE });
-        const now = yield* Clock.currentTimeMillis;
-        yield* Effect.sync(() => {
-          if (removed.has(threadId) || forgotten.has(threadId))
-            return outbox.appendBackfill(threadId, [], "done");
-          const streamingNow = streaming(threadId);
-          const taken = backfillPage(
-            { page, afterSeq: next.afterSeq, limit: MESSAGES_PAGE },
-            {
-              streaming: (id) => streamingBefore.has(id) || streamingNow.has(id),
-              event: (stored) => messageEvent(scoped(threadId), stored, now),
-              batchBytes,
-              owed: (stored) => owed(threadId, stored, false),
-            },
-          );
-          outbox.appendBackfill(
-            threadId,
-            taken.events.map((event) => ({ ...event, at: now })),
-            taken.afterSeq,
-          );
-        });
-        yield* Queue.offer(wake, true);
-        return "wait" as const;
-      });
-      yield* Effect.gen(function* () {
-        while (true) {
-          const outcome = yield* step.pipe(
-            Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause)
-                ? Effect.failCause(cause)
-                : Effect.logError("event sink: stored messages could not be sent", cause).pipe(
-                    Effect.as("failed" as const),
-                  ),
-            ),
-          );
-          yield* Effect.sleep(
-            outcome === "done" ? recheck : outcome === "failed" ? retryMax : backfillPause,
-          );
-        }
+          ),
+        ),
+        scoped,
+        streaming: (threadId) => streaming(threadId),
+        gone: (threadId) => removed.has(threadId) || forgotten.has(threadId),
+        owed: (threadId, stored) => sentMessages.owed(threadId, stored, false),
+        going: (more) => {
+          backfilling = more;
+          if (!more) removed.clear();
+        },
+        recorded: Queue.offer(wake, true),
+        pause: backfillPause,
+        recheck,
+        retry: retryMax,
       }).pipe(Effect.forkScoped);
     }
 
@@ -976,6 +969,7 @@ export const makeEventSink = (
         Effect.sync(() => {
           streaming = ofThread;
         }),
+      onDescriptionsTaken,
     };
   });
 
@@ -984,15 +978,14 @@ export const recorded = (event: ServerEvent): boolean =>
   event.type === "thread.upsert" ||
   event.type === "thread.removed" ||
   event.type === "thread.status" ||
+  event.type === "thread.queue" ||
+  event.type === "thread.background" ||
   event.type === "thread.request" ||
   event.type === "thread.requestResolved" ||
   event.type === "thread.usage" ||
   event.type === "thread.waits" ||
   event.type === "orchestration.changed" ||
   event.type === "memory.changed";
-
-/** The file the sink's outbox is kept in, beside the server's database. */
-export const eventSinkFile = (dataDir: string): string => join(dataDir, "event-sink.db");
 
 export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
   "@gram/server/EventSink",
@@ -1008,6 +1001,7 @@ export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
     featureCards: () => Effect.void,
     setFeatureCardRefresh: () => Effect.void,
     setStreaming: () => Effect.void,
+    ...DESCRIPTIONS_TAKEN,
   };
 
   /** From the server's config and settings; `off` with no endpoint configured. */
@@ -1031,6 +1025,7 @@ export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
         return yield* makeEventSink({
           endpoint: config.eventSink,
           file: inMemory ? ":memory:" : eventSinkFile(config.dataDir),
+          changed: yield* KeptBeside,
           on: store.getSettings.pipe(Effect.map(embeddingOn)),
           threads: store.listThreads,
           ...storeSinkReaders(store, memory),
@@ -1044,6 +1039,11 @@ export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
             "event sink",
           ),
           ...(config.eventSinkMessages === true ? { messages: store.storedMessages } : {}),
+          ...((yield* KeptState) !== undefined
+            ? { messagesKept: true }
+            : config.eventSinkMessageMaxBytes === undefined
+              ? {}
+              : { messageMaxBytes: config.eventSinkMessageMaxBytes }),
         });
       }),
     );

@@ -99,7 +99,7 @@ describe("Antigravity permissions", () => {
     expect(autoAnswer("auto", "all", list, ROOTS, APP)).toBe("allow");
   });
 
-  it("passes edits inside the thread's folders in Accept edits, and shows the rest", () => {
+  it("passes edits inside the thread's folders in Allow edits, and shows the rest", () => {
     expect(autoAnswer("acceptEdits", undefined, edit(join(tmpdir(), "a.ts")), ROOTS, APP)).toBe(
       "allow",
     );

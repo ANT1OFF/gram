@@ -13,6 +13,8 @@ export const UNLISTED_SECONDS = 3;
  */
 export const FILE_SECONDS = {
   "packages/server/src/host/worker-move-local.acceptance.test.ts": 79,
+  // 45–56 seconds in eleven runs on 29 December. Keep the full two-way split balanced too.
+  "packages/server/src/shared/shared-copy.test.ts": 78,
   "packages/server/src/runtime/machine-restart.test.ts": 71,
   "packages/server/src/orchestration/tools.test.ts": 66,
   "packages/server/src/git/local-checks.test.ts": 61,
@@ -74,7 +76,6 @@ export const FILE_SECONDS = {
   "packages/server/src/orchestration/owned-workers.test.ts": 21,
   "packages/server/src/orchestration/dreams-service-adoption.test.ts": 20,
   "packages/server/src/orchestration/workspace-pause.test.ts": 20,
-  "packages/server/src/agent-runtime/copilot-instances.test.ts": 19,
   "packages/server/src/app-tools/read-tools.test.ts": 19,
   "packages/server/src/device/any-thread.test.ts": 19,
   "packages/server/src/orchestration/dreams-service-merges.test.ts": 19,

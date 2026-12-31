@@ -11,6 +11,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
+import { clonedTestStore } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { SqlClient } from "../platform/unstable.ts";
 import { usageHandlers } from "./handler.ts";
@@ -27,7 +28,7 @@ const NOW = Date.parse("2026-10-12T12:00:00Z"),
   DAY = 86_400_000;
 const messageParts = (text: string) => JSON.stringify([{ type: "text", text }]);
 const withStore = <A, E>(effect: Effect.Effect<A, E, ThreadStore | SqlClient.SqlClient>) =>
-  effect.pipe(Effect.provide(ThreadStore.layerSqlite(":memory:").pipe(Layer.orDie)));
+  effect.pipe(Effect.provide(clonedTestStore.pipe(Layer.orDie)));
 const setup = Effect.gen(function* () {
   yield* TestClock.setTime(NOW);
   const store = yield* ThreadStore;

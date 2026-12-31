@@ -310,11 +310,13 @@ export const handoffLabel = (
  * and ", without saving first" after a hard cut.
  */
 export const freshOnDividerLabel = (
-  handoff: Pick<Handoff, "unsaved" | "unsavedBecause" | "at">,
+  handoff: Pick<Handoff, "unsaved" | "unsavedBecause" | "at" | "backup">,
   agentName: string,
   modelName: string,
 ): string =>
-  `Fresh session on ${agentName} · ${modelName} · ${formatClockTime(handoff.at)}${unsavedWords(handoff)}`;
+  handoff.backup === undefined
+    ? `Fresh session on ${agentName} · ${modelName} · ${formatClockTime(handoff.at)}${unsavedWords(handoff)}`
+    : `Moved to its backup, ${agentName} · ${modelName} · ${formatClockTime(handoff.at)} · ${handoff.backup === "limit" ? "out of usage before" : "provider not answering before"}`;
 
 /**
  * A worker-authored URL when it is safe to make a link of: `https` only, so a `javascript:` or

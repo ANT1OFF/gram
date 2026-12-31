@@ -8,6 +8,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { RoutedFor } from "../host/ownership.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -19,6 +20,7 @@ import { discoverDefaultModel } from "../runtime/default-model.ts";
 import { resolveSessionModelHere, slotHereNow } from "../runtime/model-slots.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { answer, EmbedInbound, refusal } from "./inbound.ts";
+import { ObjectStore } from "./object-store.ts";
 import { ActingPerson } from "./person.ts";
 import { makeStartParts, remotesOf, START_KEY, uuidOfStart } from "./start-parts.ts";
 import { attachmentsDir } from "../attachments/attachments.ts";
@@ -45,7 +47,7 @@ export const THREAD_START_MODES: ReadonlyArray<PermissionMode> = [
   "auto",
   "bypassPermissions",
 ];
-const isStartMode = (mode: unknown): mode is PermissionMode =>
+export const isStartMode = (mode: unknown): mode is PermissionMode =>
   THREAD_START_MODES.some((each) => each === mode);
 
 /**
@@ -70,6 +72,7 @@ export const ThreadStartsInboundLive = Layer.effectDiscard(
     const creator = makeThreadCreator({ store, checkouts, runtimes });
     const hosts = yield* AgentHosts;
     const config = yield* ServerConfig;
+    const objects = yield* ObjectStore;
     const { projectsOf, joinedOrOutlivingItsCaller } = yield* makeStartParts;
 
     yield* inbound.route(
@@ -88,12 +91,14 @@ export const ThreadStartsInboundLive = Layer.effectDiscard(
           const title = body?.["title"];
           if (title !== undefined && (typeof title !== "string" || title.trim() === ""))
             return refusal(400, "`title` is the thread's name");
-          const branchAsked = body?.["branch"];
+          const named = body?.["branch"];
+          const existing = Predicate.isObject(named);
+          const branchAsked = existing ? named["existing"] : named;
           if (
-            branchAsked !== undefined &&
+            (branchAsked !== undefined || existing) &&
             (typeof branchAsked !== "string" || !BRANCH.test(branchAsked))
           )
-            return refusal(400, "`branch` is a branch name");
+            return refusal(400, "`branch` is a branch name, or `{ existing }` with one");
           const modelAsked = body?.["model"];
           const model = modelAsked === undefined ? undefined : decodeModel(modelAsked);
           if (model !== undefined && Option.isNone(model))
@@ -126,12 +131,22 @@ export const ThreadStartsInboundLive = Layer.effectDiscard(
               });
             const [own, ...others] = yield* projectsOf(remotes);
             const branch = branchAsked ?? `thread/${id.slice(0, 8)}`;
-            const request: CheckoutRequest = { kind: "newWorktree", branch };
+            const base = existing ? `origin/${branch}` : undefined;
+            const request: CheckoutRequest = {
+              kind: "newWorktree",
+              branch,
+              ...(base === undefined ? {} : { base, fromOrigin: true }),
+            };
             const place = yield* prepareWithOthers(
               { prepare: creator.prepare, discard: checkouts.discard },
               request,
               own.root,
               others.map((other) => other.root),
+            );
+            const discard = Effect.forEach(
+              [place.checkout, ...place.extraCheckouts],
+              checkouts.discard,
+              { discard: true },
             );
             const create = runtimes.create({
               id,
@@ -152,15 +167,8 @@ export const ThreadStartsInboundLive = Layer.effectDiscard(
                 ...(planned.attachments.length === 0 ? {} : { attachments: planned.attachments }),
               },
             });
-            const thread = yield* Effect.andThen(planned.write, create).pipe(
-              Effect.onError(() =>
-                Effect.andThen(
-                  planned.discard,
-                  Effect.forEach([place.checkout, ...place.extraCheckouts], checkouts.discard, {
-                    discard: true,
-                  }),
-                ),
-              ),
+            const thread = yield* Effect.andThen(planned.write(objects), create).pipe(
+              Effect.onError(() => Effect.andThen(planned.discard, discard)),
             );
             yield* store.appendActorEvents(
               actorEventsOf(

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { appLabelOf, ServerConfig } from "./config.ts";
 
+const threadPortUrl = (url: string) =>
+  ServerConfig.fromEnv({ GRAM_THREAD_PORT_URL: url }).threadPortUrl;
+
 describe("ServerConfig.fromEnv", () => {
   it("takes the endpoint tokens out of the server's own environment once read", () => {
     const token = "t".repeat(40);
@@ -20,6 +23,19 @@ describe("ServerConfig.fromEnv", () => {
     } finally {
       process.env = kept;
     }
+  });
+
+  it("takes where threads' ports open only as an address with the port and the thread in it", () => {
+    expect(threadPortUrl("https://$port-$threadHex-acme.apps.example/")).toBe(
+      "https://$port-$threadHex-acme.apps.example/",
+    );
+    for (const url of [
+      "",
+      "https://apps.example/",
+      "https://$port.apps.example/",
+      "$port-$threadHex",
+    ])
+      expect(threadPortUrl(url)).toBeUndefined();
   });
 
   it("keeps remote access off by default and validates the explicit origin", () => {
@@ -82,6 +98,15 @@ describe("ServerConfig.fromEnv", () => {
     expect(ServerConfig.fromEnv({ ...sink, GRAM_EVENT_SINK_MESSAGES: "1" }).eventSinkMessages).toBe(
       true,
     );
+  });
+
+  it("lets one of those events be larger, never smaller than the receiver of old", () => {
+    const name = "GRAM_EVENT_SINK_MESSAGE_MAX_BYTES";
+    expect(ServerConfig.fromEnv({ [name]: "8388608" }).eventSinkMessageMaxBytes).toBe(8_388_608);
+    for (const value of ["", "262144", "1000", "-1", "8 MB", "1e99"])
+      expect(ServerConfig.fromEnv({ [name]: value })).not.toHaveProperty(
+        "eventSinkMessageMaxBytes",
+      );
   });
 
   it("continues cut turns only for GRAM_CONTINUE_CUT_TURNS=1", () => {

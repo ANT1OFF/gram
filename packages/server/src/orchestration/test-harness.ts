@@ -74,6 +74,7 @@ import { OrchestratorAppToolsLive } from "./tools.ts";
 import { TranscriptSearchAppToolsLive } from "./transcript-search-tool.ts";
 import { PlaybookAppToolsLive } from "../playbooks/tools.ts";
 import { PrDependenciesLive } from "../wakes/pr-dependencies.ts";
+import { WaitPrsLive } from "../wakes/wait-prs.ts";
 import { ThreadWakesLive } from "../wakes/thread-wakes.ts";
 import { CutAtBootRecord } from "../runtime/cut-at-boot.ts";
 import { OutwardTurns } from "../runtime/outward-turns.ts";
@@ -501,6 +502,7 @@ export const serverLayer = (
     PlaybookAppToolsLive,
     RoutineAppToolsLive,
     PrAppToolsLive.pipe(Layer.provide(ghOf(world))),
+    WaitPrsLive,
   )
     .pipe(Layer.provideMerge(MergeWhenReadyLive.pipe(Layer.provide(ghOf(world)))))
     .pipe(

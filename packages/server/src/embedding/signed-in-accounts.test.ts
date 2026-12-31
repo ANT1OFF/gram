@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { ServerConfig } from "../config.ts";
-import { TEST_CONFIG } from "../runtime/test-harness.ts";
+import { TEST_CONFIG } from "../runtime/test-config.ts";
 import { generateHostKey } from "../host/machine-keys.ts";
 import { memoryMachineStore } from "../host/paired-machines.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";

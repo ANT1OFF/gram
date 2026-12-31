@@ -7,6 +7,7 @@ import {
   type ConversationRef,
   type SendResult,
   type TurnId,
+  type SlashCommand,
   type UserInput,
   type QueuedInput,
   type GramUIMessage,
@@ -250,6 +251,25 @@ export const conversationHeader = (conversation: ConversationRef, owned: boolean
 };
 
 /**
+ * Whether the agent runs `text` as one of its commands, which it does only where the text starts
+ * with one its session has said it takes (`commands`), which it says before it is sent anything.
+ */
+export const runsCommand = (
+  text: string,
+  commands: ReadonlyArray<SlashCommand> | undefined,
+): boolean => {
+  const [, name, after] = /^\s*\/([^\s/]+)(?=\s|$)([^]*)$/.exec(text) ?? [];
+  if (name === undefined) return false;
+  const command = commands?.find((each) => each.name === name || each.aliases?.includes(name));
+  return command !== undefined && (command.alone !== true || after?.trim() === "");
+};
+
+const SAID_ABOVE =
+  /(^|[\n\r\v\f\u0085\u2028\u2029])((?:[^\S\n\r\v\f\u2028\u2029]|\p{Cf})*)(?=\[\s*(?:Written by|From|User is in:)\s)/giu;
+
+const quotingLinesAbove = (text: string) => text.replace(SAID_ABOVE, "$1$2> ");
+
+/**
  * The line the agent reads above a message an embedding host wrote for a named person: their name
  * on one line, with nothing in it that could close the line or open another. None for a name with
  * nothing left.
@@ -263,10 +283,16 @@ export const writerLine = (name: string): string | undefined => {
   return shown === "" ? undefined : `[Written by ${shown}.]`;
 };
 
+/**
+ * What the agent reads of `stored`: its text below the lines Gram writes above it. A command goes
+ * without its writer's name, as the agent runs one only at a message's start, so each of its lines
+ * that reads as one of Gram's is quoted.
+ */
 export const inputForAgent = (
   store: Pick<ThreadStoreShape, "getThread">,
   threadId: ThreadId,
   stored: UserInput,
+  commands?: ReadonlyArray<SlashCommand>,
 ): Effect.Effect<UserInput> => {
   const {
     author: _,
@@ -280,13 +306,18 @@ export const inputForAgent = (
     screen,
     ...named
   } = stored;
-  const writer = writtenBy === undefined ? undefined : writerLine(writtenBy);
+  const asCommand =
+    writtenBy !== undefined &&
+    stored.conversation === undefined &&
+    runsCommand(stored.text, commands);
+  const writer = writtenBy === undefined || asCommand ? undefined : writerLine(writtenBy);
+  const said = asCommand ? { ...named, text: quotingLinesAbove(named.text) } : named;
   const lines = [
     ...(screen === undefined ? [] : [screenLine(screen)]),
     ...(writer === undefined ? [] : [writer]),
   ];
   const { conversation, ...rest } =
-    lines.length === 0 ? named : { ...named, text: `${lines.join("\n")}\n${named.text}` };
+    lines.length === 0 ? said : { ...said, text: `${lines.join("\n")}\n${said.text}` };
   if (conversation !== undefined) {
     return store.getThread(threadId).pipe(
       Effect.option,

@@ -22,9 +22,9 @@ import { AUTONOMY_LINE, useAutonomyLine } from "./autonomy-choice";
 
 const ICON_PROPS = { "aria-hidden": true, "data-icon": "inline-start" } as const;
 
-/** "Workspace: full autonomy": the trigger's words, the level in lower case. */
+/** "Pushes and merges: Allow": the trigger's words. */
 export const workspaceAutonomyLabel = (autonomy: string): string =>
-  `Workspace: ${presentAutonomy(autonomy).label.toLowerCase()} autonomy`;
+  `Pushes and merges: ${presentAutonomy(autonomy).label}`;
 
 /** What a level lets agents do unasked, in one line: the picker's own words. */
 export const autonomySummary = (
@@ -33,7 +33,7 @@ export const autonomySummary = (
 ): string => known(lines, autonomy) ?? presentAutonomy(autonomy).description;
 
 /**
- * The New form's word on the workspace's autonomy where work starts: "Workspace: full autonomy ▾",
+ * The New form's word on the workspace's autonomy where work starts: "Pushes and merges: Allow ▾",
  * then what that lets its agents do without asking. The trigger opens the three levels to change
  * it there, saved as Settings saves it (with Undo); stepping up to Full is confirmed first. Before
  * the workspace is known it reads the default and offers no change.
@@ -71,7 +71,7 @@ export function WorkspaceAutonomy({
     setError(undefined);
     void changes.saveCharter(
       withAutonomy(charter, next),
-      `Autonomy set to ${autonomyLevel(next).label}`,
+      `Pushes and merges set to ${autonomyLevel(next).label}`,
       setError,
     );
   };
@@ -123,7 +123,11 @@ export function WorkspaceAutonomy({
                 What {state?.workspace.name ?? "this workspace"}'s orchestrator and workers may do
                 without asking you. Each agent's own permission mode still applies.
               </p>
-              <div role="radiogroup" aria-label="Autonomy" className="flex flex-col gap-0.5">
+              <div
+                role="radiogroup"
+                aria-label="Pushes and merges"
+                className="flex flex-col gap-0.5"
+              >
                 {AUTONOMY_LEVELS.map((each) => {
                   const checked = each.value === value;
                   return (
@@ -151,7 +155,7 @@ export function WorkspaceAutonomy({
               {confirming && (
                 <div
                   role="alertdialog"
-                  aria-label="Turn on Full autonomy?"
+                  aria-label="Allow pushes and merges without asking?"
                   data-testid="workspace-autonomy-confirm"
                   className="flex flex-col gap-2 rounded-md border border-warning/50 p-2"
                 >
@@ -161,13 +165,13 @@ export function WorkspaceAutonomy({
                       className="mt-px size-icon-row shrink-0 text-warning"
                     />
                     <span>
-                      <span className="font-medium">Turn on Full autonomy?</span>{" "}
+                      <span className="font-medium">Allow pushes and merges without asking?</span>{" "}
                       {autonomyLevel("full").description}
                     </span>
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <Button size="xs" variant="destructive" onClick={() => save("full")}>
-                      Turn on Full
+                      Allow them
                     </Button>
                     <Button size="xs" variant="ghost" onClick={() => setConfirming(false)}>
                       Keep {level.label}

@@ -18,6 +18,8 @@ import * as nodePath from "node:path";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { hasGit, makeRepo } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
+import { ofThread } from "../persistence/words-sources.ts";
+import { nextText } from "../persistence/workspace-texts.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { orchestrationHandlers } from "./handler.ts";
 import { wrapUpText } from "./early-stop.ts";
@@ -50,6 +52,39 @@ import {
 import { inLocalWorkerServer as inServer } from "./test-local-workers.ts";
 
 describe.skipIf(!hasGit)("orchestration service", () => {
+  it.effect("keeps what its orchestrator has ready to start, in place of what it had", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const { session, thread, workspaceId } = yield* openOrchestrator(world);
+        const search = {
+          title: "Search every project at once",
+          why: "You asked for it twice this week.",
+          size: "medium",
+          needs: " ",
+        };
+        const inbox = { title: "Sort the inbox by project", why: "It is long.", size: "small" };
+        expect(yield* session.callTool("suggest_next", { items: [search, inbox] })).toEqual({
+          ready: 2,
+        });
+        const { needs: _, ...kept } = search;
+        const state = yield* store.getWorkspace(workspaceId);
+        expect(state.next?.items).toEqual([kept, inbox]);
+        // Its own words, so nobody else is named for them.
+        expect(yield* store.textWriters(state, [nextText(search.title)])).toEqual([
+          ofThread(thread.id),
+        ]);
+
+        const twice = yield* session
+          .callTool("suggest_next", { items: [inbox, inbox] })
+          .pipe(Effect.flip);
+        expect(String(twice)).toContain("same title");
+        yield* session.callTool("suggest_next", { items: [] });
+        expect((yield* store.getWorkspace(workspaceId)).next).toBeUndefined();
+      }),
+    ),
+  );
+
   it.effect(
     "opens sessions at the workspace's autonomy, and reloads them when the level changes",
     () =>

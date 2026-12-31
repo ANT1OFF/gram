@@ -84,8 +84,8 @@ are much slower across that boundary.
 | `CODEX_VERSION`       | unset                         | Codex from npm, when set                            |
 | `GH_VERSION`          | `2.108.0`                     | The GitHub CLI's release; empty leaves it out       |
 | `CHROMIUM`            | `1`                           | Chromium for the agent browser; empty leaves it out |
-| `NODE_IMAGE`          | `node:26.15.1-bookworm-slim`  | The image it runs on                                |
-| `BUILD_IMAGE`         | `node:26.15.1-bookworm`       | The image it builds in                              |
+| `NODE_IMAGE`          | `node:26.15.1-trixie-slim`    | The image it runs on                                |
+| `BUILD_IMAGE`         | `node:26.15.1-trixie`         | The image it builds in                              |
 
 ## The agent browser
 
@@ -274,6 +274,13 @@ The [wire shapes](../packages/contracts/src/embedding.ts) are version 1.
   new card in its place, at most five for one action, so an answer from someone the endpoint
   doesn't name neither lets the action through nor ends it; a rejection is asked about too, and
   the endpoint can only ask again or let it stop there.
+- A shell command's `detail` has `command`, `force` for a push that rewrites, and `settings` where
+  the call has more than the command, such as its folder or running outside the sandbox: a SHA-256
+  of those, so an endpoint can tell the same command run another way. A connector's own prompt has `asks`, a
+  SHA-256 of its words.
+- A spawn's `detail` has its `title`, `project`, `feature` and the start of its `brief` (2,000
+  characters), and where the orchestrator gave them the `paths` it will touch, the `issue` it is
+  for, `alsoIn`, `model`, `machine` and `branch`.
 - With sign-in through a fronting proxy on, a request for something a person did in the app
   carries that person's id as `actor.id`, and the second call for an approved card names who
   approved it in `approval.answeredBy`.
@@ -298,6 +305,37 @@ on owned machines also ask the hook for permission to start. Support the
 200 response containing exactly `{ "mayRun": true }` permits a start. Without a
 hook or an owner, automatic routines run as before.
 
+### Stored state elsewhere
+
+With `GRAM_STORE_URL` set (`GRAM_STORE_TOKEN` as its bearer token, or `GRAM_STORE_TOKEN_FILE`), the
+server's state is held by that service and the database in the data directory is a throwaway copy:
+
+- At start the server takes the state for itself (`POST /lease`), reads it (`POST /load`, a page at a
+  time) and makes `gram-v1.scratch.db` of it. The service may leave out all but
+  the newest of `actor_events`, and then clears the old ones itself. Only one server holds a state
+  at a time. What an upgrade then changes is kept as one write before anything else is.
+- The messages of a thread are read when something first needs them. The server asks for the rest
+  with `"apart": true`, and the last page lists the threads that have messages:
+  `"threads": [{"id", "messages", "closed", "live", "open"}]`. `POST /load` with `"threads": ["id"]` then
+  answers the messages of those threads. Threads with a message still open are read at the start, and
+  everything is when an upgrade is to run. A store that answers `400` to `apart` is asked for
+  everything. The first search across all threads reads the rest of them, which can take a while.
+- Every transaction is sent as the rows it changed (`POST /write`), under the next number, and is
+  committed here only once the service has it. A write whose answer was lost is sent again under
+  its number.
+- When a write that something waits for can't be kept within five minutes, or another server has taken
+  the state, nothing is committed and the server stops. Started again, it reads the state anew.
+- Renewals of the lease, and rows nothing waits for, carry the header `x-gram-can-wait: 1`. A store
+  whose database sleeps may turn those away without waking it. They are tried again every ten
+  seconds and stop nothing by failing.
+- The small state files in the data directory are kept with the state, and written back before
+  anything reads them. Larger files go to the object store ([EMBEDDING.md](EMBEDDING.md)), and
+  secrets are not sent. An address or token that can't be used stops
+  the start.
+
+[kept-client.ts](../packages/server/src/persistence/kept-client.ts) is the client. Unset, the database
+in the data directory is the only copy, as before.
+
 ### Event sink
 
 With hosted features on and `GRAM_EVENT_SINK_URL` set (`GRAM_EVENT_SINK_TOKEN` as its bearer
@@ -318,8 +356,8 @@ each turn's usage, and every decision the hook made.
 - Each start opens with `sink.started`, which lists every open thread, for a receiver to put
   right what a crash kept from being recorded.
   It also lists the cards open now (`openAsks`): any other card a receiver holds open was
-  withdrawn. A server drops its cards when it restarts, so the list is then empty of cards, but
-  it still lists the items of Waiting on you that wait, which a restart keeps.
+  withdrawn. A restart keeps the items of Waiting on you, and the cards an answer still means
+  something to after it (see [What a card asks](EMBEDDING.md#what-a-card-asks)).
 - Each item of Waiting on you is an ask too, `wt:<threadId>:<itemId>`: see
   [Waiting on you as asks](EMBEDDING.md#waiting-on-you-as-asks).
 - With `GRAM_ASKS_NOTIFY_PEOPLE=1` the receiver says it tells the people an ask waits on of it
@@ -328,6 +366,25 @@ each turn's usage, and every decision the hook made.
   goes as before.
 - With sign-in through a fronting proxy, a thread's events say who started it (`createdBy`).
   Each usage reading names its turn (`turnId`); readings are running totals for that turn.
+- `thread.upsert` and `sink.started` carry what a thread runs on: `model`, `agent`, `mode` (its
+  permission mode) and `effort`, absent when none is chosen. A server from before `mode` was sent
+  leaves both out, which says nothing of either.
+- `thread.queue` `{id, queued}` says how many messages wait for a thread's next turn. It is sent
+  only when the number changes, so a turn that nothing waits behind sends none; `sink.started`
+  carries `queued` for every thread.
+- `thread.background` `{id, running}` says how many tasks a thread's agent has running in the
+  background, a shell or a subagent, and is sent only when the number changes. They outlive the
+  turn that started them, and the agent takes a turn of its own to report on one that ended.
+- `featureCard.upsert` lists the feature's `workers` by id, and in `pulls` each one's pull requests
+  by the same id: `{repo, number, url?, state?, checks?}`, `state` `open`, `merged` or `closed` and
+  `checks` `passing`, `failing`, `pending` or `none`, each absent while it isn't known.
+- `workspace.described` says how a workspace works, as `workspace-controls` answers it: its
+  `description`, and in `readableBy` and `readers` who may read it, where that isn't everyone. It
+  comes at the server's start and about a second after a change, counts as nobody at work, and names
+  in `workspaces` every workspace there is, so a receiver can drop the others. A description holds
+  at most 256 KB: what was cut is counted in `leftOut`. It is sent only while the receiver's answers
+  carry `"takes": ["workspace.described"]`, so one that doesn't know it never logs a description.
+  Every start sends `sink.started`, so the first answer comes at once.
 - An answer in a thread's side chat is no turn of the thread: once it ends, its use is sent on the
   thread as `sideChat.usage` `{id, startedAt, model?, inputTokens, outputTokens, cacheReadTokens?,
   cacheWriteTokens?, costUsd?}`, the cost of that answer alone.
@@ -346,9 +403,19 @@ each turn's usage, and every decision the hook made.
   web app. With sign-in through a fronting proxy, a message a person sent names them as the
   event's `actor`. One event is at most 256 KB: a larger message keeps its text and has its
   largest tool results cut first, each cut marked `{"truncated": true, "bytes": n}`, and
-  `truncated` is then true; the whole message stays in the server's own store. A fork's copied
+  `truncated` is then true; the whole message stays in the server's own store. A receiver that
+  takes more says so with `GRAM_EVENT_SINK_MESSAGE_MAX_BYTES`, the most one event may then be:
+  what is stored in more is still cut, and the open threads' messages that were cut to a smaller
+  size before are sent once more. A server whose state is [elsewhere](#stored-state-elsewhere) says
+  `kept`: the store has the message whole, so an event stays within 256 KB and says `kept: true`. A fork's copied
   messages and a reopened thread's history are sent when they are put there. A thread's
-  `thread.removed` takes its messages with it: a receiver deletes them then.
+  `thread.removed` takes its messages with it: a receiver deletes them then. A rewind takes
+  messages out of a thread for good: `messages.removed` names them in `ids` (at most 500; more are
+  told in several events), after everything said of them before, and a receiver deletes those.
+- With `GRAM_EVENT_SINK_LIVE_URL`, beside the sink and with its token, running turns' text goes there
+  while somebody reads it (`LivePush` in `packages/contracts/src/embedding.ts`). The answer names the
+  threads that are followed: only those are sent, four times a second, and only what changed. A word
+  or a private key still being written is held back. Nothing of it is stored or sent again later.
 - Messages stored before the setting was on are sent too, once: the first time the sink runs with
   it on, each open thread's stored messages go as the same `message` events, the oldest thread
   first and each thread's in order. They go a page at a time (up to 50 messages or 1 MB), at

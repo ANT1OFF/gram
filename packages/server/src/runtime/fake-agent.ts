@@ -12,7 +12,7 @@ import {
   type AgentKind,
   AgentUnavailable,
   AnswerUndelivered,
-  AppToolError,
+  type AppToolError,
   type ConfiguredServer,
   type GramUIMessageChunk,
   InterruptHung,
@@ -22,6 +22,7 @@ import {
   type PermissionMode,
   type RequestAnswer,
   RequestId,
+  type SlashCommand,
   type ThreadId,
   type UserInput,
 } from "@gram/contracts";
@@ -40,6 +41,7 @@ import {
   FAKE_MODELS,
   type FakeMcpServers,
   rejectedSteer,
+  runServedTool,
 } from "./fake-agent-kit.ts";
 export { FAKE_CAPABILITIES, type FakeMcpServers, makeFakeMcpCli } from "./fake-agent-kit.ts";
 import {
@@ -49,6 +51,8 @@ import {
   STREAM,
   STREAM_DELTA_GAP,
   streamDeltas,
+  WORK,
+  workSteps,
 } from "./fake-streams.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -182,6 +186,8 @@ export interface FakeAgentControlShape {
   setNativeGateReady(ready: boolean): Effect.Effect<void>;
   /** What every host answers `autoReviewReady` with; off until set. */
   setAutoReviewReady(ready: boolean): Effect.Effect<void>;
+  /** The commands every session opened from now on says it takes; a test adds to it. */
+  readonly commands: Array<SlashCommand>;
   setUnavailable(message: string | undefined): Effect.Effect<void>;
   /**
    * A session of `agent` opened in `auto` reports `mode` before its identity, as Codex does for a
@@ -201,6 +207,8 @@ export interface FakeAgentControlShape {
   setResumeNeedsTranscript(on: boolean, freshFailure?: string): Effect.Effect<void>;
   /** Drops a session's transcript, as when Claude Code cleans up an old one. */
   forgetTranscript(sessionId: string): Effect.Effect<void>;
+  /** Puts an older copy of a session's transcript in its place, without what `messageId` said. */
+  forgetSaid(messageId: string): Effect.Effect<void>;
 }
 
 export class FakeAgentControl extends Context.Service<FakeAgentControl, FakeAgentControlShape>()(
@@ -214,6 +222,7 @@ export interface FakeAgentOptions {
    * containing `/tool` thinks, reads, runs and edits before replying, paced by `toolStepDelay`;
    * `/stream{N}` replies with N words of markdown in small deltas 20 ms apart, as a model streams;
    * `/command{N}` runs a command that prints N lines 10 ms apart, as Codex reports one;
+   * `/work{N,ms,bytes}` works as an agent does: N tool calls, one every `ms`, each printing `bytes`;
    * `/cd <path>` reports the agent working in `<path>`; and `/call <tool> <json>` runs one of the
    * thread's app tools and replies `echo: <tool> → <JSON result>` or `echo: <tool> → error: <why>`.
    * Absent: sends only report `running`, and tests drive the rest.
@@ -325,6 +334,7 @@ export const makeFakeAgentAdapter = (
       let switchCapability: boolean | undefined = true;
       let nativeGateReady = false;
       let autoReviewReady = false;
+      const commands: Array<SlashCommand> = [];
       let modelDiscoveryFailure: string | undefined;
       const releasedSwitches = new Set<string>();
       const neverStartedSwitches = new Set<string>();
@@ -341,6 +351,7 @@ export const makeFakeAgentAdapter = (
       const autoOpenReports = new Map<AgentKind, { mode: PermissionMode; gapMs: number }>();
       let [resumeNeedsTranscript, freshOpenFailure] = [false, undefined as string | undefined];
       const transcripts = new Set<string>();
+      const forgotten = new Set<string>();
       let replies = 0;
 
       const open = (openOptions: OpenSessionOptions) =>
@@ -450,7 +461,7 @@ export const makeFakeAgentAdapter = (
             Effect.suspend(() => {
               const tool = findTool(name, gated);
               return tool === undefined
-                ? Effect.fail(new AppToolError({ tool: name, message: `unknown tool ${name}` }))
+                ? runServedTool(openOptions.remoteAppTools, name, input)
                 : tool.run(input);
             });
           const callTool = (name: string, input: unknown) => runTool(name, input, false);
@@ -527,7 +538,7 @@ export const makeFakeAgentAdapter = (
               ? autoOpenReports.get(openOptions.model.agent)
               : undefined;
           const confirm = emit(
-            { type: "identity", agentSessionId, model: "fake", tools: [], commands: [] },
+            { type: "identity", agentSessionId, model: "fake", tools: [], commands },
             { type: "status", status: "idle" },
           );
           if (autoReport !== undefined) {
@@ -582,6 +593,20 @@ export const makeFakeAgentAdapter = (
                   (step) =>
                     emit(...step).pipe(
                       Effect.andThen(Effect.sleep(options.toolStepDelay ?? "600 millis")),
+                    ),
+                  { discard: true },
+                ).pipe(Effect.forkIn(scope), Effect.asVoid);
+              }
+              const work = WORK.exec(input.text);
+              if (work !== null) {
+                const generation = turnGeneration;
+                return Effect.forEach(
+                  workSteps(Number(work[1]), Number(work[2]), Number(work[3])),
+                  ({ event, waitMs }) =>
+                    Effect.suspend(() =>
+                      generation === turnGeneration
+                        ? Effect.andThen(emit(event), Effect.sleep(waitMs))
+                        : Effect.void,
                     ),
                   { discard: true },
                 ).pipe(Effect.forkIn(scope), Effect.asVoid);
@@ -665,6 +690,9 @@ export const makeFakeAgentAdapter = (
             });
 
           const session: AgentSession = {
+            ...(openOptions.lastHeard?.every((id) => forgotten.has(id)) === true
+              ? { behind: true as const }
+              : {}),
             prepareForSwitch: Effect.sync(() => {
               record.switchStopPrepared = true;
             }),
@@ -1069,6 +1097,7 @@ export const makeFakeAgentAdapter = (
           Effect.sync(() => {
             nativeGateReady = ready;
           }),
+        commands,
         setAutoReviewReady: (ready) =>
           Effect.sync(() => {
             autoReviewReady = ready;
@@ -1103,6 +1132,7 @@ export const makeFakeAgentAdapter = (
           Effect.sync(() => {
             transcripts.delete(sessionId);
           }),
+        forgetSaid: (messageId) => Effect.sync(() => void forgotten.add(messageId)),
       };
 
       return Context.make(

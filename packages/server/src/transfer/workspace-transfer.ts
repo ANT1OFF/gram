@@ -613,7 +613,7 @@ export class WorkspaceTransfer extends Context.Service<WorkspaceTransfer, Worksp
           const orchestratorId = bundle.orchestrator?.thread.id;
           yield* orchestration.arrive((taken) => {
             const { orchestratorThreadId: _holder, ...workspace } = source.workspace;
-            const { paused: _paused, ...rest } = source;
+            const { owner: _owner, paused: _paused, shared: _shared, ...rest } = source;
             const state: WorkspaceState = {
               ...rest,
               charter,

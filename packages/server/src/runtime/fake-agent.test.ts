@@ -4,10 +4,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { AppToolRegistry, defineAppTool } from "../app-tools/registry.ts";
 import { ServerConfig } from "../config.ts";
 import { EventHub } from "../events/event-hub.ts";
+import { clonedTestStore } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
+import { AgentHosts } from "./agent-hosts.ts";
 import { FAKE_CAPABILITIES, FakeAgentControl, makeFakeAgentAdapter } from "./fake-agent.ts";
 import { CheckoutService, TurnHooks } from "./hooks.ts";
 import { TEST_CONFIG, waitFor, respondAsShown } from "./test-harness.ts";
@@ -16,7 +19,7 @@ import { ThreadRuntimes } from "./thread-runtimes.ts";
 const EchoLayer = AppToolRegistry.layer.pipe(
   Layer.provideMerge(ThreadRuntimes.layerOnLocalHost),
   Layer.provideMerge(EventHub.layer),
-  Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+  Layer.provideMerge(clonedTestStore),
   Layer.provideMerge(makeFakeAgentAdapter({ reply: "echo" })),
   Layer.provideMerge(TurnHooks.layerNoop),
   Layer.provideMerge(CheckoutService.layerNoGit),
@@ -321,6 +324,70 @@ describe("fake agent /call", () => {
         message: "unknown tool no_such_tool",
       });
     }).pipe(Effect.provide(EchoLayer)),
+  );
+});
+
+describe("fake agent /work", () => {
+  it.effect("says some words, runs a tool and goes idle", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const thread = yield* runtimes.create({
+        projectRoot: "/work/repo",
+        checkout: { kind: "main", path: "/work/repo" },
+        input: { text: "/work{1,0,100}" },
+      });
+      const [reply] = yield* waitFor(
+        "the turn's end",
+        TestClock.adjust("50 millis").pipe(
+          Effect.andThen(replies(thread.id)),
+          Effect.map((r) => r[0]?.parts.some((part) => "toolCallId" in part) && r),
+        ),
+      );
+      yield* waitFor("idle", runtimes.status(thread.id).pipe(Effect.map((s) => s === "idle")));
+      const tools = reply!.parts.filter((part) => "toolCallId" in part);
+      expect(tools).toMatchObject([
+        { state: "output-available", input: { command: "bun run test part-0" } },
+      ]);
+      expect(tools.map((tool) => String(tool.output).length)).toEqual([100]);
+      expect(reply!.parts.filter((part) => part.type === "text")).toHaveLength(1);
+    }).pipe(Effect.provide(EchoLayer)),
+  );
+});
+
+describe("a session with its tools from the server it serves", () => {
+  it.effect("runs one of them on /call, and says which it doesn't have", () =>
+    Effect.gen(function* () {
+      const agent = yield* (yield* AgentHosts).get("claude");
+      const called: unknown[] = [];
+      const session = yield* agent.open({
+        threadId: "t-1" as ThreadId,
+        cwd: "/work/repo",
+        remoteAppTools: {
+          tools: [{ name: "spawn", description: "", inputSchema: {}, alwaysLoad: true }],
+          call: async (name, input) => {
+            called.push([name, input]);
+            return { content: [{ type: "text", text: "spawned" }] };
+          },
+        },
+      });
+      const said: string[] = [];
+      yield* Effect.forkScoped(
+        Stream.runForEach(session.events, (event) =>
+          Effect.sync(() => {
+            if (event.type === "chunk" && event.chunk.type === "text-delta")
+              said.push(event.chunk.delta);
+          }),
+        ),
+      );
+      yield* session.send({ text: '/call spawn {"title":"One"}' });
+      yield* session.send({ text: "/call other {}" });
+      yield* waitFor(
+        "both answers",
+        Effect.sync(() => said.join("").includes("unknown tool other")),
+      );
+      expect(called).toEqual([["spawn", { title: "One" }]]);
+      expect(said.join("")).toContain("spawned");
+    }).pipe(Effect.scoped, Effect.provide(EchoLayer)),
   );
 });
 

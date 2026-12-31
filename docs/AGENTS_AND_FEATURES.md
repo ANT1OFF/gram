@@ -16,14 +16,14 @@ orchestrator answers what it can, passes the rest to you, and merges once the ch
 configured pass.
 
 - **Adjustable autonomy.** The level decides one thing: what leaves your machine without asking
-  you. **Supervised** asks before a push, a pull request or a merge; **Publish** pushes branches
+  you. **Ask first** asks before a push, a pull request or a merge; **Ask before merging** pushes branches
   and opens pull requests but asks before merging, closing a pull request, releasing or running a
-  workflow; **Full** asks about nothing and lets the orchestrator merge. A merge under Full covers
+  workflow; **Allow** asks about nothing and lets the orchestrator merge. A merge under Allow covers
   the workspace's own pull requests: open, not from a fork, in a workspace project, opened by the
   GitHub account `gh` runs as or by a bot (release-please, renovate), from any branch. Every
-  unverified ownership check at Full, including another person's PR, a fork, another thread's PR or
+  unverified ownership check at Allow, including another person's PR, a fork, another thread's PR or
   a repository outside the workspace, refuses to the agent with the reason.
-  It must fix the cause and call again; ownership doubts never raise a user card at Full. How the orchestrator
+  It must fix the cause and call again; ownership doubts never raise a user card at Allow. How the orchestrator
   works with its workers is the same at every level: it answers a worker's waiting question when
   your brief, its memory or your own words settle it, workers message it and each other, and it
   restarts a worker's session. Approvals and plan requests stay yours. Only you can
@@ -37,7 +37,7 @@ configured pass.
   no pull request and no commit in 30 days). The orchestrator records what it found in a
   `repo.md` memory topic and asks one question with up to four starter tasks, each tied to a
   finding, to tick. It starts only what you pick, at every autonomy level. The worker's
-  read-only limit is its brief, not a sandbox: in Supervised and Publish, anything it tried to
+  read-only limit is its brief, not a sandbox: under Ask first and Ask before merging, anything it tried to
   push or open would still ask you first.
 - **Memory.** Each orchestrator keeps file-based [workspace memory](#workspace-memory) of goals,
   decisions and your standing rulings, which you can edit. An optional
@@ -340,7 +340,7 @@ Three ways change them, all through the charter's one write path:
   ready`, `ci failed [branch]` or `release npm|github <name> [min-age <days>]`. A routine is a standing change to the charter that starts work with nobody
   there, so adding one, turning one back on, or widening one (its schedule or event, brief, project,
   model, target or name) always asks the user, from the orchestrator as from a worker: a forced card for
-  that call, showing the routine in full, that `bypassPermissions` and Full autonomy don't lift.
+  that call, showing the routine in full, that `bypassPermissions` and Allow for pushes and merges don't lift.
   Turning one off or removing one only takes autonomy away, and the orchestrator does that without
   a card. A change is pinned when the card is raised: the routine by its id, and exactly what it is
   and will be, both shown on the card. The approved call applies that and only that, and refuses if
@@ -461,10 +461,8 @@ at every armed merge in the repo, and fires `freezeLifted` wakes.
 
 Claude Code and Codex run every role. [Grok Build](#grok-build) and
 [Antigravity](#antigravity) run chat threads and can orchestrate or work in a workspace at
-Full autonomy without a host decision hook. OpenCode runs chat threads and can work under
-the same conditions. GitHub Copilot runs chat threads on
-your own computer (see
-[GitHub Copilot](#github-copilot)). Select one when starting a thread. Signed-out agents remain selectable and
+Allow for pushes and merges without a host decision hook. OpenCode runs chat threads and can work under
+the same conditions. Select one when starting a thread. Signed-out agents remain selectable and
 explain login/retry. New defaults come from CLI discovery: Claude Code, then Codex, and only when
 neither lists a model, Antigravity, then Grok Build, each on the model its CLI starts on. An
 explicit saved model, effort, speed or gateway profile remains authoritative. **Retry models** and
@@ -536,7 +534,7 @@ aren't kept either, so none starts again by itself. The second also holds Grok's
 resumed session starts with an empty one, though its conversation still names the items. Grok
 refuses its agent's own edits to that config, and shell writes that name a config path there (a
 redirect, `cp`, `tee`), in every mode. It doesn't see what a script the command runs writes.
-Bypass removes Gram's own card for those paths. Grok's native refusals still apply.
+Allow all removes Gram's own card for those paths. Grok's native refusals still apply.
 In Grok Auto, with or without an outward gate, Gram checks shell command text, reading quotes and
 backslashes as the shell would and a variable inside a name as any text. That check stops slips,
 not intent: a symlink outside the home, a wildcard or a loop over the folders above it, a script
@@ -555,19 +553,19 @@ A Python script may use `ln` as a name of its own while it reads a saved answer,
 `node -e` script that only computes and prints may hold regular expressions such as `[a-z0-9]*`
 without a card. A script that could hand either to a shell or to the file system still asks.
 Grok can still write to its subagents' worktrees.
-Leaving Bypass does not undo configuration changes. Gram resets the configuration the next
-time Grok starts. Grok threads share that home, so a change by a Bypass thread can also affect
+Leaving Allow all does not undo configuration changes. Gram resets the configuration the next
+time Grok starts. Grok threads share that home, so a change by a Allow all thread can also affect
 another running thread, even one in Auto or Ask. Commands still see your `HOME`.
 The session takes the thread's permission mode, as Claude Code and Codex do. Here's how
 the composer's modes map to Grok Build.
 
-| Mode         | Grok Build                                                                      |
-| ------------ | ------------------------------------------------------------------------------- |
-| Ask          | `ask`: every call its own policy doesn't clear comes to you as an approval card |
-| Accept edits | `ask`, with Gram allowing edits itself                                          |
-| Plan         | Grok's plan mode, asking                                                        |
-| Auto         | Grok's auto classifier                                                          |
-| Bypass       | always-approve                                                                  |
+| Mode        | Grok Build                                                                      |
+| ----------- | ------------------------------------------------------------------------------- |
+| Ask         | `ask`: every call its own policy doesn't clear comes to you as an approval card |
+| Allow edits | `ask`, with Gram allowing edits itself                                          |
+| Plan        | Grok's plan mode, asking                                                        |
+| Auto        | Grok's auto classifier                                                          |
+| Allow all   | always-approve                                                                  |
 
 Under the outward gate (a supervised orchestrator's push, PR and merge checks) the session always
 asks, whatever the mode, and Gram lets through what the gate doesn't stop. Grok's own policy
@@ -581,19 +579,19 @@ the ones the CLI lists. Each turn reports its tokens, reasoning tokens and conte
 Grok works out, which Gram adds up as it does Claude Code's. Grok Build can run chat threads, orchestrators
 and workers. It uses no gateway profile and cannot run memory updates.
 
-To orchestrate with Grok Build, sign in with `grok login` and select it explicitly in a Full
+To orchestrate with Grok Build, sign in with `grok login` and select it explicitly in a Allow
 autonomy workspace. A chat default alone never selects Grok as orchestrator. For a running
 workspace, choose **Start fresh in Grok Build** under Settings → Workspaces → Models or
 pick a Grok model from the thread. Moving to or from Grok starts a fresh session in the
 same thread. Workspace memory, charter, ledger and running workers carry over.
 
 Grok Build cannot enforce the outward approval gate for all external connector calls.
-Gram refuses Grok orchestrators and workers under Supervised, Publish or a host decision hook.
+Gram refuses Grok orchestrators and workers under Ask first, Ask before merging or a host decision hook.
 Switch the orchestrator back to Claude Code or Codex before lowering autonomy.
 
 OpenCode workers are held to the same rule. Under a gate
-OpenCode asks before a shell command, but in Bypass a connector's call runs unasked. An OpenCode
-worker runs on your own OpenCode config, MCP servers included, so it starts in Bypass (OpenCode has
+OpenCode asks before a shell command, but in Allow all a connector's call runs unasked. An OpenCode
+worker runs on your own OpenCode config, MCP servers included, so it starts in Allow all (OpenCode has
 no Auto) and isn't started in a workspace with a Connectors list, which can't narrow that config. A role's standing instructions reach it through its
 system prompt (ACP's client system prompt where the CLI advertises it, else `_meta.rules`), and
 Gram's app tools, the thread's MCP server lists, its slash commands, attachments (images inline)
@@ -625,10 +623,10 @@ one shared ACP harness). Gram keeps a separate config folder (`--gemini-dir`, in
 folder). Your `~/.gemini` settings, permission rules, hooks, MCP servers, plugins, skills and
 global rules stay separate. At each start Gram resets that folder, keeping conversations and
 their index, the CLI's sign-in method, installation id and logs. Gram writes its settings again
-and the CLI rebuilds the rest, including its built-in skills. In Bypass, Gram lets
+and the CLI rebuilds the rest, including its built-in skills. In Allow all, Gram lets
 commands and edits there through, including reads of long tool outputs saved under `brain`.
-Leaving Bypass changes how Gram answers new requests immediately. Settings, hooks and MCP
-server definitions changed in Bypass can still affect the running agent until the next
+Leaving Allow all changes how Gram answers new requests immediately. Settings, hooks and MCP
+server definitions changed in Allow all can still affect the running agent until the next
 Antigravity start, when Gram resets the configuration.
 
 Other modes keep the folder check for commands and edits sent to Gram. In Auto, Gram asks about
@@ -641,13 +639,13 @@ target of a shell command from that check.
 Connectors still shows and changes your own `agy`'s MCP servers, for use outside Gram. The session is always
 put in the thread's mode, never a default of Antigravity's own:
 
-| Mode         | Antigravity                                                                             |
-| ------------ | --------------------------------------------------------------------------------------- |
-| Ask          | `default`: every write, command, web and MCP call comes to you as an approval card      |
-| Accept edits | `accept-edits`, with Gram also allowing edits inside the thread's folders               |
-| Plan         | Antigravity's plan mode                                                                 |
-| Auto         | Antigravity's `auto` mode; what its classifier won't run comes to you as a card         |
-| Bypass       | `default`, with Gram allowing every call itself, so leaving Bypass takes effect at once |
+| Mode        | Antigravity                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------ |
+| Ask         | `default`: every write, command, web and MCP call comes to you as an approval card         |
+| Allow edits | `accept-edits`, with Gram also allowing edits inside the thread's folders                  |
+| Plan        | Antigravity's plan mode                                                                    |
+| Auto        | Antigravity's `auto` mode; what its classifier won't run comes to you as a card            |
+| Allow all   | `default`, with Gram allowing every call itself, so leaving Allow all takes effect at once |
 
 Under the outward gate (a supervised orchestrator's push, PR and merge checks) Auto runs in
 `default` too, so every command asks, and Gram lets through what the gate doesn't stop; any call
@@ -661,7 +659,7 @@ its models or past sessions, where the folder, a parent up to its repository's r
 thread's extra folders holds one of them: the thread fails with that reason in the Inbox. Move
 them aside or use another agent for that folder. Gram looks again before every turn, and a file
 that appeared during the session (from a command, say) ends the turn unprompted with the same
-reason. Bypass lets commands and edits under `.agents` through. The startup and turn checks
+reason. Allow all lets commands and edits under `.agents` through. The startup and turn checks
 still apply. Auto and stricter review modes keep the approval check for those commands and edits.
 
 When a desktop has no keyring sign-in and Gram falls back on the `GEMINI_API_KEY` in its
@@ -690,10 +688,10 @@ limits or cost for it. Like Grok Build, it can't hand its session to another age
 thread moves to it or from it as a fresh session, under
 [switching a thread's agent](#switching-a-threads-agent)), and runs on no gateway profile.
 
-Antigravity can be a workspace's orchestrator or worker only at Full autonomy. Its ACP Auto and Bypass let
+Antigravity can be a workspace's orchestrator or worker only with pushes and merges set to Allow. Its ACP Auto and Allow all let
 some external connector calls through without a card, so it can't enforce the outward gate that
-Supervised and Publish need. Under those levels, or where a host's decision policy asks before
-actions leave the machine, the worker models list says it needs Full autonomy and a spawn on it
+Ask first and Ask before merging need. Under those levels, or where a host's decision policy asks before
+actions leave the machine, the worker models list says it needs pushes and merges set to Allow and a spawn on it
 gets the default model; adopting a thread on it as a worker, or moving a worker onto it, is
 refused with the same reason. Gram also refuses to open a worker session on it at every point a session
 can open: a revival, a reopen, a restart, an adoption or a model switch. Autonomy can't be lowered from Full while such a worker is live or resting; an archived or
@@ -744,7 +742,7 @@ of the app, as a thread opens; if it can't be fetched, the card says so in its p
 to try again, and the form keeps waiting. What you type goes to the agent and is kept in the
 thread's record of answers, as any answer is, so don't type passwords or keys into one. Only a person's own action answers it: you on the card in Gram,
 or, where Gram is mounted in another app, a signed-in member who can reach the card. It is never an
-approval: no orchestrator (`answer_worker`), hook or automation answers it, no mode does (Bypass
+approval: no orchestrator (`answer_worker`), hook or automation answers it, no mode does (Allow all
 included), and it doesn't time out; the orchestrator's ledger lists it as a form, not a question.
 A form still open when the turn ends or is interrupted, the session closes or the agent's process
 ends is cancelled towards the agent, as is one asked outside a turn. Gram keeps at most 3 forms
@@ -757,84 +755,12 @@ Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 
 ## GitHub Copilot
 
-GitHub Copilot runs plain threads, and only in Gram on your own computer, on macOS or Linux. It
-takes no orchestrator, worker or memory-update role yet, joined machines don't run it yet (their
-`gram-host` has no Copilot host, so it doesn't name `agent-copilot`, and a Copilot thread placed on
-one is refused, saying so), and Windows doesn't run it (see below). A Gram server embedded in
-another app (headless) runs no Copilot either: its Settings row says so. Its agent picker and
-move menu still list GitHub Copilot, and an embedder can't hide it yet; picking it there shows
-that the server runs none, with Retry, and `ShellModels.none` for `copilot` adds the embedder's
-words beside that. On Linux, sign-in has been
-run offline only; a live sign-in has been run on macOS.
-
-Gram doesn't run a `copilot` you installed. It runs its own copy of GitHub's Copilot runtime
-(1.0.129, the one the pinned Copilot SDK 2.0.16 names) as a child process over stdio, which exits
-when Gram does. The runtime is downloaded only when you ask for it in Settings → Agents, which
-first says its size (about 100 MB, 243 MB unpacked) and that it is closed-source software from
-GitHub, used under GitHub's terms for Copilot. The download is your own `npm pack` (your registry
-and proxy, no GitHub or Copilot sign-in), checked against the pinned integrity, and never taken
-within a day of its publication. Gram records a digest of every file before anything runs and
-checks it at each start. Moving to a newer runtime is its own reviewed change.
-
-It runs on a sign-in made in Gram and nothing else. The runtime's home is
-`copilot-owned-home` in Gram's data folder, its cache is inside it (`COPILOT_CACHE_HOME`), its
-`gh` config folder is an empty one of Gram's, and the keychain is off. Its environment drops your
-tokens, the `COPILOT_*`, `GH_*`, `GITHUB_COPILOT_*`, `GITHUB_MCP_*` and `GITHUB_ENTERPRISE_*`
-names, any `GITHUB_*TOKEN`, the GitHub endpoint and host names, and the shell startup names
-`BASH_ENV`, `ENV` and `ZDOTDIR`; your proxy and certificate settings pass. The same environment is
-what the session's commands get: the runtime doesn't load your login profile again for them
-(`COPILOT_DISABLE_LOGIN_SHELL_ENV`), and a `!command` runs in bash, not your own shell, so neither
-your profile's `PATH` nor its `GH_TOKEN` comes back. So a Copilot session's shell doesn't load your
-login profile: what you add to `PATH` or export there after Gram started isn't in it. The runtime falls back to `gh auth token`, and `gh` keeps its token in the keychain
-whatever its config folder, so a `gh` of Gram's own comes first on the runtime's `PATH`, and it
-refuses every call. Gram starts no runtime unless that `gh` is in place as Gram wrote it, runnable
-by you alone and first on the `PATH`, and on Windows, which has no such `gh` yet, none at all. So
-the runtime never uses your `~/.copilot`, your `gh` login or an editor's Copilot sign-in.
-
-That has a cost for now: in a Copilot thread, neither Copilot nor the commands its agent runs can
-use `gh` by name (`gh pr view` says `gh` isn't available to Copilot in Gram). `git` still works,
-with your own git credential helpers, unless one of them calls `gh` by name (`!gh auth
-git-credential`; the full path `gh auth setup-git` writes works): a `git push` the agent runs,
-through Gram's approvals (a card, or the mode you picked), pushes as you, as it would in a terminal.
-A command can still reach your own `gh` by its full path, which also runs as you.
-
-You sign in with GitHub's device code in Settings → Agents; the runtime keeps the sign-in only
-once you agree to it being stored as plain text, which
-[the security model](SECURITY_MODEL.md#subscription-credentials) covers. Sign-out removes it from
-Gram, with the runtime's cache of who was signed in and on which plan. Your Copilot threads' history
-(`session-state`) and the runtime's logs stay in Gram's Copilot home, so past threads can still be
-read back; they hold neither the sign-in nor the login. GitHub keeps the authorisation until you
-revoke it in [GitHub's settings, under Applications](https://github.com/settings/applications).
-
-Nothing from the folder or your own setup runs: repository and host hooks, extensions and config
-discovery are off for every session, so a folder's MCP servers, agents, skills, plugins and `.env`
-aren't loaded. The runtime reads instruction files into the prompt as text, those of the thread's folder and of
-its repository's root: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.claude/CLAUDE.md`,
-`.github/copilot-instructions.md`, and everything under `.github/instructions/`. Nothing in them
-runs, and none from your home folder, a parent of the repository, `.github/agents` or
-`.github/skills` is read. Someone else's code (an untrusted tree) is refused. Every built-in tool is decided
-in `COPILOT_TOOLS`: a tool either comes to Gram's cards or is excluded, as `lsp` (it would start a
-folder's language servers) and the code-search tools (they call GitHub with no card) are. A test on
-the real runtime fails when it gains a tool Gram hasn't decided, in Ask and in Plan.
-
-| Mode         | GitHub Copilot                                                                                                                |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| Ask          | Every tool request comes to you, apart from reads inside the thread's folders                                                 |
-| Accept edits | Ask, with Gram also allowing writes inside the thread's folders                                                               |
-| Plan         | Copilot's plan mode; leaving it is a plan card, and approving goes on in your pick                                            |
-| Auto         | Not offered: Copilot has none in Gram, and a thread set to it runs as Ask                                                     |
-| Bypass       | Gram allows each request, except a command the outward gate holds, or one an organisation's Copilot policy keeps for a person |
-
-A read or write is allowed by itself only when its real path, links followed, lands inside the
-thread's folders and the file has no second hard link; otherwise it asks. Read and write cards
-offer once only, and the runtime's own "always" answers are never offered, as they would pass
-Gram's gate. `ask_user` becomes a question card. Forms, shell passwords and Copilot's switch to
-autopilot stay off. Copilot's monthly chat and premium quotas show in the usage meter and on
-Settings → Usage, read at most every 10 minutes, and its past sessions are listed and read back
-like the other agents'.
-
-Source: [GitHub Copilot adapter](../packages/agents/src/copilot/index.ts),
-[its runtime](../packages/server/src/agent-runtime/copilot-runtime.ts).
+Gram no longer runs GitHub Copilot. A thread made on it stays readable, with its history and usage,
+and refuses a new turn, saying so; move it to another agent to go on
+([switching](#switching-a-threads-agent)). Gram deletes nothing of what Copilot kept: the
+`copilot-owned-home` folder in Gram's data folder holds the sign-in made there and Copilot's own
+session files, and `agents/copilot` its runtime. Delete both by hand, and revoke the sign-in in
+[GitHub's settings, under Applications](https://github.com/settings/applications).
 
 ## Orchestration context
 
@@ -873,6 +799,7 @@ tool calls, commands and reasoning, and what Gram writes around the conversation
 digests, review monitor notices, a turn's changed-files card, recaps and catch-ups, compaction,
 restart, undo and wait markers, monitor and dream reports, handoffs, and the strip of running
 subagents. A running turn shows one "Working" line with its time. On, all of it shows as it happens.
+Subagents started one after another stand behind one closed bar, "4 subagents · 2 running", which opens to list their cards under it. More than one thing running folds into one line above the composer in the same way.
 Questions, approvals and failures always show. Finding something left out with ⌘F turns it on. Turning it on or off keeps your place in the conversation. It only changes the view: the orchestrator still receives every digest, and the trace and the side panels always show the work.
 A page that embeds a thread can ask for less still, only what the agent sent the person
 ([`ShellThread`'s `view`](EMBEDDED_WEB_APP.md)).
@@ -935,37 +862,37 @@ its repositories; no project-specific files are excluded by default.
 ## Permission modes by harness
 
 The composer's modes mean the same thing on both harnesses: **Ask** asks before each edit and
-command, **Accept edits** asks only before commands, **Plan** reads and plans, **Auto** lets the
-agent's own reviewer decide and asks you only when it can't, and **Bypass** lets local commands and edits run
+command, **Allow edits** asks only before commands, **Plan** reads and plans, **Auto** lets the
+agent's own reviewer decide and asks you only when it can't, and **Allow all** lets local commands and edits run
 without Gram's approval cards on your own machine and on remote machines. This includes agent
 settings and credential paths. Workspace outward gates, Gram tool approvals, questions, plan
 review and organisation policy still apply. Each CLI can also enforce its own restrictions.
 
-Leaving Bypass does not roll back changes the agent made. In particular, changes to
+Leaving Allow all does not roll back changes the agent made. In particular, changes to
 Antigravity or Grok configuration can affect the running agent until its next start.
 Grok threads share a configuration folder, so changes can affect other running threads too.
 
-| Mode                    | Claude Code                                                            | Codex                                                                                                                              |
-| ----------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Ask, Accept edits, Plan | Claude Code's own mode                                                 | `on-request` approvals in the `workspace-write` sandbox (no network); you review each request                                      |
-| Auto                    | Claude Code's auto mode: its classifier decides each permission prompt | `on-request` in the sandbox with `approvals_reviewer = "auto_review"`, a Codex reviewer agent that approves or denies each request |
-| Bypass                  | `bypassPermissions`                                                    | `never` with `danger-full-access`; under the outward gate `untrusted`, so Gram sees every command                                  |
+| Mode                   | Claude Code                                                            | Codex                                                                                                                              |
+| ---------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Ask, Allow edits, Plan | Claude Code's own mode                                                 | `on-request` approvals in the `workspace-write` sandbox (no network); you review each request                                      |
+| Auto                   | Claude Code's auto mode: its classifier decides each permission prompt | `on-request` in the sandbox with `approvals_reviewer = "auto_review"`, a Codex reviewer agent that approves or denies each request |
+| Allow all              | `bypassPermissions`                                                    | `never` with `danger-full-access`; under the outward gate `untrusted`, so Gram sees every command                                  |
 
 **Codex's Auto** needs Codex 0.166.0 or newer, your own Codex login rather than a gateway profile
 (nobody has checked that the reviewer's own model resolves through a gateway), and a thread with no
-outward gate: a plain thread, or an orchestrator or worker at Full autonomy. Its reviewer answers in your place, so a request it
+outward gate: a plain thread, or an orchestrator or worker with pushes and merges set to Allow. Its reviewer answers in your place, so a request it
 decides never becomes a card. A denial goes back to the agent, which tries a safer way or says
 what stayed blocked, and the thread shows the denial and the reviewer's reason as a notice. So
-does a review that timed out, whose action didn't run. Under Supervised and Publish the reviewer
+does a review that timed out, whose action didn't run. Under Ask first and Ask before merging the reviewer
 would answer the outward gate's push or merge for you, so there, and on an older Codex, `auto` is
-not Codex's Auto. Orchestrators and workers whose mode would be `auto` start in Bypass instead,
+not Codex's Auto. Orchestrators and workers whose mode would be `auto` start in Allow all instead,
 where the gate still asks, as before. A thread switched to `auto` there runs and shows `default`
 (Ask). An orchestrator or worker that reopens where Codex has no Auto, after autonomy is lowered,
-after a restart onto an older Codex or on a joined machine with one, is moved to Bypass again on
+after a restart onto an older Codex or on a joined machine with one, is moved to Allow all again on
 each reopen. On Codex 0.166.0 or newer, and under the gate on any version, every other mode names
 you as Codex's reviewer, whatever your Codex config says.
 
-**What a Codex worker at Full does differently.** Before Codex's Auto, a Full worker ran in Bypass:
+**What a Codex worker at Allow does differently.** Before Codex's Auto, such a worker ran in Allow all:
 `danger-full-access`, no sandbox. In Auto it runs in the `workspace-write` sandbox with the network
 off, and what the sandbox blocks becomes an escalation for the reviewer. Measured on Codex 0.167.0
 in a throwaway worktree, with Gram's exact settings, on 2026-11-10:
@@ -983,7 +910,7 @@ So routine work goes through, at the cost of one review per blocked command. Gra
 irreversible actions it can't see the user authorized, so a force push, a branch deletion or a
 `gh pr merge` may still be denied, and Gram has no way yet to overrule a denial: the worker can
 only work around it or report it. For workers that must never wait on a review, set the
-workspace's worker mode to Bypass in Settings → Workspaces, which restores the old behaviour.
+workspace's worker mode to Allow all in Settings → Workspaces, which restores the old behaviour.
 
 **Claude Code's Auto** routes most permission prompts to its classifier, including commands its
 shell parser can't analyze, such as zsh expansion flags. A dangerous removal (`rm` of a system,
@@ -1113,8 +1040,8 @@ confirm, and says nothing when the mode stays the same.
 
 - **Claude Code to Codex.** Auto stays Auto on Codex 0.166.0 or newer with no outward gate. On an
   older Codex, a plain thread runs in Ask ("Codex runs this thread in Ask. Its Auto needs Codex
-  0.166 or newer."), and a worker or orchestrator runs in Bypass. Under Supervised or Publish a
-  worker or orchestrator runs in Bypass, where the gate still asks, so Codex's reviewer never
+  0.166 or newer."), and a worker or orchestrator runs in Allow all. Under Ask first or Ask before merging a
+  worker or orchestrator runs in Allow all, where the gate still asks, so Codex's reviewer never
   answers a push or merge for you.
 - **Codex to Claude Code.** Every mode carries over as it is.
 
@@ -1169,7 +1096,7 @@ the thread, where it waits in the composer as a quoted note.
 
 ## App-tool approval results
 
-Supervised and Publish workspaces can run Codex orchestrators and workers on your
+Ask first and Ask before merging workspaces can run Codex orchestrators and workers on your
 ChatGPT login. Gram prepares `codex-owned-home` under its data directory, with
 `auth.json` symlinked to your CLI's `$CODEX_HOME/auth.json` (or `~/.codex/auth.json`).
 Gram never reads or copies that file; the CLI owns login and token refresh. A login
@@ -1201,7 +1128,7 @@ Before a gated thread starts, resumes or forks, Gram installs prompt rules in it
 owned home. These outrank existing allow rules, including repo `.codex/rules`.
 Gram's command matcher then raises a once-only card for the outward commands the
 workspace's autonomy asks about; approving one never creates an allow rule.
-Supervised asks before ordinary pushes; Publish permits them but still asks
+Ask first asks before ordinary pushes; Ask before merging permits them but still asks
 before force pushes, merges and other irreversible commands. Modes that cannot
 ask remain refused. This is an accident gate over recognized command spellings,
 not protection against arbitrary scripts or a hostile agent.
@@ -1214,11 +1141,11 @@ and preparation/rule installation failures still stop thread startup.
 Gram's app-tool approvals are separate from a CLI's native permissions. Full Auto
 waives an own-worker merge card only after verifying the held workspace worktree
 and branch; following a PR or checkout grants no ownership. When that check fails
-at Full, `merge_when_ready`, `set_auto_merge` and `local_check` refuse to the calling
+at Allow, `merge_when_ready`, `set_auto_merge` and `local_check` refuse to the calling
 agent with the reason and repair steps, without asking you. The agent fixes the
 worktree or PR and calls again; for another thread's claim, its orchestrator should
 merge on the thread that holds it. Unreadable or uncertain state stays blocked and
-can be retried. Supervised and Publish keep their approval cards. Explicitly name a
+can be retried. Ask first and Ask before merging keep their approval cards. Explicitly name a
 follow-on PR when the thread still binds an older main PR. Root pauses, user/worker
 holds, scoped approval provenance and current-head merge checks remain authoritative.
 
@@ -1297,7 +1224,7 @@ registered as a project when the user approves. The approval grants that folder,
 whatever it holds later. Each call shows the user one card with the whole
 workspace, or the whole change before → after, and nothing changes until they approve
 it. An approved change is applied whole or not at all: if the workspace changed, or a new
-folder stopped being a repository, while the card waited, nothing changes. These cards are never answered by Full Auto, Bypass
+folder stopped being a repository, while the card waited, nothing changes. These cards are never answered by Full Auto, Allow all
 or an earlier approval. An orchestrator may propose changes only to its own
 workspace; workers get none of these tools. See
 settings by chat.
@@ -1348,8 +1275,7 @@ Claude and Codex can report five-hour and weekly windows. Claude can also report
 Opus and Sonnet shares. Codex credits appear when reported. Antigravity has separate
 `gemini` and `3p` (Claude/GPT) pools. The latter spends no Claude Code or Codex quota.
 The title bar popover lists the extra family and third-party readings separately. They are advisory. Gemini holds apply only to
-Gemini workers on Antigravity. Copilot reports monthly chat and premium quotas. Premium model
-membership is unavailable, so its `models` field says `"unknown"`. Gateway profiles use their
+Gemini workers on Antigravity. Gateway profiles use their
 own accounts.
 
 A `priority: "low"` brief is held, not spawned, when its agent refuses turns at a subscription
@@ -1888,10 +1814,11 @@ threads, which have no workspace, and memory updates get no shared folder.
     orchestrator's digest gets a tidy line: the five largest top-level folders, when each was last
     written and read, and the largest that has gone a week unwritten and unread as the one to take
     out first. You aren't notified of it.
-- **What a session knows of its copy.** A session's instructions say how many files the folder
-  holds and how large it is, and how its copy stands: complete as of a time (24-hour, UTC), or
-  still arriving, with how many of the files are there and that old and large files come last.
-  `shared_status` gives the same numbers, which version of the folder its copy is in step with
+- **What a session knows of its copy.** A session's instructions say where the folder is and how
+  it works, and nothing that changes: they are passed again whenever the session opens, and a
+  changed system prompt loses the model provider's cache of the whole conversation.
+  `shared_status` says how many files the folder holds and how large it is, how its copy stands
+  (when it was last complete, or how many of the files have arrived), which version of the folder its copy is in step with
   (`version: "812 of 814"`; a copy on the control plane's machine is always at the latest), how many of the machine's own files haven't left it and
   the first of their names, and whether a limit is hit or a round's deletes were refused.
   `shared_get {paths | prefix, waitSeconds}` brings files, named as `<shared>/…` or by their path on
@@ -2051,7 +1978,9 @@ A memory update prepares a candidate. Each workspace chooses how it lands (Memor
 updates, `memoryUpdateMode` in the charter): **Auto**, where a new workspace starts, applies each
 valid run at once as a new memory version, which Revert undoes; **Review** drafts it for the user
 to adopt or discard. A workspace made before Auto was the start, and that never saved a mode, stays
-in Review until someone picks Auto. Auto keeps
+in Review until someone picks Auto. It reads what its own workspace did, never another workspace's
+threads over the same project. A finished conversation in no workspace is read only where the
+project is in this workspace alone and the workspace has no owner. Auto keeps
 native permissions and adopts only validated, bounded output. It is a separate
 transport and permission decision from helper generation and ordinary coding.
 Claude Code supports bounded file-tool memory updates on macOS/Linux with
@@ -2182,11 +2111,19 @@ with 24 hours and 50 new items. Source: [schedule](../packages/server/src/orches
 
 ## Codex ownership and reopening
 
+Every thread and side chat runs on an app-server of its own, which stops when its session closes
+or fails to open, so a rested thread takes its next message whatever the other threads are doing. It
+costs about 25 MB of private memory for each open thread, measured at 0.180.0 on Linux before any
+tools run. Sign-in checks, model lists and history run on other app-servers, which hold no thread.
+Signing in to a connector inside one thread reloads the connectors of every open Codex thread on
+that machine that uses the same Codex home, without ending their turns.
+
 The provider-thread fence outlives Gram listeners and discovery-server retirement.
 As measured at 0.162.1 and assumed since, `thread/closed` or unsubscribe acknowledgement cannot establish
 recorder/writer release. Only observed **owning-child exit** clears the fence.
-After closing the final Gram scope, both replacement-child resume and same cached
-child reopen refuse while that owner lives, including normal closed-thread reopen.
+Where sessions do share an app-server, after closing the final Gram scope both replacement-child
+resume and same cached child reopen refuse while that owner lives, including normal closed-thread
+reopen.
 Held sibling sessions are preserved; Gram does not kill them to clear the fence.
 Multiple scopes on the same exact child/auth identity are counted. An unsettled
 open conservatively requires owner exit too. This is not an OS-wide ownership lock
@@ -2307,6 +2244,30 @@ or failed (red). The menu shows each script's exact command, with its folder in 
 Definitions are read from the project's own folder each time, not from the thread's worktree, so
 an agent editing its worktree's copy changes nothing. No agent tool runs a script: only the
 user's click or key does.
+
+## Goals with a number
+
+A thread outside a project can work towards a number: test time, a bundle's size, the count of
+lint errors. The user says what to reach, and the agent sets it with `set_number_goal`: a name, a
+shell command, a target (at most or at least) and how many tries it may take, 5 unless the user
+says otherwise and 20 at most. `reads` says what the number is: `seconds` is how long the command
+takes, `output` the last number on the last line it prints. The command must exit 0.
+
+Gram runs the command itself, in the thread's checkout on the thread's machine, so the number is
+never the agent's word for it. The first run gives the number it began at, and without one there
+is no goal. After each change the agent calls `measure_goal` with a few words on what it changed.
+Each call uses one try, also when the command fails. A run that a restart or a lost machine cut
+off uses none, and one that takes over an hour counts as failed. A command that takes longer than
+40 seconds keeps running after the call returns, and Gram brings the agent its number.
+
+The goal is reached when the last number meets the target, and spent when the tries are used.
+Until it is reached, the agent can set another only after a new message from the user, so it can't
+loosen the target on its own. The command and the files it reads are the repository's, which the
+agent can edit: read the diff as well as the number.
+
+Setting a goal asks the user first, naming the command, unless the thread bypasses permissions.
+That approval covers the later runs of the same command. A thread in plan mode runs none. Each
+measurement stands in the transcript as a line with the number, the target and the try.
 
 ## Verify recipes
 
@@ -2543,7 +2504,7 @@ exits cleanly is never called merged, since it may only have queued the merge, a
 --auto` is named as asking GitHub to merge when ready. A push names its branch only when the
 command does.
 
-Claude Code, and Codex while it asks Gram about every command (Bypass under the outward gate),
+Claude Code, and Codex while it asks Gram about every command (Allow all under the outward gate),
 write each such shell command to a log on this machine and flush it to disk before letting it run:
 one small append and fsync per outward command, a few milliseconds on an SSD. Claude does the same
 for Gram's own outward tools; on Codex those are recorded as they stream, not before. So a crash
@@ -2557,7 +2518,7 @@ the thread removes both.
 
 The note falls back to asking the worker to check its worktree, git history and GitHub when Gram
 can't vouch for the turn: no record (lost, unreadable or from an older Gram), a session on another
-machine, a session that didn't log each outward command before running it (Codex outside Bypass
+machine, a session that didn't log each outward command before running it (Codex outside Allow all
 under the gate, OpenCode), Antigravity or Grok Build, a turn that handed work to a subagent whose
 calls its harness doesn't stream to Gram, or a session Gram left running in its host when it quit.
 
@@ -2591,6 +2552,28 @@ orchestrator.
 Source: [storage](../packages/server/src/git/storage.ts),
 [sweep](../packages/server/src/git/worktree-gc.ts),
 [Storage page](../apps/web/src/settings/storage-page.tsx).
+
+### Old tool outputs (Labs)
+
+"Cut old tool outputs" on the same page is off until turned on, and what it cuts is gone for good.
+It is for a database in a file on this machine; a server with a kept store never runs it. Hourly,
+each closed-down (`cold`) thread left for 30 days, or 2 if another thread started it, has every text
+over 400 characters in its tools' answers cut to the last 300, and inline pictures removed. A
+subagent's messages in any thread are cut after 2 days. What people and agents wrote, each call's
+name, input, state and exit code, and the answers of Gram's own tools, questions and subagents stay.
+Search then finds the first 500 characters of those calls' inputs. Resuming a thread is unaffected:
+the agent reads its own session file.
+
+SQLite reuses freed room but keeps the file's size. So once a fifth of the file and at least 100 MB
+is empty, nothing works, no thread was used for an hour and the disk has room for two more copies,
+Gram writes the database anew. Every other write waits until that is done: about a minute for 3 GB.
+
+`GRAM_HISTORY_READ_LOG=1` logs how old the messages and tool outputs that windows ask for are, with
+their sizes and no text or ids.
+
+Source: [the sweep](../packages/server/src/outputs/old-outputs.ts),
+[what is cut](../packages/server/src/outputs/shorten-output.ts),
+[the read log](../packages/server/src/runtime/history-read-log.ts).
 
 ## Browser, notifications and dictation
 
@@ -2923,6 +2906,8 @@ Settings → Keyboard (one binding in `keybindings.json`) to a chord or one modi
 included where the app sees it. Held alone, it works anywhere in the window and dictates into
 the composer in use: a tap or a press with another key discards silently, and a double tap keeps
 listening until the next press. Synthesised tones mark the start and the stop.
+When the microphone goes away during a dictation, unplugged say, the dictation stops, keeps the
+words it heard and says so.
 In Accurate mode (the default where the models are downloaded) each pause also runs NVIDIA
 Parakeet TDT over the utterance, its silence trimmed by Silero VAD, and commits that text with
 punctuation in place of the live words; Live commits the streaming text alone.

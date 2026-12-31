@@ -6,7 +6,7 @@ import { ThreadId } from "./ids.ts";
  * exists, in a folder.
  */
 export const FsFilesFields = {
-  /** Lists the thread's checkout; a `path` resolves inside it. */
+  /** Lists the thread's checkout; a `path` resolves inside it, or is in another of its checkouts. */
   threadId: Schema.optionalKey(ThreadId),
   /** Without a thread, an absolute folder. */
   path: Schema.optionalKey(Schema.String),

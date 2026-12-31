@@ -11,7 +11,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ReadingAs, SERVER } from "../embedding/readable-by.ts";
-import { RoutedFor } from "../host/ownership.ts";
+import { agentCaller, RoutedFor } from "../host/ownership.ts";
 import type { RemoteHosts } from "../host/remote-hosts.ts";
 import type { WorkerHosts } from "../host/worker-host.ts";
 import type { ThreadStore } from "../persistence/thread-store.ts";
@@ -98,9 +98,13 @@ export const makeDreamMachine = (deps: {
                 : yield* store.getThread(id).pipe(Effect.orElseSucceed(() => undefined));
             if (orchestrator === undefined) return yield* effect;
             return yield* effect.pipe(
-              Effect.provideService(RoutedFor, {
-                person: workerHosts.ownerOf(hostOf(effectiveCheckout(orchestrator))),
-              }),
+              Effect.provideService(
+                RoutedFor,
+                agentCaller(
+                  workerHosts.ownerOf(hostOf(effectiveCheckout(orchestrator))),
+                  orchestrator,
+                ),
+              ),
               Effect.provideService(ReadingAs, SERVER),
             );
           });

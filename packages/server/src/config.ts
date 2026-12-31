@@ -4,6 +4,7 @@ import {
   InvalidState,
   type RuntimeFeatureId,
 } from "@gram/contracts";
+import { SINK_MESSAGE_EVENT_MAX_BYTES } from "@gram/contracts/server";
 import { isAbsolute } from "node:path";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -57,6 +58,7 @@ export const ENDPOINT_TOKEN_VARIABLES = [
   "GRAM_DECISION_HOOK_TOKEN",
   "GRAM_EVENT_SINK_TOKEN",
   "GRAM_GITHUB_ROUTE_TOKEN",
+  "GRAM_STORE_TOKEN",
 ] as const;
 
 /** `endpointFrom`, telling a URL that was given and can't be used from one that wasn't given. */
@@ -168,6 +170,13 @@ export interface ServerConfigShape {
    */
   readonly spendCapUrl?: string;
   /**
+   * `GRAM_THREAD_PORT_URL=<http(s) URL>`: where this deployment opens a port of a thread's machine
+   * (`ports/thread-ports-route.ts`) in a browser, `$port` standing for the port and `$threadHex`
+   * for the thread's id without its dashes. Threads on a machine are told their own
+   * (`ports/link-note.ts`). Absent, or without either: they are told of none.
+   */
+  readonly threadPortUrl?: string;
+  /**
    * Asked before each outward action (`embedding/decision-hook.ts`): `GRAM_DECISION_HOOK_URL`,
    * with `GRAM_DECISION_HOOK_TOKEN`. Absent, nothing is asked. Given but unusable, everything
    * the hook would be asked about is refused: a mistyped URL must not turn the hook off.
@@ -179,6 +188,12 @@ export interface ServerConfigShape {
    */
   readonly githubRoute?: EndpointSetting;
   /**
+   * Holds the server's state in place of the data directory's database (`persistence/kept-store.ts`):
+   * `GRAM_STORE_URL`, with `GRAM_STORE_TOKEN` or `GRAM_STORE_TOKEN_FILE`. Unusable, the server
+   * doesn't start.
+   */
+  readonly store?: EndpointSetting;
+  /**
    * Sent what happens, in order (`embedding/event-sink.ts`): `GRAM_EVENT_SINK_URL`, with
    * `GRAM_EVENT_SINK_TOKEN`. Absent or unusable, nothing is recorded or sent.
    */
@@ -188,6 +203,17 @@ export interface ServerConfigShape {
    * (`GRAM_EVENT_SINK_MESSAGES=1`). Nothing without `eventSink`.
    */
   readonly eventSinkMessages?: boolean;
+  /**
+   * The most one of those events is, in bytes of its JSON (`GRAM_EVENT_SINK_MESSAGE_MAX_BYTES`), for
+   * a receiver that takes more than `SINK_MESSAGE_EVENT_MAX_BYTES`. When it is raised, what was cut
+   * to fit before is sent again, whole.
+   */
+  readonly eventSinkMessageMaxBytes?: number;
+  /**
+   * Where a running turn's text is sent while somebody follows it (`embedding/live-text.ts`):
+   * `GRAM_EVENT_SINK_LIVE_URL`, with the sink's token. Nothing without `eventSink`.
+   */
+  readonly liveText?: EndpointConfig;
   /**
    * The sink's receiver tells the people an ask waits on of it itself, as a notification of its
    * own (`GRAM_ASKS_NOTIFY_PEOPLE=1`): an orchestrator's `notify_user` that only repeats a worker's
@@ -240,6 +266,17 @@ export const spendCapUrlOf = (value: string | undefined): string | undefined => 
   return url !== undefined && url.length <= 1000 && /^https?:\/\/\S+$/.test(url) ? url : undefined;
 };
 
+const threadPortUrlOf = (value: string | undefined): string | undefined => {
+  const url = value?.trim();
+  return url !== undefined &&
+    url.length <= 1000 &&
+    /^https?:\/\/[^\s`]+$/.test(url) &&
+    url.includes("$port") &&
+    url.includes("$threadHex")
+    ? url
+    : undefined;
+};
+
 export const LOOPBACK_HOST = "127.0.0.1";
 
 /**
@@ -267,7 +304,9 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
     const appBuild = env["GRAM_APP_BUILD"];
     const debounceMs = Number(env["GRAM_ORCHESTRATION_DEBOUNCE_MS"]);
     const moveMinutes = Number(env["GRAM_MACHINE_MOVE_MINUTES"]);
+    const messageMaxBytes = Number(env["GRAM_EVENT_SINK_MESSAGE_MAX_BYTES"]);
     const spendCapUrl = spendCapUrlOf(env["GRAM_SPEND_CAP_URL"]);
+    const threadPortUrl = threadPortUrlOf(env["GRAM_THREAD_PORT_URL"]);
     const listenHost = listenHostFrom(env);
     const embed = embedFromEnv(env);
     if (env === process.env) scrubEmbedSecrets(env);
@@ -284,6 +323,16 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
       env["GRAM_EVENT_SINK_URL"],
       env["GRAM_EVENT_SINK_TOKEN"],
       env["GRAM_EVENT_SINK_TOKEN_FILE"],
+    );
+    const liveText = endpointSetting(
+      env["GRAM_EVENT_SINK_LIVE_URL"],
+      env["GRAM_EVENT_SINK_TOKEN"],
+      env["GRAM_EVENT_SINK_TOKEN_FILE"],
+    );
+    const store = endpointSetting(
+      env["GRAM_STORE_URL"],
+      env["GRAM_STORE_TOKEN"],
+      env["GRAM_STORE_TOKEN_FILE"],
     );
     const githubRoute = endpointSetting(
       env["GRAM_GITHUB_ROUTE_URL"],
@@ -319,6 +368,7 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
         : {}),
       ...(env["GRAM_HEADLESS"] === "1" ? { headless: true } : {}),
       ...(spendCapUrl === undefined ? {} : { spendCapUrl }),
+      ...(threadPortUrl === undefined ? {} : { threadPortUrl }),
       ...(env["GRAM_MERGE_UNAVAILABLE"]?.trim()
         ? { mergeUnavailable: env["GRAM_MERGE_UNAVAILABLE"].trim().slice(0, 300) }
         : {}),
@@ -331,7 +381,14 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
       ...(decisionHook === undefined ? {} : { decisionHook }),
       ...(githubRoute === undefined ? {} : { githubRoute }),
       ...(eventSink === undefined ? {} : { eventSink }),
+      ...(eventSink === undefined || liveText === undefined || liveText === ENDPOINT_UNUSABLE
+        ? {}
+        : { liveText }),
+      ...(store === undefined ? {} : { store }),
       ...(env["GRAM_EVENT_SINK_MESSAGES"] === "1" ? { eventSinkMessages: true } : {}),
+      ...(Number.isSafeInteger(messageMaxBytes) && messageMaxBytes > SINK_MESSAGE_EVENT_MAX_BYTES
+        ? { eventSinkMessageMaxBytes: messageMaxBytes }
+        : {}),
       ...(env["GRAM_ASKS_NOTIFY_PEOPLE"] === "1" ? { asksNotifyPeople: true } : {}),
       ...(env["GRAM_CONTINUE_CUT_TURNS"] === "1" ? { continueCutTurns: true } : {}),
       ...(secretPaths.length === 0 ? {} : { secretPaths }),

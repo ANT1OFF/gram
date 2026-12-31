@@ -110,6 +110,22 @@ describe.skipIf(!hasGit)("GitCheckoutLive", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.live("takes back a worktree it made, and never one that was there before", () =>
+    Effect.gen(function* () {
+      const root = repo();
+      const checkouts = yield* CheckoutService;
+      const request = { kind: "newWorktree", branch: "feat/x" } as const;
+      const made = yield* checkouts.prepare(request, [], root);
+      yield* checkouts.discard(made);
+      expect(fs.existsSync(made.path)).toBe(false);
+      const there = yield* checkouts.prepare(request, [], root);
+      const again = yield* checkouts.prepare(request, [], root);
+      expect(again.path).toBe(there.path);
+      yield* checkouts.discard(again);
+      expect(fs.existsSync(there.path)).toBe(true);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.live(
     "prepares current, new and existing checkouts with repoRoot and the one-thread guard",
     () =>
@@ -174,6 +190,24 @@ describe.skipIf(!hasGit)("GitCheckoutLive", () => {
         );
         expect(stray).toMatchObject({ _tag: "GitError" });
       }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.live("drops the saved files of a thread in each of its repositories, however it closes", () =>
+    Effect.gen(function* () {
+      const [api, web] = [repo(), repo()];
+      const checkouts = yield* CheckoutService;
+      const checkpoints = yield* Checkpoints;
+      for (const options of [{}, { removeWorktree: { force: true } }]) {
+        const branch = `b-${Object.keys(options).length}`;
+        const own = yield* checkouts.prepare({ kind: "newWorktree", branch }, [], api);
+        const other = yield* checkouts.prepare({ kind: "newWorktree", branch }, [], web);
+        const thread = { ...threadAt(own), extraCheckouts: [other] };
+        for (const { path } of [own, other]) yield* checkpoints.snapshot(path, thread.id, "turn-1");
+        yield* release(thread, options);
+        expect(yield* checkpoints.list(api, thread.id)).toEqual([]);
+        expect(yield* checkpoints.list(web, thread.id)).toEqual([]);
+      }
+    }).pipe(Effect.provide(TestLayer)),
   );
 
   it.live(

@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
+import { AgentKind } from "./agent-kind.ts";
 import { TurnId } from "./ids.ts";
+import { ReasoningVariant } from "./reasoning-variant.ts";
 
 /**
  * What kind of failure ended a turn, as far as the agent's own error report tells. `gatewayRefused`
@@ -31,6 +33,7 @@ export const isSpendCap = (failure: {
 
 const SAFETY_REFUSAL_CODES: ReadonlySet<string> = new Set([
   "cyberPolicy",
+  "bioPolicy",
   "misalignmentPolicyViolation",
 ]);
 
@@ -49,9 +52,10 @@ export const isProviderRefusal = (failure: {
 
 /**
  * A gateway's refusal of a model it grants the caller no use of ("This agent is not allowed to use
- * the model …"), a `modelUnavailable` failure that its status (403) would read as a refused key.
+ * the model …", "Your organisation does not allow the model …"), a `modelUnavailable` failure that its status (403) would read as a refused key.
  */
-export const MODEL_NOT_GRANTED = /not allowed to use (?:the )?model\b/i;
+export const MODEL_NOT_GRANTED =
+  /not allowed to use (?:the )?model\b|\bdoes not allow the model\b/i;
 
 /** The classified part of an agent's error: no text of the agent's or the API's. */
 export const AgentFailure = Schema.Struct({
@@ -113,6 +117,19 @@ export class LimitWait extends Schema.Opaque<LimitWait>()(
      * (`limitDetail`): "You have reached the usage limit of your Claude login."
      */
     detail: Schema.optionalKey(Schema.String),
+    /**
+     * The backup the thread moves to at `resumeAt` rather than waiting its provider out: the next
+     * of its profile's `fallbacks`, opened as a fresh session with the recent turns. An `outage` is
+     * a provider that can't be reached, a `limit` one that is out of usage for a while.
+     */
+    backup: Schema.optionalKey(
+      Schema.Struct({
+        agent: AgentKind,
+        model: Schema.String,
+        effort: Schema.optionalKey(ReasoningVariant),
+        why: Schema.Literals(["limit", "outage"]),
+      }),
+    ),
   }),
 ) {}
 
@@ -221,6 +238,8 @@ export const MachineIncident = Schema.Struct({
   saved: Schema.optionalKey(Schema.Number),
   /** The command that was running when it went, if one was. */
   during: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(MACHINE_LOST_DURING_MAX))),
+  /** No turn was open when it went, but a background task or subagent was still at work. */
+  background: Schema.optionalKey(Schema.Literal(true)),
 });
 export type MachineIncident = typeof MachineIncident.Type;
 

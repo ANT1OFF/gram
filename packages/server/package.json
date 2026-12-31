@@ -16,13 +16,15 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@ai-sdk/openai-compatible": "3.0.109",
+    "@ai-sdk/openai-compatible": "3.0.112",
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
     "@gram/agents": "workspace:*",
     "@gram/contracts": "workspace:*",
     "@gram/git": "workspace:*",
-    "@modelcontextprotocol/sdk": "catalog:",
+    "@modelcontextprotocol/client": "catalog:",
+    "@modelcontextprotocol/node": "catalog:",
+    "@modelcontextprotocol/server": "catalog:",
     "ai": "catalog:",
     "effect": "catalog:",
     "ghostty-web": "catalog:",

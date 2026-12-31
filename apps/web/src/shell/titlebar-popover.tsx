@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { Expand, useMotionLevel } from "@/motion";
+import { Expand } from "@/motion/expand";
+import { useMotionLevel } from "@/motion/level";
 
 /**
  * A title bar control's popover: anchored under its trigger at the right, unfolding with `Expand`

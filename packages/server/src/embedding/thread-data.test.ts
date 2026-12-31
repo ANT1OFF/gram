@@ -7,6 +7,7 @@ const thread = (extra: Record<string, unknown> = {}) =>
     id: "thread-1",
     title: "Fix the docs",
     model: { agent: "claude", model: "opus" },
+    mode: "default",
     parked: false,
     ...extra,
   }) as unknown as Thread;
@@ -35,6 +36,16 @@ describe("threadData", () => {
 
   it("sends none for a thread whose turns didn't fail, which clears an earlier one", () => {
     expect(threadData(thread())).not.toHaveProperty("lastError");
+  });
+
+  it("sends the permission mode, and the effort only when one is chosen", () => {
+    expect(threadData(thread())).toMatchObject({ mode: "default" });
+    expect(threadData(thread())).not.toHaveProperty("effort");
+    const chosen = { agent: "claude", model: "opus", variant: "high" };
+    expect(threadData(thread({ mode: "plan", model: chosen }))).toMatchObject({
+      mode: "plan",
+      effort: "high",
+    });
   });
 
   it("names the machine a worker was put on, and none once it is back on its orchestrator's", () => {

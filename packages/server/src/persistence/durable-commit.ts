@@ -13,6 +13,7 @@ import {
   SqlError,
   ConnectionError,
 } from "../platform/unstable.ts";
+import { type LateClient, lateMessages } from "./late-loading.ts";
 import * as WriterWorker from "./writer-worker.ts";
 
 const discardConnection = Symbol("discard durable SQLite connection");
@@ -38,7 +39,10 @@ export const durableSqliteLayer = (
     | (Pick<SqliteClient.SqliteClientConfig, "filename" | "readonly" | "busyTimeout"> & {
         readonly offLoop?: false | undefined;
       })
-    | (Pick<SqliteClient.SqliteClientConfig, "filename"> & { readonly offLoop: true }),
+    | (Pick<SqliteClient.SqliteClientConfig, "filename"> & {
+        readonly offLoop: true;
+        readonly keep?: WriterWorker.WriterKeep | undefined;
+      }),
   initialize?: (sql: SqlClient.SqlClient) => Effect.Effect<void, SqlError>,
 ): Layer.Layer<SqlClient.SqlClient, SqlError> =>
   Layer.effect(
@@ -81,7 +85,7 @@ export const durableSqliteLayer = (
           return yield* Effect.gen(function* () {
             const context = yield* Layer.buildWithScope(
               options.offLoop === true
-                ? WriterWorker.layer({ filename: options.filename })
+                ? WriterWorker.layer({ filename: options.filename, keep: options.keep })
                 : SqliteClient.layer(options),
               scope,
             );
@@ -125,7 +129,7 @@ export const durableSqliteLayer = (
           return (yield* available).connection;
         }),
       );
-      return yield* SqlClient.make({
+      const client = yield* SqlClient.make({
         driver: "gram-durable-commit",
         acquirer: acquire,
         transactionAcquirer: acquire,
@@ -143,6 +147,23 @@ export const durableSqliteLayer = (
         onCommitFailure: (conn) =>
           conn.executeUnprepared("ROLLBACK", [], undefined).pipe(Effect.asVoid),
       });
+      const late = options.offLoop === true ? options.keep?.late : undefined;
+      if (late === undefined) return client;
+      const fill: WriterWorker.FillThreads = (...group) =>
+        gate.withPermit(
+          Effect.flatMap(available, ({ connection }) =>
+            WriterWorker.isFilling(connection)
+              ? connection[WriterWorker.fillThreads](...group)
+              : Effect.void,
+          ),
+        );
+      return Object.assign(client, {
+        [lateMessages]: {
+          messages: late,
+          settled: gate.withPermit(Effect.void),
+          load: WriterWorker.sharedLoads(late, fill),
+        },
+      } satisfies LateClient);
     }),
   ).pipe(Layer.provide(Reactivity.layer));
 

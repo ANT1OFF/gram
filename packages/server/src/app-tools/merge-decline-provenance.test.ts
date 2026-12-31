@@ -7,7 +7,11 @@ import type { RequestId } from "@gram/contracts";
 import { ActingPerson } from "../embedding/person.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
-import { RuntimeTestLayer, respondAsShown, waitFor } from "../runtime/test-harness.ts";
+import {
+  ClonedRuntimeTestLayer as RuntimeTestLayer,
+  respondAsShown,
+  waitFor,
+} from "../runtime/test-harness.ts";
 import { RETRY_DEADLINE, ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { callAppTool } from "./http-mcp.ts";
 import { AppToolRegistry, defineAppTool } from "./registry.ts";

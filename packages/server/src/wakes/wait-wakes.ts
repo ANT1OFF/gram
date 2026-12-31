@@ -30,7 +30,7 @@ export const WAIT_NEWS_KEY = "wait-news";
  * (`waitNoteText`) follows it and says which item, and whether it was marked done or dismissed.
  */
 export const WAIT_NEWS_TEXT =
-  "Gram, not the user: the user settled an item of yours on their Waiting on you list.";
+  "Gram, not the user: an item of yours on the user's Waiting on you list was settled.";
 
 /** How long past its time an owed wake is still sent; older news waits for the next message. */
 export const WAIT_WAKE_MAX_AGE_MS = DAY_MS;

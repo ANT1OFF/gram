@@ -62,8 +62,8 @@ export const autonomyNote = (
   if (ceiling === undefined || RANK[ceiling] >= RANK[here]) return undefined;
   const to = presentAutonomy(ceiling).label;
   return {
-    title: `Autonomy becomes ${to}`,
-    line: `It is ${presentAutonomy(here).label} here. ${organisation} allows ${to} at most.`,
+    title: `Pushes and merges become “${to}”`,
+    line: `They are “${presentAutonomy(here).label}” here. ${organisation} allows “${to}” at most.`,
   };
 };
 

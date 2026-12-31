@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ServerConfig } from "../config.ts";
 import { HttpServer } from "../platform/unstable.ts";
-import { TEST_CONFIG } from "../runtime/test-harness.ts";
+import { TEST_CONFIG } from "../runtime/test-config.ts";
 import {
   RECHECK_MS,
   RECOVERY_DELAYS_MS,

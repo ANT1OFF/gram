@@ -146,6 +146,67 @@ describe("pending requests when a turn ends", () => {
       });
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
+
+  it.effect("keeps a helper agent's card past the turn", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const store = yield* ThreadStore;
+      const fake = yield* FakeAgentControl;
+      const thread = yield* runtimes.create({
+        projectRoot: "/work/repo",
+        checkout: { kind: "main", path: "/work/repo" },
+        input: { text: "one" },
+      });
+      const session = yield* waitFor(
+        "the first send",
+        fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
+      );
+      const ask = (name: string, helper: boolean) =>
+        session.emit({
+          type: "request",
+          request: {
+            kind: "approval",
+            id: name as RequestId,
+            toolName: "Bash",
+            displayName: "Bash",
+            input: { command: "npm test" },
+            suggestions: [],
+            ...(helper ? { helper: true } : {}),
+          },
+        });
+      const open = store
+        .listRequests(thread.id)
+        .pipe(Effect.map((requests) => requests.map(({ id }) => id as string)));
+      const has = (...ids: ReadonlyArray<string>) =>
+        waitFor(ids.join(), open.pipe(Effect.map((now) => now.join() === ids.join())));
+      yield* ask("own", false);
+      yield* ask("helpers", true);
+      yield* has("own", "helpers");
+      yield* session.emit(
+        { type: "turnEnd", reason: "completed" },
+        { type: "status", status: "awaitingApproval" },
+      );
+      yield* has("helpers");
+      yield* waitStatus(thread.id, "needsApproval");
+
+      const [card] = yield* store.listRequests(thread.id);
+      yield* runtimes.respond(
+        thread.id,
+        card!.id,
+        { kind: "approval", decision: "allow", scope: "once" },
+        card!.shown,
+      );
+      yield* has();
+      yield* session.emit({ type: "status", status: "idle" });
+      yield* waitStatus(thread.id, "idle");
+
+      // Nobody is left to hear the answer once its session is gone.
+      yield* ask("orphan", true);
+      yield* has("orphan");
+      yield* session.end();
+      yield* has();
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
 });
 
 describe("what a crash left behind", () => {

@@ -31,6 +31,8 @@ The person reads this conversation as a plain chat. They see what you send with 
  * - The session is held to the profile's one MCP server, by its address, or to none. What the
  *   policy already keeps out stays out: its denylist is kept, and a server its allowlist or its
  *   denylist leaves out isn't given, so a profile only ever narrows.
+ * - A thread that runs no commands (`ThreadProfile.commands`) gets no shared server, since one may
+ *   be a program, and can't write to the sessions of others.
  */
 export const withProfile = (
   policy: SessionPolicy,
@@ -52,9 +54,14 @@ export const withProfile = (
     connectorListed(policy.mcpDenylist ?? [], profile.server)
       ? undefined
       : profile.server;
-  const { mcpServer: _, browser: _browser, ...rest } = policy;
+  const { mcpServer: _, browser: _browser, peerMessaging, ...rest } = policy;
   return {
     ...rest,
+    ...(profile.commands === undefined
+      ? peerMessaging === undefined
+        ? {}
+        : { peerMessaging }
+      : { commands: profile.commands, noSharedServers: true }),
     ...(instructions === "" ? {} : { instructions }),
     outwardGate: stricter(policy.outwardGate, gateOf(profileAutonomyOf(profile))),
     mcpAllowlist: server === undefined ? [] : [server.url],

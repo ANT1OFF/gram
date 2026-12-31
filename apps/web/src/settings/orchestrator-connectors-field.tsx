@@ -29,8 +29,8 @@ export function OrchestratorConnectorsField({
             session.
           </p>
           <p>
-            Empty gives a Claude orchestrator your connectors through tool search, except on a
-            gateway key, which gets none. Codex orchestrators keep their own connectors, as far as
+            Empty gives a Claude orchestrator your connectors through tool search, and none where
+            tool search is turned off. Codex orchestrators keep their own connectors, as far as
             their workspace allows.
           </p>
         </>
@@ -43,7 +43,6 @@ export function OrchestratorConnectorsField({
         "tools",
         "orchestrator",
         "tool search",
-        "gateway",
       ]}
       htmlFor={id}
     >

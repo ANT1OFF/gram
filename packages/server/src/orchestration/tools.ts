@@ -1,5 +1,6 @@
 import { makeJobTools } from "../jobs/start-job.ts";
 import { spawnDescription } from "./spawn-description.ts";
+import { suggestNextTool } from "./suggest-next-tool.ts";
 import {
   ANSWER_SOURCE_MAX,
   AppToolError,
@@ -96,6 +97,7 @@ import {
   withPlaced,
   type SandboxPrepared,
 } from "./worker-sandbox.ts";
+import { SPAWN_REACH, scopeOf, spawnDecision } from "./spawn-reach.ts";
 import { spawnRepositories } from "./worker-repositories.ts";
 import { machineClaimsFor } from "../embedding/worker-machine-claims.ts";
 import { ServerConfig } from "../config.ts";
@@ -175,7 +177,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         machine: Schema.optionalKey(Schema.NonEmptyString),
         model: Schema.optionalKey(Schema.String),
         effort: Schema.optionalKey(ReasoningVariant),
-        scope: Schema.optionalKey(Schema.Array(Schema.String)),
+        ...SPAWN_REACH,
         readAlso: Schema.optionalKey(Schema.Array(Schema.String)),
         clientRequestId: Schema.optionalKey(Schema.String),
         group: Schema.optionalKey(Schema.NonEmptyString),
@@ -196,9 +198,9 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
           ),
         ),
       }),
-      resolve: (caller, { userMessages, sandbox, holdMerge, ...rest }) =>
+      resolve: (caller, { userMessages, sandbox, holdMerge, paths, ...rest }) =>
         Effect.gen(function* () {
-          const asked = { ...rest, ...mergeHoldOf(holdMerge) };
+          const asked = { ...rest, ...scopeOf(rest.scope, paths), ...mergeHoldOf(holdMerge) };
           if (sandbox !== undefined && asked.machine !== undefined)
             return yield* new AppToolError({
               tool: "spawn_worker",
@@ -233,19 +235,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         }),
       needsApproval: (caller, _input, pinned) => orchestration.spawnNeedsApproval(caller, pinned),
       describe: (caller, input) => orchestration.describeSpawn(caller, input),
-      decision: (_caller, input) => ({
-        action: "spawn",
-        detail: {
-          title: input.title,
-          project: input.project,
-          feature: input.feature,
-          ...(input.alsoIn === undefined ? {} : { alsoIn: input.alsoIn }),
-          ...(input.model === undefined ? {} : { model: input.model }),
-          ...(input.machine === undefined ? {} : { machine: input.machine }),
-          ...(input.branch === undefined ? {} : { branch: input.branch }),
-          ...(input.browser === true ? { browser: true } : {}),
-        },
-      }),
+      decision: (_caller, input) => spawnDecision(input),
       handle: (caller, input, { carded }) =>
         Effect.gen(function* () {
           const plan: SandboxPlan | undefined =
@@ -287,7 +277,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
             : {
                 ...spawned,
                 machine: instead.name,
-                moved: `${instead.refused} had no memory room for this worker, its provider said, so it runs on ${instead.joined === true ? `${instead.name}, a shared machine another spawn was bringing up with the same picks` : `a new shared machine, ${instead.name}, started for it with the same picks`}.`,
+                moved: `${instead.refused} ${instead.pausing === true ? "was being put to rest" : "had no memory room for this worker"}, its provider said, so it runs on ${instead.joined === true ? `${instead.name}, a shared machine another spawn was bringing up with the same picks` : `a new shared machine, ${instead.name}, started for it with the same picks`}.`,
               };
         }).pipe(
           Effect.scoped,
@@ -1033,7 +1023,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         name: "ask_user",
         class: "self",
         description:
-          "Ask the user a question without waiting for the answer. It is kept in questions.md in your memory and shown in the Work list and in Memory with an Answer button; the answer reaches you as a message naming its id, with the entry already closed. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`, the label you would pick; the user can always answer in their own words. Put what the user needs to decide in `context`. An existing `id`, or an open question's words, updates that entry, and a closed one's `id` reopens it." +
+          "Ask the user a decision without waiting for the answer. Ask each once: what waits already is updated by its `id`. It is kept in questions.md in your memory and shown in the Work list and in Memory with an Answer button; the answer reaches you as a message naming its id, with the entry already closed. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`, the label you would pick; the user can always answer in their own words. Put what the user needs to decide in `context`, in plain words, with what it holds up. An existing `id`, or an open question's words, updates that entry, and a closed one's `id` reopens it." +
           VISUALS_HELP +
           ' A question picking a mock\'s direction always carries it this way, never as a bare path in `context`; `mock: ""` takes it away.',
       },
@@ -1114,6 +1104,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       listWorkers,
       setStage,
       setGroup,
+      suggestNextTool(orchestration),
       answerWorker,
       askQuestionTool,
       forwardQuestionTool,

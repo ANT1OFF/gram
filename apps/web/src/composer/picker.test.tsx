@@ -31,14 +31,14 @@ const mode = (value: PermissionMode, labelled: boolean) => (
 it("as a glyph alone names the mode on hover and keeps its warning tint", async () => {
   const user = userEvent.setup();
   render(mode("bypassPermissions", false));
-  const trigger = screen.getByRole("combobox", { name: "Mode: Bypass" });
+  const trigger = screen.getByRole("combobox", { name: "Mode: Allow all" });
   expect(trigger.getAttribute("data-warning")).toBe("true");
   expect(trigger.querySelector("[data-testid=mode-glyph]")).not.toBeNull();
   expect(trigger.querySelector("[data-toolbar-label]")?.className).toContain("sr-only");
   // The tooltip names the value and still says why it warns.
   expect(trigger.getAttribute("title")).toBeNull();
   await user.hover(trigger);
-  const tip = await screen.findByText(/^Mode: Bypass/);
+  const tip = await screen.findByText(/^Mode: Allow all/);
   expect(tip.textContent).toContain("tools run without asking for approval");
   // The open list spells out every mode, each with what it lets the agent do.
   await user.click(trigger);

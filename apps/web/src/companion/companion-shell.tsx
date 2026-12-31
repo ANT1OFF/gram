@@ -255,21 +255,19 @@ function GramCompanion({ windowed }: { windowed: boolean }) {
     target === undefined || (target.status !== "running" && target.status !== "starting");
   const working = !settled || workers !== undefined;
 
-  const screen = Side.useSharedScreen();
-  const side = { ...Side.useSideView(screen), screen };
+  const side = Side.useSideView();
   const sideState = useCompanion((s) => s.side);
   const visibleTab = Side.visibleTab(sideState, side.tabs);
   const activity = useActivityControl({
     tasks: open,
     plan,
-    folded: Side.foldedTab(sideState, side.tabs, side.screen) === "activity",
+    folded: Side.foldedTab(sideState, side.tabs) === "activity",
     inPanel: visibleTab !== undefined && side.tabs.includes("activity"),
     selected: visibleTab === "activity",
   });
 
   return (
     <>
-      <Side.SharingStatus screen={screen} />
       <CompanionPresence
         threadId={threadId}
         state={state}

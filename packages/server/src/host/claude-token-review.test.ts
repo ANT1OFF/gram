@@ -131,6 +131,7 @@ const hostsOver = (
   watch: () => () => {},
   onGoing: () => () => {},
   accessFrom: () => {},
+  epochFrom: () => {},
   provisionedOrigin: undefined,
   closeProvisioned: () => {},
 });

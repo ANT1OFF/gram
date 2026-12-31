@@ -244,6 +244,8 @@ const reopenedRun = (
   turns: ReadonlyArray<ReopenedTurn>,
   /** Fills the project folder before the first open. */
   setup?: (cwd: string) => void,
+  /** Play the turns as an ordinary thread's while another one, which took the first answer, is open. */
+  beside = false,
 ) =>
   Effect.gen(function* () {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "gram-codex-live-reopen-")));
@@ -298,6 +300,20 @@ const reopenedRun = (
       const host = yield* CodexHost;
       const events: Array<ReadonlyArray<AgentEvent>> = [];
       let threadId: string | undefined;
+      const audience = beside ? { audience: "plain" as const } : {};
+      if (beside) {
+        const other = yield* host.open({
+          threadId: ThreadId.make("live-beside"),
+          cwd,
+          model: { agent: "codex", model: "gpt-5.5", profileId: profile.id },
+          ...audience,
+        });
+        yield* other.send({ text: "beside" });
+        yield* other.events.pipe(
+          Stream.takeUntil((event: AgentEvent) => event.type === "turnEnd"),
+          Stream.runDrain,
+        );
+      }
       for (const turn of turns) {
         globalInstructions = turn.globalInstructions ?? globalInstructions;
         const resumeId = turn.fresh === true ? undefined : threadId;
@@ -308,6 +324,7 @@ const reopenedRun = (
               cwd,
               model: { agent: "codex", model: "gpt-5.5", profileId: profile.id },
               permissionMode: "bypassPermissions",
+              ...audience,
               ...(resumeId === undefined ? {} : { resumeId, codexHome: "gateway" }),
               ...(turn.instructions === undefined ? {} : { instructions: turn.instructions }),
               ...(turn.outwardGate === undefined ? {} : { outwardGate: turn.outwardGate }),
@@ -336,7 +353,7 @@ const reopenedRun = (
       const transcript = yield* read({ cwd, agentSessionId: threadId! });
       const elsewhere = yield* Effect.flip(read({ cwd: root, agentSessionId: threadId! }));
       return { events, listed, transcript, elsewhere, threadId };
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(layer));
     server.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     return { ...result, bodies, cwd };
@@ -499,6 +516,22 @@ describe.skipIf(!live)("Codex adapter, live", () => {
           { role: "assistant", text: "Second.", tools: undefined },
         ]);
         expect(run.elsewhere._tag).toBe("NotFound");
+      }),
+    90_000,
+  );
+  it.live(
+    "GRAM_LIVE_CODEX: a rested thread takes its next message while another thread stays open",
+    () =>
+      Effect.gen(function* () {
+        const run = yield* reopenedRun(
+          [reply("Beside."), reply("First."), reply("Second.")],
+          [{ text: "one CODEWORD-HERON" }, { text: "two" }],
+          undefined,
+          true,
+        );
+        expect(run.bodies).toHaveLength(3);
+        expect(run.bodies[2]).toContain("CODEWORD-HERON");
+        expect(run.events[1]!.at(-1)).toEqual({ type: "turnEnd", reason: "completed" });
       }),
     90_000,
   );

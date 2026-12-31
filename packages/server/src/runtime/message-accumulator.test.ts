@@ -213,6 +213,21 @@ describe("MessageAccumulator", () => {
     ]);
   });
 
+  it("forgets a part that reset-step dropped, so a late chunk for it isn't stored in its place", () => {
+    const acc = new MessageAccumulator(MessageId.make("m"));
+    feed(acc, [
+      { type: "start-step" },
+      { type: "text-start", id: "a" },
+      { type: "tool-input-available", toolCallId: "c", toolName: "Bash", input: {}, dynamic: true },
+      { type: "reset-step" },
+    ]);
+    acc.saved();
+    feed(acc, [{ type: "text-delta", id: "a", delta: "late" }]);
+    expect(acc.delta()?.parts).toEqual([]);
+    feed(acc, [{ type: "tool-output-available", toolCallId: "c", output: "o", dynamic: true }]);
+    expect(acc.delta()?.parts.every(({ at }) => at >= 0)).toBe(true);
+  });
+
   it("drops the current step's parts on reset-step", () => {
     const acc = new MessageAccumulator("m1");
     feed(acc, [

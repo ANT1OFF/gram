@@ -31,7 +31,7 @@ const TEXTS = `SELECT m.id AS id, m.rev AS rev, m.seq AS seq,
       WHERE (json_extract(p.value, '$.type') = 'text' AND json_type(p.value, '$.text') = 'text')
         OR (${SENT} AND json_type(p.value, '$.input.text') = 'text')
     ) ELSE '[]' END AS texts
-  FROM messages m
+  FROM thread_messages m
   WHERE m.rowid IN (
     SELECT rowid FROM messages INDEXED BY messages_thread_rev
     WHERE thread_id = ? AND rev >= ? AND (rev > ? OR seq > ?)

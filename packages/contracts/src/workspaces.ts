@@ -780,21 +780,99 @@ export const ResourceLock = Schema.Struct({
 });
 export type ResourceLock = typeof ResourceLock.Type;
 
+/**
+ * The most a shared project lets the workspaces made from it do, by charter field. It only narrows
+ * (`narrowedCharter`): one field left out limits nothing.
+ */
+export const SharedLimits = Schema.Struct({
+  autonomy: Schema.optionalKey(Autonomy),
+  workerMode: Schema.optionalKey(PermissionMode),
+  sendWork: Schema.optionalKey(Schema.Literal(false)),
+  connectors: Schema.optionalKey(Schema.Struct({ allow: Schema.Array(Schema.String) })),
+  mergeReviewPolicy: Schema.optionalKey(MergeReviewPolicy),
+  /** By `owner/repo`; a repository it doesn't name follows `mergeReviewPolicy`. */
+  repoMergeReviewPolicies: Schema.optionalKey(Schema.Record(Schema.String, MergeReviewPolicy)),
+  browserSites: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+  browserApps: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+  overlapIgnorePaths: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+});
+export type SharedLimits = typeof SharedLimits.Type;
+
+/** What a workspace of a shared project follows until its owner changes it, by charter field. */
+export const SharedDefaults = Schema.Struct({
+  workerModels: Schema.optionalKey(Schema.Array(WorkerModel)),
+  otherWorkerModels: Schema.optionalKey(Schema.Boolean),
+  watchDefaultBranch: Schema.optionalKey(Schema.Boolean),
+  routeAtLimit: Schema.optionalKey(Schema.Boolean),
+  idleAutoCompact: Schema.optionalKey(Schema.Boolean),
+});
+export type SharedDefaults = typeof SharedDefaults.Type;
+
+/** The shared project a workspace is part of, as the embedding app last set it. */
+export const WorkspaceShared = Schema.Struct({
+  id: Schema.NonEmptyString.check(Schema.isMaxLength(200)),
+  /** One line: agents are told it in Gram's own lines. */
+  name: Schema.NonEmptyString.check(
+    Schema.isMaxLength(200),
+    Schema.isPattern(/^[^\p{Cc}\u2028\u2029]+$/u),
+  ),
+  version: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  limits: SharedLimits,
+  defaults: SharedDefaults,
+  /** Its keepers' standing instructions, put into every worker brief before the workspace's own. */
+  footer: Schema.optionalKey(WorkerBriefFooter),
+});
+export type WorkspaceShared = typeof WorkspaceShared.Type;
+
+/** The most pieces of work What's next holds, and how few of them make it worth filling up. */
+export const NEXT_ITEMS_MAX = 5;
+export const NEXT_ITEMS_LOW = 3;
+export const NEXT_TITLE_MAX = 80;
+export const NEXT_WHY_MAX = 300;
+export const NEXT_LINE_MAX = 200;
+
+/**
+ * A piece of work the orchestrator has ready for the user to start: what it is, what it gives them
+ * and how big it is, with what it would clash with and what it needs from them first, if anything.
+ */
+export const NextItem = Schema.Struct({
+  title: Schema.NonEmptyString.check(Schema.isMaxLength(NEXT_TITLE_MAX)),
+  why: Schema.NonEmptyString.check(Schema.isMaxLength(NEXT_WHY_MAX)),
+  size: Schema.Literals(["small", "medium", "large"]),
+  clashes: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(NEXT_LINE_MAX))),
+  needs: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(NEXT_LINE_MAX))),
+});
+export type NextItem = typeof NextItem.Type;
+
 /** A workspace with its charter and pause, as it is stored and listed. */
 export const WorkspaceState = Schema.Struct({
   resourceLocks: Schema.optionalKey(Schema.Array(ResourceLock)),
   workspace: Workspace,
+  /**
+   * The person whose workspace this is, by the subject the embedding app signs them in as: only
+   * they, their agents and the server's own work change it or act on its threads. Absent: anyone's.
+   * Only the embedding app sets it, as it sets `shared`.
+   */
+  owner: Schema.optionalKey(Schema.String),
+  shared: Schema.optionalKey(WorkspaceShared),
   charter: OrchestratorCharter,
   /** Each feature's stage by its slug; a feature nobody has staged has no entry. */
   stages: Schema.optionalKey(Schema.Record(Schema.String, FeatureStage)),
   /** Features run as one effort, by the group's slug, each with the stage of the whole. */
   groups: Schema.optionalKey(Schema.Record(Schema.String, FeatureGroup)),
+  /** What the orchestrator has ready to start, best first, as of `at` (`suggest_next`). */
+  next: Schema.optionalKey(Schema.Struct({ items: Schema.Array(NextItem), at: Schema.Number })),
   paused: Schema.optionalKey(OrchestrationPause),
   /**
    * Features the user paused, by slug, in the order they were paused: the orchestrator isn't woken
    * for their workers, doesn't message them and spawns none for them until the user resumes.
    */
   pausedFeatures: Schema.optionalKey(Schema.Array(Schema.String)),
+  /**
+   * The projects its orchestrator's folders were for before they changed, until its machine has
+   * the folders of those it covers now.
+   */
+  foldersBehind: Schema.optionalKey(Schema.Array(ProjectId)),
 });
 export type WorkspaceState = typeof WorkspaceState.Type;
 

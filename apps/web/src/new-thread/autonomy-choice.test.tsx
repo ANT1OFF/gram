@@ -21,18 +21,18 @@ const mount = (value: "supervised" | "publish" | "full") => {
 describe("AutonomyChoice", () => {
   it("shows every level with its one plain line, the picked one checked", () => {
     const onChange = mount("full");
-    const radios = within(screen.getByRole("radiogroup", { name: "Autonomy" })).getAllByRole(
-      "radio",
-    );
+    const radios = within(
+      screen.getByRole("radiogroup", { name: "Pushes and merges" }),
+    ).getAllByRole("radio");
     expect(radios.map((radio) => radio.getAttribute("aria-label"))).toEqual([
-      "Supervised",
-      "Publish",
-      "Full",
+      "Ask first",
+      "Ask before merging",
+      "Allow",
     ]);
     expect(radios.map((radio) => radio.textContent)).toEqual([
-      `Supervised${AUTONOMY_LINE.supervised}`,
-      `Publish${AUTONOMY_LINE.publish}`,
-      `Full${AUTONOMY_LINE.full}`,
+      `Ask first${AUTONOMY_LINE.supervised}`,
+      `Ask before merging${AUTONOMY_LINE.publish}`,
+      `Allow${AUTONOMY_LINE.full}`,
     ]);
     expect(radios.map((radio) => radio.getAttribute("aria-checked"))).toEqual([
       "false",

@@ -97,6 +97,15 @@ export const isReplyReminder = (message: Pick<GramUIMessage, "role" | "parts" | 
   message.metadata?.author === "server" &&
   message.parts.some((part) => part.type === "text" && part.text === REPLY_REMINDER);
 
+/** How a note begins that the app a thread runs in wrote for its agent. */
+export const APP_NOTE = "A note from the app this workspace runs in.";
+
+/** Whether the app the workspace runs in wrote this user-role message, for the agent to read. */
+export const isAppNote = (message: Pick<GramUIMessage, "role" | "parts" | "metadata">) =>
+  message.role === "user" &&
+  message.metadata?.author === "server" &&
+  message.parts.some((part) => part.type === "text" && part.text.startsWith(APP_NOTE));
+
 const BOOKKEEPING_AFTER_AN_ANSWER: ReadonlySet<string> = new Set([
   "TodoWrite",
   "ToolSearch",

@@ -75,9 +75,11 @@ export interface InFlight {
    * part of it, and the event sink's backfill leaves it to be sent when it settles.
    */
   settled: boolean;
-  /** `performance.now()` before which a completed part isn't stored on its own. */
-  nextPersistAt: number;
-  /** A completed part is held here and not yet stored, which `flushUnsaved` stores. */
+  /** The store holds it open, so a save adds what is new to it (`appendToMessage`). */
+  keptOpen: boolean;
+  /** The feed revision it was last stored whole at. */
+  rev: number;
+  /** A completed part is held here and not yet stored, which a save within `SAVE_WITHIN` stores. */
   unsaved: boolean;
   /** The stored message it goes on with, which the agent says again from its start. */
   stored?: StoredReply | undefined;
@@ -85,16 +87,11 @@ export interface InFlight {
   stands?: boolean;
 }
 
-/** A message whose save took this long has its next saves spaced out. */
-export const SLOW_PERSIST_MS = 8;
-
 /**
- * How many times a slow save's own duration passes before the next: at most a twentieth of the
- * time a message streams goes to storing it. Every save rewrites the whole message and its search
- * row, so a reply of 1,185 tool calls and 2 MB was rewritten 1,185 times, about 1.2 GB through the
- * event loop and the WAL.
+ * How long a completed part waits for more to be stored with it. What a crash loses of a turn that
+ * ends with it; a turn that goes on in its agent says all of it again.
  */
-export const PERSIST_SPACING = 20;
+export const SAVE_WITHIN = "1 second";
 
 /** The turn's reply that is still streaming: the latest open top-level message. */
 export const openReply = (rt: Runtime) =>
@@ -110,10 +107,11 @@ export const openLane = (rt: Runtime, toolCallId: string) =>
 export const stopHeld = (rt: Runtime): boolean => (rt.stopsPending ?? 0) > 0;
 
 /**
- * A stop claimed under the runtime's lock (`claimStop` in `thread-runtimes.ts`): the open turn's,
- * or between turns the background agents'. `runStop` carries it out once the lock is let go.
+ * A stop claimed under the runtime's lock, for the launch, the open turn or, between turns,
+ * the background agents. `runStop` carries it out once the lock is let go.
  */
 export type StopClaim =
+  | { readonly opening: Effect.Effect<void>; readonly turn: Turn }
   | { readonly background: AgentSession }
   | { readonly session: AgentSession; readonly turn: Turn };
 
@@ -126,6 +124,8 @@ export interface Turn {
   producedOutput?: boolean;
   /** The latest top-level message it opened, which carries how the turn ended. */
   reply?: MessageId;
+  /** Stopped before dispatch. The input itself carries the end, and there is no checkout to snapshot. */
+  stoppedLaunch?: MessageId;
   /** Its replies this Gram saw finish and let go of: none goes on again (`feed-writer.ts`). */
   closed?: Set<MessageId>;
   /** The messages whose chunks it refused, so the rest of each is dropped unread (`feed-writer.ts`). */
@@ -271,8 +271,19 @@ export interface Runtime {
   /** One of those ran in the turn now open. */
   touchedRemote: boolean;
   seq: number;
-  /** Why we're closing the session, so its exit maps to the right status. */
-  stopping: "evict" | "close" | "recover" | "rewind" | "folderGone" | undefined;
+  /**
+   * Why we're closing the session, so its exit maps to the right status. `awaitAnswer`: its turn
+   * waits on cards that outlive it (`KeptCards.hold`), so the thread rests until they're answered.
+   */
+  stopping:
+    | "interrupt"
+    | "evict"
+    | "awaitAnswer"
+    | "close"
+    | "recover"
+    | "rewind"
+    | "folderGone"
+    | undefined;
   /** `close` has begun, so a watchdog recovery must neither start nor reopen the session. */
   closing: boolean;
   /** `whileAtRest` is working on its checkout, so sends are turned away until it ends. */
@@ -531,6 +542,20 @@ export const failedAtRest = (rt: Runtime): boolean =>
   rt.session !== undefined &&
   rt.turn === undefined &&
   rt.launch === undefined &&
+  rt.deliveries.size === 0 &&
+  rt.background.length === 0 &&
+  !rt.activity.subagentsRunning;
+
+/** Whether the open turn waits on the user and nothing else runs or waits to go. Holds the lock. */
+export const onlyWaits = (rt: Runtime): boolean =>
+  rt.turn !== undefined &&
+  (rt.status === "needsApproval" || rt.status === "needsInput") &&
+  rt.session !== undefined &&
+  !rt.closing &&
+  rt.inFlight === undefined &&
+  rt.stopAsked !== rt.turn.id &&
+  rt.stopAtBoundary !== rt.turn.id &&
+  rt.queue.length === 0 &&
   rt.deliveries.size === 0 &&
   rt.background.length === 0 &&
   !rt.activity.subagentsRunning;

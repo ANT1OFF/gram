@@ -1,6 +1,9 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import { effectiveKeys, useBindingsStore } from "./bindings-store";
+import { isMac, loneModifier, parseKeys } from "./keys";
+
+export { formatKeys, isMac, parseKeys } from "./keys";
 
 export type ShortcutGroup = "App" | "Navigation" | "Thread" | "Composer" | "Terminal";
 
@@ -37,37 +40,6 @@ export interface Shortcut {
    */
   once?: boolean;
   run: (event: KeyboardEvent) => void;
-}
-
-export const isMac = () =>
-  typeof navigator !== "undefined" &&
-  /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-
-interface Chord {
-  mod: boolean;
-  ctrl: boolean;
-  shift: boolean;
-  alt: boolean;
-  key: string;
-}
-
-const KEY_ALIASES: Record<string, string> = {
-  esc: "escape",
-  return: "enter",
-  up: "arrowup",
-  down: "arrowdown",
-};
-
-export function parseKeys(keys: string): Chord {
-  const parts = keys.toLowerCase().split("+");
-  const key = parts.pop()!;
-  return {
-    mod: parts.includes("mod"),
-    ctrl: parts.includes("ctrl"),
-    shift: parts.includes("shift"),
-    alt: parts.includes("alt"),
-    key: KEY_ALIASES[key] ?? key,
-  };
 }
 
 /**
@@ -142,23 +114,6 @@ const byCharacter = (key: string) => key.length === 1 && !/[a-z0-9\\/.[\]]/.test
 export const isAltGraphText = (event: KeyPress, mac = isMac()): boolean =>
   !mac && event.ctrlKey && event.altKey && event.key.length === 1 && !/^[a-z0-9]$/i.test(event.key);
 
-const LONE_MODIFIERS: Readonly<Record<string, { readonly mac: string; readonly other: string }>> = {
-  altright: { mac: "Right ⌥", other: "Right Alt" },
-  altleft: { mac: "Left ⌥", other: "Left Alt" },
-  metaright: { mac: "Right ⌘", other: "Right Win" },
-  metaleft: { mac: "Left ⌘", other: "Left Win" },
-  controlright: { mac: "Right ⌃", other: "Right Ctrl" },
-  controlleft: { mac: "Left ⌃", other: "Left Ctrl" },
-  shiftright: { mac: "Right ⇧", other: "Right Shift" },
-  shiftleft: { mac: "Left ⇧", other: "Left Shift" },
-  fn: { mac: "Fn", other: "Fn" },
-};
-
-const loneModifier = (keys: string) =>
-  Object.hasOwn(LONE_MODIFIERS, keys.toLowerCase())
-    ? LONE_MODIFIERS[keys.toLowerCase()]
-    : undefined;
-
 /** Whether `keys` is one modifier held alone, such as `altright`. */
 export const isLoneModifier = (keys: string): boolean => loneModifier(keys) !== undefined;
 
@@ -213,20 +168,6 @@ export function keysFromEvent(event: KeyPress, mac = isMac()): string | undefine
     .join("+");
 }
 
-const GLYPHS: Record<string, string> = {
-  space: "Space",
-  enter: "⏎",
-  escape: "⎋",
-  arrowup: "↑",
-  arrowdown: "↓",
-  arrowleft: "←",
-  arrowright: "→",
-  backspace: "⌫",
-  tab: "⇥",
-  pageup: "⇞",
-  pagedown: "⇟",
-};
-
 /**
  * A key written the macOS way in a sentence, for this platform: unchanged on macOS, and elsewhere
  * spelled out as `formatKeys` does, so `⌘⇧T` reads `Ctrl+Shift+T` and `⌥-click` reads `Alt-click`.
@@ -246,28 +187,6 @@ export function keyLabel(text: string, mac = isMac()): string {
         .join("+"),
     )
     .replace(/[⏎↵]/g, "Enter");
-}
-
-const WORDS: Record<string, string> = {
-  enter: "Enter",
-  escape: "Esc",
-  backspace: "Backspace",
-  tab: "Tab",
-  pageup: "PgUp",
-  pagedown: "PgDn",
-};
-
-export function formatKeys(keys: string, mac = isMac()): string {
-  const lone = loneModifier(keys);
-  if (lone !== undefined) return mac ? lone.mac : lone.other;
-  const chord = parseKeys(keys);
-  const key = (mac ? undefined : WORDS[chord.key]) ?? GLYPHS[chord.key] ?? chord.key.toUpperCase();
-  if (mac) {
-    return `${chord.ctrl ? "⌃" : ""}${chord.mod ? "⌘" : ""}${chord.alt ? "⌥" : ""}${chord.shift ? "⇧" : ""}${key}`;
-  }
-  return [(chord.mod || chord.ctrl) && "Ctrl", chord.alt && "Alt", chord.shift && "Shift", key]
-    .filter(Boolean)
-    .join("+");
 }
 
 const registry: Shortcut[] = [];

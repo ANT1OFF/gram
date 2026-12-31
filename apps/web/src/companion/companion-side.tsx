@@ -1,9 +1,7 @@
-import { ThreadId, type ComputerScreenState, type ComputerViewEvent } from "@gram/contracts";
+import { ThreadId } from "@gram/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
-import { useApi } from "@/api/context";
-import type { Api } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { useLayoutSync, useSubscription } from "@/lib/effects";
 import { useInSight } from "@/lib/use-in-sight";
@@ -18,113 +16,20 @@ import { MockSheet, usePick } from "./companion-sheet";
 import { isCompanionWindow, leaveCompanion } from "./desktop-companion";
 import { useCompanion, type CompanionSide, type SideTab } from "./companion-store";
 
-type Status = Extract<ComputerViewEvent, { type: "screen" }>["status"];
-
-/** The agent's private screen as the companion holds it. */
-export interface SharedScreen {
-  readonly screen: ComputerScreenState | null;
-  readonly status: Status;
-  /** False while the connection to the server is being reopened. */
-  readonly connected: boolean;
-}
-
-const followScreen = (
-  api: Api,
-  changed: (view: SharedScreen | undefined) => void,
-): (() => void) => {
-  const abort = new AbortController();
-  let view: SharedScreen | undefined;
-  void (async () => {
-    try {
-      for await (const event of api.computerViewFeed(abort.signal, false)) {
-        if (abort.signal.aborted) return;
-        if (event.type === "screen") {
-          if (view?.screen != null && event.screen === null) {
-            const { side, minimiseSide } = useCompanion.getState();
-            if (side.tab === "screen" && !side.minimised) minimiseSide();
-          }
-          view = { screen: event.screen, status: event.status, connected: true };
-        } else if (event.type === "dropped" && view !== undefined) {
-          view = { ...view, connected: false };
-        } else continue;
-        changed(view);
-      }
-    } catch {
-      if (!abort.signal.aborted) changed(undefined);
-    }
-  })();
-  return () => abort.abort();
-};
-
-/**
- * The private screen an agent uses in the background; `undefined` where the server can run none.
- * While one is up the document says so (`data-companion-sharing`), which marks the icon whether
- * or not the chat is open. Only the visible picture subscribes to frames.
- */
-export function useSharedScreen(): SharedScreen | undefined {
-  const api = useApi();
-  const [view, setView] = useState<SharedScreen>();
-  useSubscription(() => followScreen(api, setView), [api]);
-  const live = view?.screen != null;
-  useLayoutSync(() => {
-    if (!live) return undefined;
-    document.documentElement.dataset["companionSharing"] = "";
-    return () => {
-      delete document.documentElement.dataset["companionSharing"];
-    };
-  }, [live]);
-  return view;
-}
-
 /** The tabs the panel has something for, in their order. */
 export const sideTabs = (
   side: Pick<CompanionSide, "mock" | "activity">,
-  screen: Pick<SharedScreen, "screen" | "status"> | undefined,
   preview: boolean,
 ): readonly SideTab[] => [
-  ...(screen !== undefined && (screen.screen !== null || screen.status !== undefined)
-    ? (["screen"] as const)
-    : []),
   ...(side.activity ? (["activity"] as const) : []),
   ...(preview ? (["preview"] as const) : []),
   ...(side.mock !== undefined ? (["mock"] as const) : []),
 ];
 
 const TAB_NAME: Record<SideTab, string> = {
-  screen: "Screen",
   activity: "Activity",
   preview: "Preview",
   mock: "Mock",
-};
-
-/** What the screen is doing, for the panel's status line and its chip. */
-export const screenLine = (screen: Pick<SharedScreen, "screen" | "status">): string =>
-  screen.screen === null
-    ? screen.status?.kind === "failed"
-      ? screen.status.message
-      : "Starting…"
-    : (screen.screen.action?.summary ?? "Waiting");
-
-const drawScreen = async (
-  api: Api,
-  owner: ThreadId,
-  image: HTMLImageElement,
-  signal: AbortSignal,
-) => {
-  let matched = false;
-  try {
-    for await (const event of api.computerViewFeed(signal, true)) {
-      if (signal.aborted) return;
-      if (event.type === "frame") {
-        if (matched) image.src = `data:image/jpeg;base64,${event.jpeg}`;
-      } else {
-        matched = event.type === "screen" && event.screen?.threadId === owner;
-        if (!matched) image.removeAttribute("src");
-      }
-    }
-  } finally {
-    if (!signal.aborted) image.removeAttribute("src");
-  }
 };
 
 function VisiblePicture({ children }: { children: ReactNode }) {
@@ -134,30 +39,6 @@ function VisiblePicture({ children }: { children: ReactNode }) {
     <div ref={slot} className="w-full empty:aspect-[16/10]">
       {visible && children}
     </div>
-  );
-}
-
-function ScreenPicture({ owner }: { owner: ThreadId }) {
-  const api = useApi();
-  const image = useRef<HTMLImageElement>(null);
-  useLayoutSync(() => {
-    const node = image.current;
-    if (node === null || document.hidden) return;
-    const abort = new AbortController();
-    void drawScreen(api, owner, node, abort.signal).catch(() => undefined);
-    return () => {
-      abort.abort();
-      node.removeAttribute("src");
-    };
-  }, [api, owner]);
-  return (
-    <img
-      ref={image}
-      alt="The agent's private screen"
-      data-testid="companion-side-frame"
-      draggable={false}
-      className="block aspect-[16/10] w-full bg-surface-1 object-contain"
-    />
   );
 }
 
@@ -210,65 +91,33 @@ function LiveDot() {
   return <span aria-hidden className="size-2 shrink-0 rounded-full bg-status-working" />;
 }
 
-/** Whether the panel is folded away with something to bring back, which its top-row icon shows. */
-export const sideFolded = (
-  side: Pick<CompanionSide, "minimised" | "tab">,
-  tabs: readonly SideTab[],
-) =>
-  tabs.length > 0 &&
-  (side.minimised || (side.tab !== "screen" && tabs.length === 1 && tabs[0] === "screen"));
-
 /**
- * The tab the folded panel comes back on: a live screen first, else the tab it was folded on, else
- * its first; `undefined` while it isn't folded.
+ * The tab the folded panel comes back on: the one it was folded on, else its first; `undefined`
+ * while it isn't folded.
  */
 export const foldedTab = (
   side: Pick<CompanionSide, "minimised" | "tab">,
   tabs: readonly SideTab[],
-  screen: Pick<SharedScreen, "screen"> | undefined,
 ): SideTab | undefined => {
-  if (!sideFolded(side, tabs)) return undefined;
-  if (screen?.screen != null && tabs.includes("screen")) return "screen";
+  if (!side.minimised) return undefined;
   return side.tab !== undefined && tabs.includes(side.tab) ? side.tab : tabs[0];
 };
 
-/** When a shared screen ends, the first remaining tab takes its place. */
+/** The tab on show: the chosen one, or the first where the panel no longer has it. */
 export const visibleTab = (
   side: Pick<CompanionSide, "minimised" | "tab">,
   tabs: readonly SideTab[],
 ): SideTab | undefined => {
   if (side.minimised) return undefined;
-  return side.tab !== undefined && tabs.includes(side.tab)
-    ? side.tab
-    : tabs.find((each) => each !== "screen");
+  return side.tab !== undefined && tabs.includes(side.tab) ? side.tab : tabs[0];
 };
 
-/**
- * The top-row icon the panel folds to. Its mark says a screen is still live while the panel is
- * away. Activity returns through More or the status peek.
- */
-export function SideChip({ tabs, screen }: SideView) {
+/** The top-row icon the panel folds to. Activity returns through More or the status peek. */
+export function SideChip({ tabs }: SideView) {
   const side = useCompanion((s) => s.side);
   const showSide = useCompanion((s) => s.showSide);
-  const tab = foldedTab(side, tabs, screen);
+  const tab = foldedTab(side, tabs);
   if (tab === undefined || tab === "activity") return null;
-  const live = screen?.screen != null;
-  if (live)
-    return (
-      <>
-        <Button
-          size="sm"
-          variant="outline"
-          className="companion-icon"
-          aria-label="Watch screen · live"
-          data-testid="companion-side-chip"
-          onClick={() => showSide("screen")}
-        >
-          <LiveDot /> Watch
-        </Button>
-        <StopScreen key={screen.screen.threadId} owner={screen.screen.threadId} />
-      </>
-    );
   return (
     <CompanionIcon
       kind="panel"
@@ -279,31 +128,12 @@ export function SideChip({ tabs, screen }: SideView) {
   );
 }
 
-function StopScreen({ owner }: { owner: ThreadId }) {
-  const api = useApi();
-  const [stopping, setStopping] = useState(false);
-  const stop = () => {
-    setStopping(true);
-    void api
-      .computerViewStop(owner)
-      .catch((error: unknown) => console.error("companion: stop screen", error))
-      .finally(() => setStopping(false));
-  };
-  return (
-    <Button size="sm" variant="outline" pending={stopping} onClick={stop}>
-      Stop
-    </Button>
-  );
-}
-
 /**
- * The panel beside the chat: the agent's private screen, a preview server's page and a mock's
- * directions, a tab each, shown only when there is one. Minimise folds it to its chip without
- * stopping anything; Stop ends the screen and everything on it.
+ * The panel beside the chat: the agent's steps, a preview server's page and a mock's directions, a
+ * tab each, shown only when there is one. Minimise folds it to its chip without stopping anything.
  */
 export function SidePanel({
   tabs,
-  screen,
   talkTo,
   tasks,
   freshActivity,
@@ -341,8 +171,6 @@ export function SidePanel({
     wasActivity.current = tab === "activity";
   }, [tab, side.minimised]);
   if (tab === undefined || sheet !== undefined) return null;
-  const owner = screen?.screen?.threadId;
-  const live = owner !== undefined;
   return (
     <section
       ref={panel}
@@ -377,37 +205,7 @@ export function SidePanel({
         <Button size="xs" variant="ghost" onClick={minimise}>
           Minimise
         </Button>
-        {live && <StopScreen key={owner} owner={owner} />}
       </header>
-      {tab === "screen" && screen !== undefined && (
-        <>
-          {live && screen.connected ? (
-            <VisiblePicture>
-              <ScreenPicture key={owner} owner={owner} />
-            </VisiblePicture>
-          ) : (
-            <p className="grid aspect-[16/10] place-items-center px-4 text-center text-meta text-muted-foreground">
-              {screenLine(screen)}
-            </p>
-          )}
-          <footer className="flex min-w-0 items-center gap-2 border-t border-edge px-3 py-1.5 text-meta text-muted-foreground">
-            {live && <LiveDot />}
-            <span data-testid="companion-side-status" className="min-w-0 flex-1 truncate">
-              {live
-                ? `Screen · live · ${screenLine(screen)}`
-                : screen.status?.kind === "failed"
-                  ? "Screen · not started"
-                  : "Screen · starting"}
-              {!screen.connected && " · reconnecting"}
-            </span>
-            {screen.screen !== null && (
-              <span className="shrink-0 font-mono">
-                {screen.screen.width} × {screen.screen.height}
-              </span>
-            )}
-          </footer>
-        </>
-      )}
       {tab === "activity" && <Activity threadId={talkTo} tasks={tasks} />}
       {tab === "preview" && side.preview !== undefined && (
         <VisiblePicture>
@@ -471,21 +269,11 @@ const NO_THREAD = ThreadId.make("none");
 /** What the panel and its chip are drawn from. */
 export interface SideView {
   readonly tabs: readonly SideTab[];
-  readonly screen: SharedScreen | undefined;
 }
 
 /** A preview stays selectable without holding its page or pictures while folded. */
-export function useSideView(screen: SharedScreen | undefined): Pick<SideView, "tabs"> {
+export function useSideView(): SideView {
   const side = useCompanion((s) => s.side);
   const serverPages = useServerBrowser();
-  return { tabs: sideTabs(side, screen, serverPages && side.preview !== undefined) };
-}
-
-/** Says a screen is shared to a screen reader, as the icon's mark says it to the eye. */
-export function SharingStatus({ screen }: { screen: SharedScreen | undefined }) {
-  return screen?.screen == null ? null : (
-    <span className="sr-only" role="status">
-      The agent is using a private screen
-    </span>
-  );
+  return { tabs: sideTabs(side, serverPages && side.preview !== undefined) };
 }

@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import type { SessionMcpServer } from "@gram/contracts";
 import { APP_TOOLS_SERVER_NAME } from "../app-tools.ts";
 import type { OpenSessionOptions } from "../host.ts";
-import { sharedServersFor } from "../mcp-lists.ts";
+import type { OpenCodeConfiguredServer } from "./client.ts";
+import { listsLeaveOut, sharedServersFor } from "../mcp-lists.ts";
 
 /**
  * The variable the app tools' bearer travels in, so the inline config names it (`{env:…}`) rather
@@ -30,18 +31,33 @@ const entryOf = (server: SessionMcpServer) =>
  * bearer read from `APP_TOOLS_AUTH_ENV`), the session's one `mcpServer`, and its shared servers
  * (`sharedServersFor`). `undefined` when there are none. Only for a server of the thread's
  * own: the bearer binds every call to that thread, so a server other threads share never gets it.
- * The user's own `~/.config/opencode` still loads under it, and the lists can't narrow that, so a
- * session opened under lists that narrow is refused (`open`).
+ * The user's own `~/.config/opencode` still loads under it, so each server of theirs
+ * (`configured`) that the session's lists leave out is turned off here.
  *
  * A shared server that carries a value or a proxy token is never here: OpenCode starts every MCP
  * server, LSP and formatter with its whole environment, this config included (`valuesWithheld`).
  */
-export const openCodeMcpFor = (o: OpenSessionOptions): OpenCodeMcp | undefined => {
+export const openCodeMcpFor = (
+  o: OpenSessionOptions,
+  configured: ReadonlyArray<OpenCodeConfiguredServer> = [],
+): OpenCodeMcp | undefined => {
   if (o.confineWrites === true || o.dreamFilesOnly === true) return undefined;
   const shared = sharedServersFor(o, [APP_TOOLS_SERVER_NAME]).filter(
-    (server) => (server.type === "stdio" ? server.env : server.headers) === undefined,
+    (server) =>
+      (server.type === "stdio" ? server.env : server.headers) === undefined &&
+      !listsLeaveOut(o, server),
   );
   const servers: Record<string, unknown> = {
+    ...Object.fromEntries(
+      configured
+        .filter((server) => listsLeaveOut(o, server))
+        .map(({ name, url }) => [
+          name,
+          url === undefined
+            ? { type: "local", command: ["false"], enabled: false }
+            : { type: "remote", url, enabled: false },
+        ]),
+    ),
     ...(o.mcpServer === undefined
       ? {}
       : { [o.mcpServer.name]: { type: "remote", url: o.mcpServer.url, enabled: true } }),

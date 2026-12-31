@@ -48,7 +48,7 @@ export const HOSTED_CALL_MS = 15_000;
 export const HOSTED_THREAD_IMPORT_MS = 100_000;
 /** How long the person has to finish signing in, in the browser. */
 export const HOSTED_SIGN_IN_MS = 5 * 60_000;
-/** The most an answer may hold. */
+/** The most an answer may hold, but for a thread given back (`HOSTED_THREAD_EXPORT_MAX_BYTES`). */
 export const HOSTED_ANSWER_MOST_BYTES = 256 * 1024;
 /** The longest an access token is used, whatever the server says: the design's fifteen minutes. */
 export const HOSTED_TOKEN_MOST_MS = 15 * 60_000;
@@ -59,7 +59,8 @@ export const HOSTED_TOKEN_RENEW_BEFORE_MS = 60_000;
 /**
  * How long a quit waits for a renewal under way, and the keychain's write of the refresh token it
  * rotated, before it goes on. Short, so a dead network never holds a quit; a rotation that comes
- * later is lost, and the server takes the next start's older token as reuse and ends the sign-in.
+ * later is lost. The next start then renews with the older token, which a server may take once more
+ * for a short while if the new one was never used; otherwise it is reuse, and ends the sign-in.
  */
 export const HOSTED_SETTLE_MS = 2_000;
 
@@ -72,6 +73,8 @@ export type Failed = {
   readonly signedOut?: true;
   /** The sign-in doesn't carry the scope the call needs: signing in again can add it. */
   readonly uncovered?: true;
+  /** The server answered and won't have it: asking again changes nothing by itself. */
+  readonly refused?: true;
 };
 export const failed = (why: string): Failed => ({ ok: false, why });
 
@@ -109,8 +112,8 @@ export const readBounded = async (
   return Buffer.concat(parts).toString("utf8");
 };
 
-export const jsonOf = async (response: Response): Promise<unknown> => {
-  const text = await readBounded(response, HOSTED_ANSWER_MOST_BYTES);
+export const jsonOf = async (response: Response, most = HOSTED_ANSWER_MOST_BYTES) => {
+  const text = await readBounded(response, most);
   if (text === undefined) return undefined;
   try {
     return JSON.parse(text) as unknown;
@@ -656,6 +659,8 @@ export const listHostedWorkspaces = async (
     calls.discovery.workspaces_endpoint,
   );
   if ("why" in response) return response;
+  if (response.status === 403)
+    return { ...failed("The server refused to list your workspaces."), refused: true };
   if (response.status !== 200) return failed("The server refused the call.");
   const decoded = Schema.decodeUnknownOption(HostedWorkspaces)(await jsonOf(response));
   return decoded._tag === "None" ? failed(UNREADABLE) : { ok: true, workspaces: decoded.value };
@@ -751,7 +756,7 @@ export const exportHostedThread = async (
     await response.body?.cancel().catch(() => undefined);
     return failed("The thread is larger than Gram takes back.");
   }
-  const answer = await jsonOf(response);
+  const answer = await jsonOf(response, HOSTED_THREAD_EXPORT_MAX_BYTES);
   if (response.status !== 200)
     return failed(refusalOf(answer) ?? "The server refused to give the thread back.");
   const decoded = Schema.decodeUnknownOption(HostedThreadExported)(answer);

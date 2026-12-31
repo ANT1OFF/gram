@@ -22,6 +22,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { AppToolRegistry, WRITES_STAY_PRIVATE } from "../app-tools/registry.ts";
 import { SHARED_MACHINE } from "../rpc/handlers/terminal.ts";
@@ -319,6 +320,13 @@ describe("threads readable by one person", () => {
               }),
             ),
           ).toContain(NOT_READABLE);
+          for (const call of [
+            Stream.runHead(who["sideChat.watch"]({ threadId: PRIVATE })),
+            who["sideChat.ask"]({ threadId: PRIVATE, text: "What is it doing?" }),
+            who["sideChat.stop"]({ threadId: PRIVATE }),
+            who["sideChat.clear"]({ threadId: PRIVATE }),
+          ])
+            expect(yield* outcome(call as Effect.Effect<unknown, unknown>)).toContain(NOT_READABLE);
           expect(yield* outcome(who["thread.interrupt"]({ threadId: PRIVATE }))).toContain(
             NOT_READABLE,
           );
@@ -722,6 +730,11 @@ describe("threads readable by one person", () => {
               clientMessageId: `mo-${randomBytes(4).toString("hex")}`,
             }),
           ),
+        ).toContain(ONLY_READS);
+        const beside = yield* Stream.runHead(moClient["sideChat.watch"]({ threadId: SHARED }));
+        expect(Option.getOrUndefined(beside)).toMatchObject({ type: "state", messages: [] });
+        expect(
+          yield* outcome(moClient["sideChat.ask"]({ threadId: SHARED, text: "Why?" })),
         ).toContain(ONLY_READS);
         expect(yield* outcome(moClient["thread.interrupt"]({ threadId: SHARED }))).toContain(
           ONLY_READS,

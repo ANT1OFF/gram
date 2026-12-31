@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { CodexHost, CodexHostLayer, CodexServers, CodexServersLive } from "@gram/agents/codex";
 import { ClaudeHost, ClaudeHostLive } from "@gram/agents/claude";
-import { GatewayKeyProvider } from "@gram/agents";
+import { GatewayKeyProvider, type OpenSessionOptions } from "@gram/agents";
 import { captureLogs, type CapturedLogs } from "@gram/agents/testing/logs";
 import { AgentUnavailable, ProfileId, type ThreadId } from "@gram/contracts";
 import {
@@ -30,6 +30,9 @@ import { ServerConfig } from "../config.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { CheckoutService, TurnHooks } from "./hooks.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
+
+const withoutAudience = ({ audience: _, ...options }: OpenSessionOptions): OpenSessionOptions =>
+  options;
 
 /** `logs` takes the runtime's log lines; by default it keeps them, printing only warnings. */
 const fixture = (logs: CapturedLogs) => {
@@ -155,7 +158,9 @@ const fixture = (logs: CapturedLogs) => {
               ? Effect.die("Invented session finalizer failure")
               : Effect.void,
           ).pipe(
-            Effect.andThen(originalHost.open(options)),
+            // Threads have an app-server each. These tests are about one that several sessions share,
+            // which is what an open that names no audience gets.
+            Effect.andThen(originalHost.open(withoutAudience(options))),
             Effect.tap(() => (pauseOpen?.id === options.threadId ? pauseOpen.wait : Effect.void)),
           ),
       };

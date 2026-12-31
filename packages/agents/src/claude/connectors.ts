@@ -271,7 +271,7 @@ export const makeConnectors = (
     if (options.noToolSearch === true) {
       return new AgentUnavailable({
         agent: "claude",
-        message: `An orchestrator without tool search, as on a gateway key, would load every connector's tool schemas up front, so it gets none of your connectors unless they are listed. To give it ${name}, add it to ${orchestratorFix}`,
+        message: `An orchestrator without tool search (\`ENABLE_TOOL_SEARCH=false\`) would load every connector's tool schemas up front, so it gets none of your connectors unless they are listed. To give it ${name}, add it to ${orchestratorFix}`,
       });
     }
     if (allowlist === undefined || allowlist.includes(name)) {

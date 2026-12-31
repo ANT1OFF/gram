@@ -1,29 +1,35 @@
 import type { ThreadId } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
+import { useContext } from "react";
 
 import { useApi } from "@/api/context";
 import { pathDragProps } from "@/composer/path-drag";
 import { cn } from "@/lib/utils";
 
+import { ActiveItem } from "./active-item";
 import { fileIcon } from "./file-icon";
 import { useFilesStore } from "./files-store";
+import { filesProblem } from "./files-problem";
 
 const SHOWN = 50;
 
 const indent = { paddingInlineStart: "18px" };
 
 /** Every file and folder under `root`, for a filter that looks past the folders the tree opened. */
-export const useRootNames = (root: string, enabled: boolean) => {
+export const useRootNames = (threadId: ThreadId, root: string, enabled: boolean) => {
   const api = useApi();
   return useQuery({
-    queryKey: ["fs.files", root] as const,
-    queryFn: () => api.fsFiles({ path: root }),
+    queryKey: ["fs.files", threadId, root] as const,
+    queryFn: () => api.fsFiles({ threadId, path: root }),
     enabled,
     retry: false,
   });
 };
 
-/** The files under `root` whose name has `filter` in it, by their path in it. */
+/**
+ * The files under `root` whose name has `filter` in it, by their path in it; with a `/` in the
+ * filter, those whose path has it.
+ */
 export const rootMatches = (
   entries: readonly { readonly path: string; readonly kind: string }[],
   filter: string,
@@ -32,7 +38,9 @@ export const rootMatches = (
     .filter(
       (entry) =>
         entry.kind === "file" &&
-        (entry.path.split("/").at(-1) ?? "").toLowerCase().includes(filter),
+        (filter.includes("/") ? entry.path : (entry.path.split("/").at(-1) ?? ""))
+          .toLowerCase()
+          .includes(filter),
     )
     .map((entry) => entry.path);
 
@@ -49,10 +57,12 @@ export function RootMatches({
 }: {
   threadId: ThreadId;
   root: string;
-  name: string;
+  /** The repository's name, where the tree has several. */
+  name?: string | undefined;
   filter: string;
 }) {
-  const query = useRootNames(root, true);
+  const query = useRootNames(threadId, root, true);
+  const { active, setActive } = useContext(ActiveItem);
   const select = useFilesStore((s) => s.select);
   const selected = useFilesStore((s) => s.byThread[threadId]?.selected);
   if (query.status === "pending") {
@@ -68,11 +78,18 @@ export function RootMatches({
       </li>
     );
   }
-  const matches = query.status === "error" ? [] : rootMatches(query.data.entries, filter);
+  if (query.status === "error") {
+    return (
+      <li role="none" className="py-1 text-meta text-danger-text" style={indent}>
+        {filesProblem(query.error)}
+      </li>
+    );
+  }
+  const matches = rootMatches(query.data.entries, filter);
   if (matches.length === 0) {
     return (
       <li role="none" className="py-1 text-meta text-muted-foreground" style={indent}>
-        No file names match “{filter}” in {name}
+        No file names match “{filter}”{name !== undefined && ` in ${name}`}
       </li>
     );
   }
@@ -88,12 +105,13 @@ export function RootMatches({
             key={path}
             role="treeitem"
             aria-label={path}
-            aria-level={2}
+            aria-level={name === undefined ? 1 : 2}
             aria-selected={selected === full}
             data-path={full}
-            tabIndex={-1}
+            tabIndex={active === full ? 0 : -1}
             className="group/row outline-none"
             {...pathDragProps({ threadId, path: full, kind: "file" })}
+            onFocus={() => setActive(full)}
             onClick={(event) => {
               event.stopPropagation();
               select(threadId, full);
@@ -127,6 +145,11 @@ export function RootMatches({
       {matches.length > SHOWN && (
         <li role="none" className="py-1 text-meta text-muted-foreground" style={indent}>
           {matches.length - SHOWN} more
+        </li>
+      )}
+      {query.data.truncated && (
+        <li role="none" className="py-1 text-meta text-muted-foreground" style={indent}>
+          There are more files than could be looked through.
         </li>
       )}
     </>

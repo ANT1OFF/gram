@@ -5,10 +5,10 @@ import { ADMITTED_AGENTS } from "@/orchestration/admitted";
 
 const HARNESS_NOTES: Partial<Record<AgentKind, readonly string[]>> = {
   codex: [
-    "Uses your local Codex login without a gateway. Supervised and Publish use Gram's own approval home, linked to your CLI login. Preparation must succeed before a gated session starts; existing sessions in your own CLI home need a fresh gated session.",
-    "At Full autonomy, and in plain threads, Auto is Codex's auto-review (Codex 0.166.0 or newer, your own login, not a gateway): Codex runs sandboxed with the network off, and a reviewer agent approves or denies each command the sandbox blocks, such as a commit, a gh call or an install; a denial goes back to the agent. For workers that must never wait on a review, set the worker mode to Bypass. In Supervised and Publish, on a gateway, or on an older Codex, Codex starts in Bypass instead, because auto-review would answer the outward gate in your place; the gate still asks.",
+    "Uses your local Codex login without a gateway. Ask first and Ask before merging use Gram's own approval home, linked to your CLI login. Preparation must succeed before a gated session starts; existing sessions in your own CLI home need a fresh gated session.",
+    "With pushes and merges set to Allow, and in plain threads, Auto is Codex's auto-review (Codex 0.166.0 or newer, your own login, not a gateway): Codex runs sandboxed with the network off, and a reviewer agent approves or denies each command the sandbox blocks, such as a commit, a gh call or an install; a denial goes back to the agent. For workers that must never wait on a review, set the worker mode to Allow all. Under Ask first and Ask before merging, on a gateway, or on an older Codex, Codex starts in Allow all instead, because auto-review would answer the outward gate in your place; the gate still asks.",
     "Known gap: a command typed into an interactive shell Codex opened is not asked about.",
-    "After you change autonomy, a running Codex thread's prompt keeps describing the old level until its next fresh session; what it is actually asked about changes at once.",
+    "After you change pushes and merges, a running Codex thread's prompt keeps describing the old level until its next fresh session; what it is actually asked about changes at once.",
     "Codex reports tokens, not cost.",
   ],
   antigravity: [
@@ -16,18 +16,18 @@ const HARNESS_NOTES: Partial<Record<AgentKind, readonly string[]>> = {
     "An approval card offers once, the only grant Antigravity gives over ACP. Under the outward gate its Auto asks about every command, and Gram lets through what the gate doesn't stop.",
     "It won't start in a folder whose repository carries Antigravity's own `.agents/hooks.json`, `.agents/mcp_config.json` or `.agents/plugins/`, which `agy` would run unasked; the thread fails with that reason.",
     "Antigravity reports tokens, not cost, and no plan quota.",
-    "Works only at Full autonomy: it can't enforce Gram's outward approval gate for actions through external connectors, so under Supervised or Publish, or where the host's policy asks before actions leave the machine, a spawn on it gets the default model.",
+    "Works only with pushes and merges set to Allow: it can't enforce Gram's outward approval gate for actions through external connectors, so under Ask first or Ask before merging, or where the host's policy asks before actions leave the machine, a spawn on it gets the default model.",
     "Takes no messages mid-turn: one the orchestrator sends while it works waits for its next turn.",
   ],
   grok: [
     "Uses your local Grok Build login (`grok login`), in a home of Gram's own that shares only that sign-in: none of your own Grok config, MCP servers, plugins or hooks reach it.",
     "An approval card offers once, or for the session where Grok Build offers that; no grant outlasts the session. Under the outward gate it always asks, whatever the mode.",
     "Grok Build reports its tokens and a price it works out.",
-    "Works only at Full autonomy: it can't enforce Gram's outward approval gate for actions through external connectors.",
+    "Works only with pushes and merges set to Allow: it can't enforce Gram's outward approval gate for actions through external connectors.",
   ],
   opencode: [
     "Uses your own OpenCode config and sign-ins: its providers, MCP servers, plugins and rules all reach it. A repository's own `opencode.json` doesn't.",
-    "A worker on it runs only at Full autonomy, and starts in Bypass, since OpenCode has no Auto: under the outward gate it asks before a shell command, but a connector's call runs unasked.",
+    "A worker on it runs only with pushes and merges set to Allow, and starts in Allow all, since OpenCode has no Auto: under the outward gate it asks before a shell command, but a connector's call runs unasked.",
     "A worker on it isn't started in a workspace with a Connectors list, which can't narrow the MCP servers of your own OpenCode config.",
   ],
 };

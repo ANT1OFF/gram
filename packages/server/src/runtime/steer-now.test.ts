@@ -5,9 +5,9 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { copyFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { clonedTestDatabase } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "./fake-agent.ts";
 import { STEER_WAIT } from "./steer-landed.ts";
@@ -47,10 +47,8 @@ const layerAt = (file: string) =>
 
 /** A folder with the live server's database, and `crash`, which copies it as a crash leaves it. */
 const databases = Effect.gen(function* () {
-  const dir = mkdtempSync(join(tmpdir(), "gram-steer-"));
-  yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
-  const live = join(dir, "live.db");
-  const crashed = join(dir, "crashed.db");
+  const live = yield* clonedTestDatabase;
+  const crashed = join(dirname(live), "crashed.db");
   const crash = Effect.sync(() => {
     for (const suffix of ["", "-wal", "-shm"])
       if (existsSync(live + suffix)) copyFileSync(live + suffix, crashed + suffix);

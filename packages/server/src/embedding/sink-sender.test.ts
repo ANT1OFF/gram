@@ -12,7 +12,7 @@ import { makeEventSink, type SinkRecord } from "./event-sink.ts";
  * any other wakes it.
  */
 const sleeper = Effect.gen(function* () {
-  const state = { asleep: false, wakes: 0, dropped: 0 };
+  const state = { asleep: false, wakes: 0, dropped: 0, takes: undefined as string[] | undefined };
   const held: Array<SinkEvent> = [];
   const { url } = yield* Effect.acquireRelease(
     Effect.promise(
@@ -32,7 +32,7 @@ const sleeper = Effect.gen(function* () {
               const batch = JSON.parse(Buffer.concat(chunks).toString("utf8")) as SinkBatch;
               for (const event of batch.events) if (event.seq === held.length + 1) held.push(event);
               response.writeHead(200, { "content-type": "application/json" });
-              response.end(JSON.stringify({ ack: held.length }));
+              response.end(JSON.stringify({ ack: held.length, takes: state.takes }));
             });
           });
           server.listen(0, "127.0.0.1", () =>
@@ -144,6 +144,37 @@ describe("what the event sink sends to a receiver that is asleep", () => {
         Effect.sync(() => told().length === 1),
       );
       expect(told()).toEqual([came.type]);
+    }),
+  );
+});
+
+describe("whether the receiver takes descriptions", () => {
+  it.live("goes by its last answer, and tells each change of it once", () =>
+    Effect.gen(function* () {
+      const { state, sink, told } = yield* started({ retryMax: ever });
+      const heard: Array<boolean> = [];
+      const stop = sink.onDescriptionsTaken((taken) => void heard.push(taken));
+      const answers = (takes: string[] | undefined) =>
+        Effect.gen(function* () {
+          state.takes = takes;
+          const before = told().length;
+          yield* sink.record(work);
+          yield* sink.record(work);
+          yield* eventually(
+            "the answer",
+            Effect.sync(() => told().length === before + 2),
+          );
+          yield* Effect.sleep("50 millis");
+        });
+      yield* answers(["something.else"]);
+      expect(heard).toEqual([false]);
+      yield* answers(["workspace.described"]);
+      expect(heard).toEqual([false, true]);
+      yield* answers(undefined);
+      expect(heard).toEqual([false, true, false]);
+      stop();
+      yield* answers(["workspace.described"]);
+      expect(heard).toEqual([false, true, false]);
     }),
   );
 });

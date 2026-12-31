@@ -42,6 +42,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     case "thread/start":
     case "thread/resume":
     case "thread/fork": {
+      if (msg.method === "thread/fork" && p.threadId === "invented-missing") { error("no rollout found for thread id invented-missing"); break; }
       const id = msg.method === "thread/resume" ? p.threadId : `invented-${process.pid}-${++n}`;
       if (fs.existsSync(file(id))) {
         const owner = JSON.parse(fs.readFileSync(file(id), "utf8")).pid;
@@ -94,6 +95,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       if (action === "await-resume" && pendingResume === undefined) { resumeSeen = () => respond({}); break; }
       if (action === "release-resume") { pendingResume?.(); pendingResume = undefined; holdResume = false; }
       if (action === "close") close(id);
+      if (action === "sign-in") send({ method: "mcpServer/oauthLogin/completed", params: { name: "alpha", threadId: id, success: true } });
       if (action === "stale") send({ method: "thread/closed", params: { threadId: id } });
       if (action === "exit") { process.stdout.write("", () => process.exit(0)); break; }
       respond({});

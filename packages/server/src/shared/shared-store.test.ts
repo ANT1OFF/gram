@@ -1,11 +1,8 @@
-import { SqliteMigrator } from "@effect/sql-sqlite-node";
-import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import { HostId, HostUnavailable, type Thread, ThreadId, WorkspaceId } from "@gram/contracts";
 import { HostRpcs } from "@gram/contracts/host";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -31,11 +28,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { WorkerHost } from "../host/worker-host.ts";
-import { migrations, migratorOptions } from "../persistence/migrations.ts";
+import { clonedTestSqlite } from "../persistence/test-database.ts";
 import { SqlClient } from "../platform/unstable.ts";
 import { type HostShared, sharedOnHost } from "./host-shared.ts";
 import { makeSharedFolders, type SharedNotice } from "./shared-folders.ts";
-import { sharedLog, type SharedVersion } from "./shared-log.ts";
+import type { SharedVersion } from "./shared-log.ts";
+import { sharedLog } from "../persistence/shared-log-rows.ts";
 import { SHARED_STORE_DIR } from "./shared-store.ts";
 import { holdThreadLookup } from "./test-thread-lookup.ts";
 import { storeBodies } from "./store-bodies.ts";
@@ -63,12 +61,8 @@ const RACING_DELETE = { recursive: true, force: true, maxRetries: 5, retryDelay:
 
 afterEach(() => rm(dir, RACING_DELETE));
 
-const database = SqliteMigrator.layer(migratorOptions(migrations)).pipe(
-  Layer.provideMerge(SqliteClient.layer({ filename: ":memory:" })),
-);
-
 const run = <A>(effect: Effect.Effect<A, unknown, SqlClient.SqlClient | Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(database)));
+  Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(clonedTestSqlite)));
 
 const checked = (schema: Schema.Top, value: unknown): Effect.Effect<unknown, unknown> =>
   Schema.encodeUnknownEffect(schema)(value) as Effect.Effect<unknown, unknown>;
@@ -147,7 +141,7 @@ const folders = (
       { round: options.round ?? "10 seconds", firstCopy: "10 seconds" },
       { steps: 200, within: "20 seconds" },
       {
-        sql,
+        log: sharedLog(sql),
         threads: options.threads ?? Effect.succeed([threadOn(REMOTE)]),
         every: options.every ?? "30 millis",
         ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),

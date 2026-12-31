@@ -60,11 +60,12 @@ describe("clearing one flag of a thread", () => {
     withStore(
       Effect.gen(function* () {
         const store = yield* seed({ agentSessionUnused: true });
+        const racing = renamedAfterRead(store);
         const lifecycle = makeTurnLifecycle({
-          store: renamedAfterRead(store),
+          store: racing,
           hub: { publish: (event: { readonly thread: Thread }) => publish(event.thread) },
         } as unknown as TurnLifecycleDeps);
-        yield* lifecycle.markSessionUsed(runtime);
+        yield* lifecycle.markSessionUsed(runtime, yield* racing.getThread(runtime.threadId));
         const stored = yield* store.getThread(id);
         expect(stored.agentSessionUnused).toBeUndefined();
         expect(stored).toMatchObject({ title: "Renamed", userNamed: true });

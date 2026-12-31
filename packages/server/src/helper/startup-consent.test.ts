@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { makeHelperScheduler } from "./scheduler.ts";
-import { makeHelperStore } from "./store.ts";
+import { ServerRecords } from "../persistence/server-records.ts";
 
 const THREAD = "t-startup-consent" as ThreadId;
 const discovery: HelperProviderStatus = {
@@ -134,7 +134,7 @@ describe("authorization at local helper prompt delivery", () => {
           );
           const scheduler = yield* makeHelperScheduler({
             store,
-            helperStore: yield* makeHelperStore,
+            helperStore: (yield* ServerRecords).helper,
             key: () => Effect.succeed(Option.none()),
             local: {
               inspect: Effect.succeed([discovery]),

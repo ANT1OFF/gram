@@ -1,5 +1,3 @@
-import * as fs from "node:fs";
-import * as nodePath from "node:path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -7,18 +5,13 @@ import { MAX_DIFF_READ_BYTES, parseGitDiffCapped, type DiffFile } from "./diff.t
 import { FILE_DIFF_GIT_ARGS } from "./diff-file.ts";
 import { CheckpointError } from "./errors.ts";
 import { git, gitFailMsg } from "./exec.ts";
-import { worktreeLinks } from "./own-worktrees.ts";
 import { Proc, type ProcOutput } from "./proc.ts";
-import {
-  fail,
-  headOid,
-  pinCommit,
-  readRef,
-  repoTopOrFail,
-  run,
-  tempIndex,
-} from "./checkpoint-git.ts";
+import { fail, headOid, pinCommit, readRef, repoTopOrFail, run } from "./checkpoint-git.ts";
+import { linksApart, restoreFiles } from "./restore-files.ts";
 import { undoTurnFiles, type TurnUndo } from "./turn-undo.ts";
+import { checkpointTree, dropKeptIndexes, writeWorktreeTree } from "./worktree-tree.ts";
+
+export { restoreFiles, writeWorktreeTree };
 
 export const CHECKPOINT_REF_PREFIX = "refs/gram/checkpoints";
 
@@ -47,35 +40,38 @@ const refsUnder = (top: string, prefix: string) =>
     ),
   );
 
-/**
- * Write the current working tree as a tree object through a private index. The user's index is copied
- * first purely as a stat cache, so `add -A` doesn't rehash every file. Undo never trusts this: it
- * reads the files themselves (`turn-undo.ts`). The repository's other worktrees inside it are left
- * out (`worktreeLinks`).
- */
-export const writeWorktreeTree = (top: string) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const indexFile = yield* tempIndex;
-      const env = { GIT_INDEX_FILE: indexFile };
-      const userIndex = (yield* run(top, [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-path",
-        "index",
-      ])).stdout.trim();
-      if (fs.existsSync(userIndex)) {
-        fs.copyFileSync(userIndex, indexFile);
-        const { atime, mtime } = fs.statSync(userIndex);
-        fs.utimesSync(indexFile, atime, mtime);
-      } else yield* run(top, ["read-tree", "--empty"], env);
-      yield* run(top, ["add", "-A", "--", "."], env);
-      const links = yield* worktreeLinks(top, env);
-      if (links.length > 0)
-        yield* run(top, ["update-index", "--force-remove", "--", ...links], env);
-      return (yield* run(top, ["write-tree"], env)).stdout.trim();
-    }),
+/** The checkpoints a thread keeps in a repository: the start and end of its newest 200 turns. */
+export const KEPT_CHECKPOINTS = 400;
+
+const dropRefs = (top: string, refs: ReadonlyArray<string>) =>
+  refs.length === 0
+    ? Effect.void
+    : run(
+        top,
+        ["update-ref", "--no-deref", "--stdin"],
+        {},
+        refs.map((ref) => `delete ${ref}\n`).join(""),
+      ).pipe(Effect.asVoid);
+
+const dropOldest = (top: string, threadId: string) =>
+  run(top, [
+    "for-each-ref",
+    "--sort=-creatordate",
+    "--format=%(refname)",
+    `${CHECKPOINT_REF_PREFIX}/${threadId}/`,
+  ]).pipe(
+    Effect.flatMap((out) =>
+      dropRefs(
+        top,
+        out.stdout
+          .split("\n")
+          .filter((ref) => ref !== "")
+          .slice(KEPT_CHECKPOINTS),
+      ),
+    ),
   );
+
+const LEFT_OUT = "Left out, with no commit yet: ";
 
 /** Snapshot the working tree into `refs/gram/checkpoints/<thread>/<turn>`; returns the ref. */
 export const snapshotCheckpoint = (repo: string, threadId: string, turnId: string) =>
@@ -84,8 +80,8 @@ export const snapshotCheckpoint = (repo: string, threadId: string, turnId: strin
       return yield* fail("invalid thread or turn id");
     }
     const top = yield* repoTopOrFail(repo);
-    const tree = yield* writeWorktreeTree(top);
     const parent = yield* headOid(top);
+    const { tree, leftOut } = yield* checkpointTree(top, threadId);
     const commit = (yield* run(
       top,
       [
@@ -94,12 +90,31 @@ export const snapshotCheckpoint = (repo: string, threadId: string, turnId: strin
         ...(parent === undefined ? [] : ["-p", parent]),
         "-m",
         `checkpoint ${threadId}/${turnId}`,
+        ...(leftOut.length === 0 ? [] : ["-m", `${LEFT_OUT}${leftOut.join(", ")}`]),
       ],
       IDENTITY_ENV,
     )).stdout.trim();
     const ref = checkpointRef(threadId, turnId);
     yield* run(top, ["update-ref", "--no-deref", ref, commit]);
+    yield* dropOldest(top, threadId);
     return ref;
+  });
+
+/**
+ * What a checkpoint was taken of: `head`, the checkout's commit then (absent on an unborn branch),
+ * and whether a repository of its own was in it whose files it doesn't hold.
+ */
+export const checkpointFacts = (repo: string, commit: string) =>
+  Effect.gen(function* () {
+    const top = yield* repoTopOrFail(repo);
+    const out = yield* run(top, ["show", "-s", "--format=%P%n%b", commit]);
+    const [head = "", ...body] = out.stdout.split("\n");
+    const leftOut = body.some((line) => line.startsWith(LEFT_OUT));
+    if (head === "") return { incomplete: leftOut };
+    return {
+      head,
+      incomplete: leftOut || (yield* linksApart(top, head, commit)).length > 0,
+    };
   });
 
 export interface CheckpointDiff {
@@ -107,12 +122,15 @@ export interface CheckpointDiff {
   readonly note?: string;
 }
 
+const targetOf = (top: string, to: string | "worktree") =>
+  to === "worktree" ? Effect.map(checkpointTree(top), ({ tree }) => tree) : pinCommit(top, to);
+
 /** Diff two checkpoint refs, or a ref against the live working tree (untracked files included). */
 export const diffBetween = (repo: string, from: string, to: string | "worktree") =>
   Effect.gen(function* () {
     const top = yield* repoTopOrFail(repo);
     const base = yield* pinCommit(top, from);
-    const target = to === "worktree" ? yield* writeWorktreeTree(top) : yield* pinCommit(top, to);
+    const target = yield* targetOf(top, to);
     const out = yield* git(
       top,
       [
@@ -146,7 +164,7 @@ export const fileDiffBetween = (
   Effect.gen(function* () {
     const top = yield* repoTopOrFail(repo);
     const base = yield* pinCommit(top, from);
-    const target = to === "worktree" ? yield* writeWorktreeTree(top) : yield* pinCommit(top, to);
+    const target = yield* targetOf(top, to);
     const out = yield* git(
       top,
       [
@@ -163,37 +181,6 @@ export const fileDiffBetween = (
     ).pipe(Effect.mapError((e) => new CheckpointError({ message: e.message })));
     if (out.status !== 0) return yield* fail(gitFailMsg(out, "git diff failed"));
     return out;
-  });
-
-/**
- * Put the working tree's files back to `ref`: overwrite changed files, recreate deleted ones, and delete
- * files created since. Gitignored files are left alone; the user's index is untouched.
- */
-export const restoreFiles = (repo: string, wanted: string) =>
-  Effect.gen(function* () {
-    const top = yield* repoTopOrFail(repo);
-    const ref = yield* pinCommit(top, wanted);
-    const current = yield* writeWorktreeTree(top);
-    const added = (yield* run(top, [
-      "diff",
-      "--name-only",
-      "--no-renames",
-      "--diff-filter=A",
-      "-z",
-      ref,
-      current,
-    ])).stdout
-      .split("\0")
-      .filter((path) => path !== "");
-    for (const rel of added) fs.rmSync(nodePath.join(top, rel), { force: true });
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const indexFile = yield* tempIndex;
-        const env = { GIT_INDEX_FILE: indexFile };
-        yield* run(top, ["read-tree", ref], env);
-        yield* run(top, ["checkout-index", "-a", "-f"], env);
-      }),
-    );
   });
 
 const threadRefs = (top: string, threadId: string) =>
@@ -238,8 +225,12 @@ export const pruneCheckpoints = (repo: string, threadId: string) =>
   Effect.gen(function* () {
     const turns = yield* listCheckpoints(repo, threadId);
     const top = yield* repoTopOrFail(repo);
-    for (const [, ref] of yield* threadRefs(top, threadId))
-      yield* run(top, ["update-ref", "--no-deref", "-d", ref]);
+    const refs = yield* threadRefs(top, threadId);
+    yield* dropRefs(
+      top,
+      refs.map(([, ref]) => ref),
+    );
+    yield* dropKeptIndexes(top, threadId);
     return turns.length;
   });
 

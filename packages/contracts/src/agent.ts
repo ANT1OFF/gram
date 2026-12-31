@@ -44,6 +44,8 @@ export const SlashCommand = Schema.Struct({
   description: Schema.String,
   argumentHint: Schema.optionalKey(Schema.String),
   aliases: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** It runs only where nothing follows it; with anything after it, the agent reads it as words. */
+  alone: Schema.optionalKey(Schema.Literal(true)),
 });
 export type SlashCommand = typeof SlashCommand.Type;
 

@@ -7,7 +7,7 @@ import { makeGrokHost } from "../grok/session.ts";
 import type { OpenSessionOptions } from "../host.ts";
 import { sharedServersFor } from "../mcp-lists.ts";
 import type { AcpConnection, StartAcpAgent } from "./connection.ts";
-import { mcpServersOf, scrubberFor } from "./session.ts";
+import { mcpServersOf, scrubberFor } from "./servers.ts";
 
 const DOCS: SessionMcpServer = { type: "http", name: "docs", url: "https://mcp.example.test/docs" };
 const LINT: SessionMcpServer = {

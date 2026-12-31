@@ -16,7 +16,6 @@ import type * as Scope from "effect/Scope";
 import {
   isWorkerMachineName,
   modelRefusal,
-  overTotalWords,
   pinRefusal,
   placementOf,
   resolveWorkerPicks,
@@ -45,14 +44,13 @@ import {
 } from "./worker-packing.ts";
 import { makeWorkerPlacement } from "./worker-placement.ts";
 import { placeShared } from "./worker-sandbox-shared.ts";
+import { startsMachines } from "./worker-sandbox-start.ts";
 import { makeWorkerAdmission } from "./worker-admission.ts";
-import { repositoriesOfStart } from "./worker-repositories.ts";
 import { machineNamedIn } from "./service/machine-named.ts";
 import type { WorkerSandbox } from "./tool-inputs.ts";
 import {
   type Flight,
   flightKey,
-  workersNamedOn,
   reclaimedWords,
   madeAlready,
   ownModeOf,
@@ -65,7 +63,6 @@ import {
   type SeatedPlan,
   threadOfRequest,
   givingBack,
-  refusedStart,
   type SandboxAsk,
 } from "./worker-sandbox-plan.ts";
 export { givingBack, withPlaced, type SandboxPrepared } from "./worker-sandbox-plan.ts";
@@ -354,9 +351,32 @@ export const makeWorkerSandbox = ({
             }
             return roomWords(rooms.toSorted((a, b) => b.free - a.free));
           });
-        const shared = (machine: { readonly name: string }) =>
+        const askStarted = startsMachines(source, {
+          caller,
+          title: input.title,
+          repositories: input.repositories,
+          picks,
+          keepsSeats: offer !== undefined,
+          threads: store.listThreads,
+          joined,
+          fail,
+        });
+        const shared = (machine: { readonly name: string }, sharing?: MachineSharing) =>
           !source.givesBack
-            ? { name: machine.name, givesBack: false }
+            ? {
+                name: machine.name,
+                givesBack: false,
+                wake: Effect.gen(function* () {
+                  if (mine(machine.name)?.onlineSince !== undefined) return;
+                  yield* Effect.promise(() => releaseFence.settled(machine.name));
+                  yield* askStarted(machine.name, sharing);
+                  const arrived = yield* source.arrive(machine.name);
+                  if (typeof arrived !== "string")
+                    return yield* fail(
+                      `${machine.name} is stopped and didn't come back, so the worker wasn't placed on it. Spawn again in a minute, or on a machine of its own.`,
+                    );
+                }),
+              }
             : {
                 name: machine.name,
                 givesBack: true,
@@ -389,33 +409,7 @@ export const makeWorkerSandbox = ({
               const already = joined().find((each) => each.name === name && theirs(each));
               if (already !== undefined && (yield* source.unrelease(name)) === "gone")
                 return yield* fail(reclaimedWords(name));
-              const started =
-                already !== undefined
-                  ? ({ kind: "started", name } as const)
-                  : yield* source
-                      .start({
-                        name,
-                        orchestrator: caller,
-                        title: input.title,
-                        size: picks.size,
-                        architecture: picks.architecture,
-                        isolation: picks.isolation,
-                        environment: picks.environment,
-                        ...(offer === undefined ? {} : { sharing }),
-                        ...(yield* repositoriesOfStart(input.repositories, sharing)),
-                      })
-                      .pipe(Effect.onInterrupt(() => source.abandon(name, { unsettled: true })));
-              if (started.kind === "refused")
-                return yield* refusedStart(source, name, started, fail);
-              if (started.kind === "over-total") {
-                const threads = yield* store.listThreads;
-                return yield* fail(
-                  refusal(
-                    "over_total",
-                    overTotalWords(started, workersNamedOn(threads, joined(), caller)),
-                  ),
-                );
-              }
+              if (already === undefined) yield* askStarted(name, sharing);
               const arrived = yield* source
                 .arrive(name)
                 .pipe(
@@ -489,7 +483,11 @@ export const makeWorkerSandbox = ({
             return { name, givesBack: true, prepare };
           });
         const seated = (
-          plan: Pick<SeatedPlan, "name" | "givesBack"> & Partial<Pick<SeatedPlan, "prepare">>,
+          plan: Pick<SeatedPlan, "name" | "givesBack"> &
+            Partial<Pick<SeatedPlan, "prepare">> & {
+              /** Starts a stopped machine again, once the worker has its seat there. */
+              readonly wake?: Effect.Effect<void, AppToolError>;
+            },
           packing: WorkerPacking,
           elsewhere?: string,
           onNewMachineWithoutRoom?: (refused: string) => Effect.Effect<SeatedPlan, AppToolError>,
@@ -546,19 +544,26 @@ export const makeWorkerSandbox = ({
                   answered.cap !== undefined
                 )
                   placement.capSaid(name, answered.cap);
-                if (answered.kind === "refused" && answered.reason !== undefined) {
+                const pausing = answered.kind === "refused" && answered.code === "pausing";
+                if (answered.kind === "refused" && (pausing || answered.reason !== undefined)) {
                   placement.roomRefused(name);
                   if (onNewMachineWithoutRoom !== undefined) {
                     seatHolds.release(name, seat, attempt);
-                    yield* givingBack(prepared, "its provider had no room for the worker on it");
+                    yield* givingBack(
+                      prepared,
+                      pausing
+                        ? "it was being put to rest"
+                        : "its provider had no room for the worker on it",
+                    );
                     const moved = (error: AppToolError) =>
-                      fail(movedAndFailedWords(name, answered.message, error.message));
+                      fail(movedAndFailedWords(name, answered.message, error.message, pausing));
                     const next = yield* onNewMachineWithoutRoom(name).pipe(Effect.mapError(moved));
                     const there = yield* next.prepare.pipe(Effect.mapError(moved));
                     return {
                       ...there,
                       instead: there.instead ?? {
                         refused: name,
+                        ...(pausing ? { pausing: true as const } : {}),
                         name: next.name,
                         placement: next.placement,
                         ...(next.joined === true ? { joined: true } : {}),
@@ -580,6 +585,8 @@ export const makeWorkerSandbox = ({
                 taken = answered.kind === "seats";
                 if (taken) tookSeat(seat);
               }
+              if (plan.wake !== undefined && taken)
+                yield* plan.wake.pipe(Effect.catch((error) => refused(error.message)));
               const abandon = prepared.abandon;
               return abandon === undefined ? {} : { abandon: Effect.andThen(letGo, abandon) };
             });
@@ -655,7 +662,8 @@ export const makeWorkerSandbox = ({
                   caller,
                   `shared\n${key}\n${input.clientRequestId ?? seat}${after === undefined ? "" : `\nafter ${after}`}`,
                 ),
-              onPool: (machine, fallback) => seated(shared(machine), "shared", undefined, fallback),
+              onPool: (machine, fallback) =>
+                seated(shared(machine, "shared"), "shared", undefined, fallback),
               onNew: (name, fallback) =>
                 Effect.flatMap(bringUpPlan(name, "shared"), (plan) =>
                   seated(plan, "shared", undefined, fallback),

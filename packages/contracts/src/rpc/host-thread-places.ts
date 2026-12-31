@@ -6,12 +6,17 @@ import { ProfileFile } from "../thread-profile.ts";
 /**
  * What a control plane asks of a host for threads started from a profile, served by a host that
  * names `thread-places`: making a thread a folder of its own, laying a profile's files in a
- * checkout, and removing the folder. Part of `HostRpcs`, which gives the errors they fail with.
+ * checkout, and removing the folder. A folder made with `keep` may be there already, and keeps
+ * what it holds. Part of `HostRpcs`, which gives the errors they fail with.
  */
 export const hostThreadPlacesRpcs = <E extends Schema.Top>(readErrors: E) =>
   [
     Rpc.make("host.threadPlaces.make", {
-      payload: { threadId: ThreadId, files: Schema.Array(ProfileFile) },
+      payload: {
+        threadId: ThreadId,
+        files: Schema.Array(ProfileFile),
+        keep: Schema.optionalKey(Schema.Boolean),
+      },
       success: Schema.Struct({ path: Schema.String }),
       error: readErrors,
     }),

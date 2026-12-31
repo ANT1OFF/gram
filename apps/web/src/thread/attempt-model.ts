@@ -239,8 +239,8 @@ export interface StopReceipt {
 }
 
 /**
- * The stop the transcript ends on: its last reply ended `interrupted` with nothing sent after it,
- * or, where that reply's end was never written, the Stop the user pressed at `stoppedAt` after
+ * The stop the transcript ends on: its last reply or unsent input ended `interrupted`,
+ * or, where the end was never written, the Stop the user pressed at `stoppedAt` after
  * the last message went. `undefined` once anything follows it.
  */
 export const stopOf = (
@@ -255,9 +255,9 @@ export const stopOf = (
     (sent === undefined || sent <= stoppedAt) &&
     at >= stoppedAt - 1_000 &&
     at - stoppedAt <= STOP_SETTLE_MS;
+  const end: TurnEnd | undefined = last.metadata?.turnEnd;
+  if (end?.reason === "interrupted") return { at: end.at, byYou: yours(end.at) };
   if (last.role === "assistant") {
-    const end: TurnEnd | undefined = last.metadata?.turnEnd;
-    if (end?.reason === "interrupted") return { at: end.at, byYou: yours(end.at) };
     if (end !== undefined || stoppedAt === undefined) return undefined;
     return yours(stoppedAt) ? { at: stoppedAt, byYou: true } : undefined;
   }

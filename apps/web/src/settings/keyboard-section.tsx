@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useOpenInEditor, useOpensLocally } from "@/editor/use-open-in-editor";
 import { applyOverrideChanges, bindingRows, unknownOverrides } from "@/keyboard/bindings";
 import { useBindingsStore } from "@/keyboard/bindings-store";
-import { listedShortcuts, SHORTCUT_CATALOG } from "@/keyboard/catalog";
+import { listedShortcuts, shortcutCatalog } from "@/keyboard/catalog";
 import { formatKeys, isMac, type ShortcutGroup } from "@/keyboard/registry";
 import { useSaveBindings } from "@/keyboard/use-save-bindings";
 import { useEmbedShell, useGramSettingKept } from "@/embed/store";
@@ -42,8 +42,8 @@ export function KeyboardSection() {
   const [localFilter, setFilter] = useState<BindingFilter>(NO_BINDING_FILTER);
   const searchingSettings = useSettingsSearchOn();
 
-  const rows = bindingRows(listedShortcuts(SHORTCUT_CATALOG, settings), overrides);
-  const unknown = unknownOverrides(SHORTCUT_CATALOG, overrides);
+  const rows = bindingRows(listedShortcuts(shortcutCatalog(), settings), overrides);
+  const unknown = unknownOverrides(shortcutCatalog(), overrides);
   const changingRow = rows.find((row) => row.id === changing);
   const groups = GROUPS.filter((group) => rows.some((row) => row.group === group));
   const counts = bindingCounts(rows);
@@ -192,7 +192,7 @@ export function KeyboardSection() {
           onClose={() => setChanging(undefined)}
           onSave={(changes) => {
             setChanging(undefined);
-            void save(applyOverrideChanges(SHORTCUT_CATALOG, overrides, changes));
+            void save(applyOverrideChanges(shortcutCatalog(), overrides, changes));
           }}
         />
       )}

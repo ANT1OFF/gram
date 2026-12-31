@@ -67,6 +67,7 @@ import type { ThreadPlansShape } from "../plans/service.ts";
 import type { NotifyObservers } from "./runtime-observer.ts";
 import type { UsageLimitReadingsShape } from "../usage/limit-readings.ts";
 import type { FeedWriter } from "./feed-writer.ts";
+import type { KeptCards } from "./kept-cards.ts";
 import type { KeptSessionsShape } from "./kept-sessions.ts";
 import { makeSplitAfterSteer } from "./reply-splits.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
@@ -84,6 +85,7 @@ export interface AgentEventsDeps {
   readonly hooked: HookedRequests;
   /** Whether a card of that id is one the server raised (`requestApproval`), which no session's events touch. */
   readonly serverRaised: (requestId: RequestId) => boolean;
+  readonly keptCards: () => KeptCards;
   readonly eventSink: EventSinkShape | undefined;
   /** Runs a decision off the event loop of the session that asked, for as long as the service lives. */
   readonly forkDecision: (decision: Effect.Effect<void>) => Effect.Effect<void>;
@@ -99,6 +101,7 @@ export interface AgentEventsDeps {
   readonly appendChunk: FeedWriter["appendChunk"];
   readonly appendChunkLocked: FeedWriter["appendChunkLocked"];
   readonly appendDataPart: FeedWriter["appendDataPart"];
+  readonly flushUnsaved: FeedWriter["flushUnsaved"];
   readonly publishUpsert: TurnLifecycle["publishUpsert"];
   readonly setStatus: TurnLifecycle["setStatus"];
   readonly clearQuiet: TurnLifecycle["clearQuiet"];
@@ -116,11 +119,12 @@ export interface AgentEventsDeps {
   readonly turnHeld: LimitResume["turnHeld"];
   readonly modelChanged: LimitResume["modelChanged"];
   readonly limitWaitOf: LimitResume["limitWaitOf"];
+  readonly withBackup: LimitResume["withBackup"];
   readonly queueHeld: LimitResume["queueHeld"];
   readonly switchHold: MessageQueue["switchHold"];
   readonly turnWentThrough: LimitResume["turnWentThrough"];
   readonly enterWait: LimitResume["enterWait"];
-  readonly scheduleAccount: LimitResume["scheduleAccount"];
+  readonly scheduleWait: LimitResume["scheduleWait"];
   readonly setRetrying: (rt: Runtime, retrying: boolean, detail?: string) => Effect.Effect<void>;
   readonly becomeIdle: (rt: Runtime) => Effect.Effect<void>;
   readonly forkStopInMissing: (rt: Runtime) => Effect.Effect<void>;
@@ -189,6 +193,7 @@ export const makeAgentEvents = ({
   decisions,
   hooked,
   serverRaised,
+  keptCards,
   eventSink,
   forkDecision,
   config,
@@ -203,6 +208,7 @@ export const makeAgentEvents = ({
   appendChunk,
   appendChunkLocked,
   appendDataPart,
+  flushUnsaved,
   publishUpsert,
   setStatus,
   clearQuiet,
@@ -220,11 +226,12 @@ export const makeAgentEvents = ({
   turnHeld,
   modelChanged,
   limitWaitOf,
+  withBackup,
   queueHeld,
   switchHold,
   turnWentThrough,
   enterWait,
-  scheduleAccount,
+  scheduleWait,
   setRetrying,
   becomeIdle,
   forkStopInMissing,
@@ -647,7 +654,9 @@ export const makeAgentEvents = ({
             );
             return;
           }
+          keptCards().raisedAgain(rt.threadId, request.id);
           if (yield* replayed(rt, request)) return;
+          yield* flushUnsaved(rt);
           const key = yield* replaceAsked(rt, request.id);
           if (
             request.kind === "approval" &&
@@ -662,11 +671,30 @@ export const makeAgentEvents = ({
               return;
             }
           }
-          yield* raiseCard(rt, request);
+          if (request.kind === "approval" && eventSink !== undefined) {
+            const yes = yield* keptCards().takeYes(rt.threadId, request);
+            const session = rt.session;
+            if (yes !== undefined && session !== undefined) {
+              const allowed = yield* session
+                .respond(request.id, { kind: "approval", decision: "allow", scope: "once" })
+                .pipe(
+                  Effect.as(true),
+                  Effect.catch(() => Effect.succeed(false)),
+                );
+              if (allowed) return;
+            }
+          }
+          yield* raiseCard(
+            rt,
+            eventSink === undefined || (request.kind === "approval" && request.onDevice)
+              ? request
+              : { ...request, outlives: "anyone" },
+          );
           return;
         }
         case "requestResolved": {
           if (serverRaised(event.requestId)) return;
+          if (keptCards().has(rt.threadId, event.requestId)) return;
           hooked.deciding.delete(hookedKey(rt.threadId, event.requestId));
           hooked.asked.delete(hookedKey(rt.threadId, event.requestId));
           if (yield* store.removeRequest(rt.threadId, event.requestId)) {
@@ -839,7 +867,13 @@ export const makeAgentEvents = ({
             event.error !== undefined &&
             event.failure !== undefined &&
             !stopped
-              ? yield* limitWaitOf(rt, event.failure, event.error, turnId)
+              ? yield* withBackup(
+                  rt,
+                  event.failure,
+                  event.error,
+                  yield* limitWaitOf(rt, event.failure, event.error, turnId),
+                  turnId,
+                )
               : undefined;
           const failed =
             wait === undefined && event.reason === "error" && event.error !== undefined
@@ -852,13 +886,13 @@ export const makeAgentEvents = ({
             yield* turnWentThrough(rt);
           }
           if (wait === undefined) rt.earlyFrom = undefined;
-          else yield* enterWait(rt, wait, true);
+          else yield* enterWait(rt, wait, wait.kind === "limit" || wait.attempt > 0);
           yield* finishTurn(rt, event.reason, "adapter", wait !== undefined);
           if (wait !== undefined) {
             yield* setStatus(rt, "idle");
             if (rt.reopenOnIdle && rt.session !== undefined) yield* reopenNow(rt);
             else yield* startIdleTimer(rt);
-            yield* scheduleAccount(wait.account, wait.kind === "backoff" ? rt.threadId : undefined);
+            yield* scheduleWait(rt.threadId, wait);
           } else if (failed !== undefined) {
             if (turnId !== undefined) yield* publishFailure(rt, failed, turnId, replyId);
             yield* setStatus(rt, "error", failed.text);

@@ -213,6 +213,13 @@ const filePart = (
     };
   }).pipe(Effect.scoped);
 
+/** This machine's own reads for a thread held to its folder: `part`, with no path outside its roots. */
+export const ownFolderReads: Required<Pick<HostFileReads, "part" | "partsContained">> = {
+  part: (path, roots, outside, offset, length, visibleOnly) =>
+    filePart(path, roots, outside, offset, length, [], visibleOnly === true),
+  partsContained: true,
+};
+
 const unlessSecret = <A>(
   target: string,
   opened: FileHandle | undefined,

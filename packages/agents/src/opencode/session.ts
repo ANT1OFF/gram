@@ -23,6 +23,7 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { homedir } from "node:os";
 
+import { refuseCommands } from "../commands-none.ts";
 import type { GatewayCredentials } from "../gateway.ts";
 import type { AgentHost, AgentSession, OpenSessionOptions, OutwardGate } from "../host.ts";
 import { interruptNote, senderOf } from "../interruption.ts";
@@ -30,6 +31,7 @@ import { gateAsks, gateLevel, outwardKind } from "../outward.ts";
 import type { OpenCodeClient } from "./client.ts";
 import { makeOpenCodeMapper } from "./mapper.ts";
 import {
+  field,
   permissionOf,
   type OpenCodeEvent,
   type OpenCodeModel,
@@ -38,7 +40,8 @@ import {
   type OpenCodePermissionReply,
   type OpenCodePermissionRule,
 } from "./protocol.ts";
-import { narrowsMcp } from "../mcp-lists.ts";
+import { APP_TOOLS_SERVER_NAME } from "../app-tools.ts";
+import { listsLeaveOut, narrowsMcp } from "../mcp-lists.ts";
 import { openCodeMcpFor, withMcp, type OpenCodeMcp } from "./mcp.ts";
 import type { OpenCodeServer, StartOpenCodeServer } from "./server.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -76,50 +79,84 @@ const rule = (
   effect: OpenCodePermissionRule["effect"],
 ): OpenCodePermissionRule => ({ action, resource: "*", effect });
 
-const READS = ["read", "glob", "grep", "skill", "websearch"];
-const ACTS = ["edit", "write", "shell", "webfetch", "subagent", "external_directory"];
+const UNASKED = ["read", "glob", "grep", "skill", "websearch", "subagent"];
+const ACTS = ["edit", "write", "shell", "webfetch", "external_directory"];
 
 /**
  * The permission rules for a Gram mode, which the session holds and OpenCode's own `deny`
  * policies still outrank: the last matching rule wins, and no match asks. OpenCode runs no
  * sandbox, so only `bypassPermissions` runs commands unasked: `auto` asks as `default` does, and
  * `dontAsk` refuses whatever isn't a read, as Claude Code's does with nothing allowed beforehand.
- * `plan` reads and proposes; it can't edit, write or run anything. Subagents run only when
- * permissions are bypassed: a subagent's session isn't known to hold its parent's rules.
+ * `plan` reads and proposes; it can't edit, write or run anything. A subagent may be started in
+ * every mode: OpenCode gives its session its parent's rules, so it is offered and asks the same.
  */
 export const rulesFor = (mode: PermissionMode): ReadonlyArray<OpenCodePermissionRule> => {
-  const reads = [
+  const unasked = [
     rule("*", mode === "dontAsk" ? "deny" : mode === "bypassPermissions" ? "allow" : "ask"),
-    ...READS.map((action) => rule(action, "allow")),
+    ...UNASKED.map((action) => rule(action, "allow")),
   ];
   switch (mode) {
     case "bypassPermissions":
-      return [...reads, ...ACTS.map((action) => rule(action, "allow"))];
+      return [...unasked, ...ACTS.map((action) => rule(action, "allow"))];
     case "dontAsk":
-      return [...reads, ...ACTS.map((action) => rule(action, "deny"))];
+      return [...unasked, ...ACTS.map((action) => rule(action, "deny"))];
     case "plan":
       return [
-        ...reads,
-        ...["edit", "write", "shell", "subagent"].map((action) => rule(action, "deny")),
+        ...unasked,
+        ...["edit", "write", "shell"].map((action) => rule(action, "deny")),
         rule("webfetch", "ask"),
         rule("external_directory", "ask"),
       ];
     case "acceptEdits":
       return [
-        ...reads,
+        ...unasked,
         rule("edit", "allow"),
         rule("write", "allow"),
         ...["shell", "webfetch", "external_directory"].map((action) => rule(action, "ask")),
-        rule("subagent", "deny"),
       ];
     case "auto":
     case "default":
-      return [
-        ...reads,
-        ...ACTS.filter((action) => action !== "subagent").map((action) => rule(action, "ask")),
-        rule("subagent", "deny"),
-      ];
+      return [...unasked, ...ACTS.map((action) => rule(action, "ask"))];
   }
+};
+
+const EXECUTION_ENDED = /^session\.execution\.(succeeded|failed|interrupted)$/;
+
+const helperEnded = ({ type, data }: OpenCodeEvent): string | undefined =>
+  EXECUTION_ENDED.test(type) ? field.string(data, "sessionID") : undefined;
+
+const makeSubagentRuns = (sessionId: string, emit: (event: AgentEvent) => void) => {
+  const titles = new Map<string, string>();
+  const running = new Map<string, number>();
+  const report = () =>
+    emit({
+      type: "backgroundTasks",
+      tasks: [...running].map(([taskId, startedAt]) => ({
+        taskId,
+        kind: "subagent",
+        description: titles.get(taskId) ?? "Helper agent",
+        startedAt,
+      })),
+    });
+  return {
+    running: () => [...running.keys()],
+    saw: ({ type, data }: OpenCodeEvent): void => {
+      const id = field.string(data, "sessionID");
+      if (id === undefined || id === sessionId) return;
+      if (type === "session.created") {
+        const parent = field.string(data, "parentID");
+        if (parent !== sessionId && !titles.has(parent ?? "")) return;
+        titles.set(id, field.string(data, "title") || "Helper agent");
+      } else if (!titles.has(id)) return;
+      if (type === "session.created" || type === "session.execution.started") {
+        if (running.has(id)) return;
+        running.set(id, Date.now());
+        report();
+      } else if (EXECUTION_ENDED.test(type)) {
+        if (running.delete(id)) report();
+      }
+    },
+  };
 };
 
 /**
@@ -136,6 +173,16 @@ export const sessionRules = (
   return rules.map((each) =>
     each.action === "shell" && each.effect === "allow" ? rule("shell", "ask") : each,
   );
+};
+
+const setRulesBeforeListingChildren = async (
+  client: OpenCodeClient,
+  sessionId: string,
+  rules: ReadonlyArray<OpenCodePermissionRule>,
+): Promise<void> => {
+  await client.setPermissions(sessionId, rules);
+  const children = await client.children(sessionId);
+  await Promise.all(children.map(({ id }) => setRulesBeforeListingChildren(client, id, rules)));
 };
 
 /**
@@ -359,17 +406,19 @@ export const makeOpenCodeHost = (
 
     const open = (options: OpenSessionOptions) =>
       Effect.gen(function* () {
+        yield* refuseCommands("opencode", options);
         if (options.dreamFilesOnly === true || options.confineWrites === true)
           return yield* Effect.fail(
             unavailable("OpenCode can't keep a session's writes, shell and network bounded."),
           );
-        if (narrowsMcp(options))
-          return yield* Effect.fail(
-            unavailable(
-              "This thread's MCP servers are limited to a list, which OpenCode can't be held to: it loads the servers of your own OpenCode config. Switch this thread to another agent, or lift the list (a workspace's is its Connectors, in Settings → Workspaces).",
-            ),
+        const configured = (client: OpenCodeClient) =>
+          attempt("Couldn't read which MCP servers OpenCode's config has", () =>
+            client.configuredServers(options.cwd),
           );
-        const mcp = openCodeMcpFor(options);
+        const theirs = narrowsMcp(options)
+          ? yield* configured((yield* serverFor(options.model?.profileId)).client)
+          : [];
+        const mcp = openCodeMcpFor(options, theirs);
         const owner =
           options.tmpDir ?? (mcp === undefined ? undefined : `\u0001thread:${options.threadId}`);
         const ownKey =
@@ -392,6 +441,19 @@ export const makeOpenCodeHost = (
         }
         const server = yield* serverFor(options.model?.profileId, options.tmpDir, mcp, owner);
         const client: OpenCodeClient = server.client;
+        if (narrowsMcp(options)) {
+          const beyond = (yield* configured(client)).filter(
+            (each) =>
+              !(options.mcp !== undefined && each.name === APP_TOOLS_SERVER_NAME) &&
+              listsLeaveOut(options, each),
+          );
+          if (beyond.length > 0)
+            return yield* Effect.fail(
+              unavailable(
+                `OpenCode's own config gives it ${beyond.map(({ name }) => name).join(", ")}, which this thread's list of MCP servers leaves out and Gram couldn't turn off.`,
+              ),
+            );
+        }
         let mode = options.permissionMode ?? "default";
         let changingMode = false;
         const gate = gateLevel(options.outwardGate);
@@ -422,7 +484,7 @@ export const makeOpenCodeHost = (
           ));
         if (resumed !== undefined) {
           yield* attempt("Couldn't set the session's permissions", () =>
-            client.setPermissions(session.id, sessionRules(mode, gate)),
+            setRulesBeforeListingChildren(client, session.id, sessionRules(mode, gate)),
           );
           if (model !== undefined)
             yield* attempt("Couldn't set the session's model", () =>
@@ -442,14 +504,21 @@ export const makeOpenCodeHost = (
           tools: [],
           commands: [],
         });
+        const helpers = makeSubagentRuns(session.id, (event) => Queue.offerUnsafe(events, event));
         const children = new Map<string, Promise<boolean>>();
         const answeredUnder = new Map<string, string>();
-        const isChild = (id: string): Promise<boolean> => {
+        const isHelper = (id: string): Promise<boolean> => {
           let known = children.get(id);
           if (known === undefined) {
             known = client.getSession(id).then(
-              (info) => info?.parentID === session.id,
-              () => false,
+              (info) => {
+                const parent = info?.parentID;
+                return parent !== undefined && (parent === session.id || isHelper(parent));
+              },
+              () => {
+                children.delete(id);
+                return false;
+              },
             );
             children.set(id, known);
           }
@@ -475,7 +544,8 @@ export const makeOpenCodeHost = (
             if (under !== session.id && answeredUnder.get(String(requestId)) !== under) return;
           }
           const data = { ...event.data, sessionID: session.id };
-          for (const out of mapper.map({ ...event, data })) Queue.offerUnsafe(events, out);
+          for (const out of mapper.map({ ...event, data }, under !== session.id))
+            Queue.offerUnsafe(events, out);
         };
         const abort = new AbortController();
         const ready = Promise.withResolvers<void>();
@@ -483,6 +553,14 @@ export const makeOpenCodeHost = (
           .subscribe((event) => {
             if (event.type === "server.connected") ready.resolve();
             if (event.type !== "permission.asked" && event.type !== "permission.replied") {
+              helpers.saw(event);
+              const ended = helperEnded(event);
+              if (ended !== undefined && ended !== session.id)
+                void isHelper(ended).then(() => {
+                  for (const [requestID, under] of answeredUnder)
+                    if (under === ended)
+                      onPermission({ type: "permission.replied", data: { requestID } }, under);
+                });
               for (const out of mapper.map(event)) Queue.offerUnsafe(events, out);
               return;
             }
@@ -491,8 +569,8 @@ export const makeOpenCodeHost = (
               onPermission(event, session.id);
               return;
             }
-            void isChild(from).then((child) => {
-              if (child) onPermission(event, from);
+            void isHelper(from).then((helper) => {
+              if (helper) onPermission(event, from);
             });
           }, abort.signal)
           .then(
@@ -549,13 +627,15 @@ export const makeOpenCodeHost = (
         const agentSession: AgentSession = {
           events: Stream.fromQueue(events),
           send: (input) =>
-            quietly("OpenCode didn't take the message", () =>
-              client.prompt(session.id, opening(textOf(input))),
-            ),
+            quietly("OpenCode didn't take the message", () => {
+              mapper.prompted();
+              return client.prompt(session.id, opening(textOf(input)));
+            }),
           steer: (input, steerOptions) =>
             steerOptions?.interrupt === true
               ? quietly("OpenCode didn't stop for the message", async () => {
                   await client.interrupt(session.id);
+                  mapper.prompted();
                   await client.prompt(
                     session.id,
                     opening(`${textOf(input)}\n\n${interruptNote(senderOf(input))}`),
@@ -564,7 +644,9 @@ export const makeOpenCodeHost = (
               : quietly("OpenCode didn't take the message", () =>
                   client.prompt(session.id, opening(textOf(input)), "steer"),
                 ),
-          interrupt: quietly("OpenCode didn't stop", () => client.interrupt(session.id)),
+          interrupt: quietly("OpenCode didn't stop", () =>
+            Promise.all([session.id, ...helpers.running()].map((id) => client.interrupt(id))),
+          ),
           respond: (requestId, answer) => {
             const decision = replyFor(answer);
             if (decision === undefined)
@@ -592,11 +674,10 @@ export const makeOpenCodeHost = (
               try: async () => {
                 changingMode = true;
                 try {
-                  await client.setPermissions(session.id, sessionRules(next, gate));
+                  await setRulesBeforeListingChildren(client, session.id, sessionRules(next, gate));
                   await client.setAgent(session.id, agentFor(next));
                 } catch (error) {
-                  await client
-                    .setPermissions(session.id, sessionRules(mode, gate))
+                  await setRulesBeforeListingChildren(client, session.id, sessionRules(mode, gate))
                     .then(() => client.setAgent(session.id, agentFor(mode)))
                     .catch(() => {
                       Queue.offerUnsafe(events, {

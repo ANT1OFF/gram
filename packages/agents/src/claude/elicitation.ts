@@ -1,6 +1,12 @@
 import { RequestId, type ApprovalRequest, type RequestAnswer } from "@gram/contracts";
 import type { ElicitationRequest, ElicitationResult } from "@anthropic-ai/claude-agent-sdk";
-import { promptAnswer, promptScopes, promptSubject, type McpPrompt } from "../mcp-elicitation.ts";
+import {
+  promptAnswer,
+  promptInput,
+  promptScopes,
+  promptSubject,
+  type McpPrompt,
+} from "../mcp-elicitation.ts";
 
 const promptOf = (request: ElicitationRequest): McpPrompt => ({
   serverName: request.serverName,
@@ -44,7 +50,7 @@ export const elicitationCard = (
     id: RequestId.make(requestId),
     toolName: `mcp__${request.serverName}__elicitation`,
     displayName: request.displayName ?? subject ?? request.serverName,
-    input: { server: request.serverName, ...(subject === undefined ? {} : { app: subject }) },
+    input: promptInput(prompt),
     ...(description === "" ? {} : { description }),
     suggestions: [],
     scopes,

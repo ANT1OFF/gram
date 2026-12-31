@@ -142,6 +142,41 @@ function keepBusy(core: MockCoreScenes, runtime: ThreadRuntime, offset: number, 
   core.busy.push(starter);
 }
 
+/**
+ * A thread the mock wasn't seeded with, for a page that knows it from a fixture of its own: idle,
+ * with no messages, across the first two seeded projects.
+ */
+export function seedStandIn(core: MockCoreScenes, threadId: ThreadId): ThreadRuntime {
+  const [template] = seedSummaries();
+  const [own, other] = PROJECTS;
+  const branch = "fix/standing-in";
+  const worktreeOf = (root: string) => ({
+    kind: "worktree" as const,
+    path: `${root}/.worktrees/fix-standing-in`,
+    branch,
+    base: "main",
+    repoRoot: root,
+  });
+  const runtime = core.add({
+    thread: {
+      ...template!.thread,
+      id: threadId,
+      projectId: own!.id,
+      title: "Fixture thread",
+      checkout: worktreeOf(own!.root),
+      extraCheckouts: [worktreeOf(other!.root)],
+    },
+    status: "idle",
+    pendingRequests: [],
+    queue: [],
+    capabilities: MOCK_CAPABILITIES,
+    identity: IDENTITY,
+  });
+  runtime.fold.apply({ type: "messages", messages: [] });
+  runtime.fold.apply({ type: "caughtUp", rev: core.rev() });
+  return runtime;
+}
+
 /** Perf hook: adds `count` idle threads with `turns` generated turns each; returns their ids. */
 export function seedLongThreads(
   core: MockCoreScenes,

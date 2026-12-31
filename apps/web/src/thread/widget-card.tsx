@@ -2,7 +2,7 @@ import type { WidgetData } from "@gram/contracts";
 import { useMemo, useSyncExternalStore } from "react";
 
 import { Dialog } from "./dialog-shell";
-import { readWidgetTheme, svgDataUrl, themedSvg, type WidgetTheme } from "./widget-svg";
+import { readWidgetTheme, svgDataUrl, themedSvg, type WidgetTheme, widgetSize } from "./widget-svg";
 
 const subscribeToTheme = (onChange: () => void) => {
   const observer = new MutationObserver(onChange);
@@ -30,6 +30,7 @@ const themeSnapshot = (): Partial<WidgetTheme> => {
 export function WidgetCard({ widget }: { widget: WidgetData }) {
   const theme = useSyncExternalStore(subscribeToTheme, themeSnapshot);
   const src = useMemo(() => svgDataUrl(themedSvg(widget.svg, theme)), [widget.svg, theme]);
+  const { width, height } = useMemo(() => widgetSize(widget.svg), [widget.svg]);
   return (
     <figure
       data-testid="widget"
@@ -40,7 +41,12 @@ export function WidgetCard({ widget }: { widget: WidgetData }) {
           aria-label={`Open ${widget.title}`}
           className="block cursor-zoom-in self-start rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
-          <img src={src} alt={widget.title} className="max-h-96 max-w-full" />
+          <img
+            src={src}
+            alt={widget.title}
+            style={{ width, aspectRatio: `${width} / ${height}` }}
+            className="max-w-full"
+          />
         </Dialog.Trigger>
         <Dialog.Portal>
           <Dialog.Backdrop className="fixed inset-0 z-40 scrim transition-opacity duration-(--dur-fast) data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />

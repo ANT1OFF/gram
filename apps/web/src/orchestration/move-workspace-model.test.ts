@@ -95,8 +95,8 @@ describe("what the sheet says before a move", () => {
         "Example Co",
       ),
     ).toEqual({
-      title: "Autonomy becomes Publish",
-      line: "It is Full here. Example Co allows Publish at most.",
+      title: "Pushes and merges become “Ask before merging”",
+      line: "They are “Allow” here. Example Co allows “Ask before merging” at most.",
     });
     expect(
       autonomyNote("publish", { ok: true, repositories: [], autonomyCeiling: "publish" }, "X"),

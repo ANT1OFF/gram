@@ -29,6 +29,14 @@ const ledgerWorker = (overrides: Partial<WorkerLedgerEntry> = {}): WorkerLedgerE
   ...overrides,
 });
 
+const conflicting = (pr: Partial<NonNullable<WorkerLedgerEntry["pr"]>>, more = {}) =>
+  ledgerWorker({
+    state: "inReview",
+    status: "idle",
+    pr: { repo: "example/app", number: 2, state: "open", checks: "passing", ...pr },
+    ...more,
+  });
+
 const ledgerOf = (
   ...workers: ReadonlyArray<WorkerLedgerEntry>
 ): { readonly features: ReadonlyArray<FeatureLedgerEntry> } => {
@@ -182,5 +190,34 @@ describe("digest quiet", () => {
       worthWaking: false,
       later: false,
     });
+  });
+
+  it("tells of a conflict once, however often the worker's facts move around it", () => {
+    const step = (
+      snapshot: ReturnType<typeof acknowledged>,
+      worker: ReturnType<typeof ledgerWorker>,
+    ) => digestDiff({ snapshot, ledger: ledgerOf(worker), reports: [] });
+
+    const conflicted = step(
+      acknowledged(conflicting({ mergeState: "CLEAN" })),
+      conflicting({ mergeState: "DIRTY" }),
+    );
+    expect(conflicted.worthWaking).toBe(true);
+    // The base moves, so GitHub works it out again: unknown for a while, then the same conflict.
+    const unknown = step(conflicted.nextSnapshot, conflicting({ mergeState: "UNKNOWN" }));
+    expect(unknown.worthWaking).toBe(false);
+    const again = step(
+      unknown.nextSnapshot,
+      conflicting({ checks: "pending", mergeState: "DIRTY" }),
+    );
+    expect(again.worthWaking).toBe(false);
+    // A request beside it is news, and so is a conflict that comes back once it was solved.
+    const asks = conflicting(
+      { mergeState: "DIRTY" },
+      { pendingRequests: [{ kind: "approval", requestId: "r1", summary: "Run it" }] },
+    );
+    expect(step(again.nextSnapshot, asks).worthWaking).toBe(true);
+    const solved = step(again.nextSnapshot, conflicting({ mergeState: "CLEAN" }));
+    expect(step(solved.nextSnapshot, conflicting({ mergeState: "DIRTY" })).worthWaking).toBe(true);
   });
 });

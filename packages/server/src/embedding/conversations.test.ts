@@ -15,6 +15,7 @@ import { ConversationAppToolsLive } from "../app-tools/conversation-tools.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ServerConfig } from "../config.ts";
 import { EventHub } from "../events/event-hub.ts";
+import { clonedTestStore } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl, makeFakeAgentAdapter } from "../runtime/fake-agent.ts";
 import { CheckoutService, TurnHooks } from "../runtime/hooks.ts";
@@ -64,7 +65,7 @@ const serverLayer = (sinkUrl: string) =>
     Layer.provideMerge(UsageLimitReadings.layer),
     Layer.provideMerge(EventSink.layer),
     Layer.provideMerge(EventHub.layer),
-    Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+    Layer.provideMerge(clonedTestStore),
     Layer.provideMerge(makeFakeAgentAdapter({ reply: "echo" })),
     Layer.provideMerge(TurnHooks.layerNoop),
     Layer.provideMerge(CheckoutService.layerNoGit),

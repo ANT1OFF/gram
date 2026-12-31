@@ -207,7 +207,7 @@ const scenes: readonly Shot[] = [
       await composer(page);
       await page.getByTestId("composer-choices").click();
       await page.getByTestId("choices-mode").click();
-      await expect(page.getByRole("option", { name: "Bypass", exact: true })).toBeVisible();
+      await expect(page.getByRole("option", { name: "Allow all", exact: true })).toBeVisible();
     },
   }),
   realistic({

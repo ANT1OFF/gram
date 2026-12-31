@@ -2,6 +2,7 @@ import { archivedAtWork, archivedAtWorkChange, type WorkerSnapshot } from "./arc
 import { dreamSupportFor, type OutwardGate, type ToolAudience } from "@gram/agents";
 import {
   actionUrgency,
+  actNowKeys,
   moreUrgent,
   reportUrgency,
   stateUrgency,
@@ -34,6 +35,7 @@ import {
   type DigestReport,
   type DigestVariant,
   type DigestWakeAlso,
+  DEFAULT_OVERLAP_IGNORE_PATHS,
   FEATURE_PLAN_MAX_STAGES,
   FEATURE_STAGE_MAX,
   FEATURE_STAGE_NOTE_MAX,
@@ -60,6 +62,8 @@ import {
   type PrWakeEvent,
   PrWakeEvent as PrWakeEvents,
   type PrWakeFired,
+  NEXT_ITEMS_LOW,
+  type NextItem,
   prWakeWhen,
   type PrWatchSeen,
   requiredChecksOf,
@@ -108,7 +112,7 @@ export type OrchestrationRole = ThreadRole | "worker";
  * uses its outward hook and strict Dream file bridge. Codex requires an isolated gateway home for
  * outward approval enforcement; its Dreams use guided native permissions rather than a file-only
  * guarantee. Antigravity, Grok Build and OpenCode hold no outward gate (`holdsNoGate`), so they
- * work only where none applies: at Full autonomy, with no decision hook on (`workerModelVerdict`,
+ * work only where none applies: with pushes and merges set to Allow, with no decision hook on (`workerModelVerdict`,
  * and `gatedRoleRefusal` at every session open). Antigravity and Grok Build run on a config folder
  * of Gram's own, reset at each start, so no grant or rule from one session reaches the next:
  * Grok's cards offer no grant past its session (`GROK_CAPABILITIES.approvalScopes`). OpenCode
@@ -1015,23 +1019,6 @@ export const budgetVerdict = (input: {
       }
     : { ok: true };
 
-const DEFAULT_OVERLAP_IGNORE_PATHS: ReadonlyArray<string> = [
-  "bun.lock",
-  "bun.lockb",
-  "package-lock.json",
-  "npm-shrinkwrap.json",
-  "yarn.lock",
-  "pnpm-lock.yaml",
-  "Cargo.lock",
-  "Gemfile.lock",
-  "poetry.lock",
-  "uv.lock",
-  "Pipfile.lock",
-  "composer.lock",
-  "mix.lock",
-  "Package.resolved",
-];
-
 /** A live worker's changed files, as paths relative to its repo. */
 export interface WorkerFiles {
   readonly threadId: ThreadId;
@@ -1368,6 +1355,7 @@ export const digestDiff = (input: {
       const turnEnds = input.turnEnds?.[worker.threadId] ?? 0;
       const quietKey =
         worker.quiet === undefined ? undefined : `${worker.quiet.kind}:${worker.quiet.at}`;
+      const actNow = actNowKeys(worker, before?.actNow);
       next[worker.threadId] = {
         state: worker.state,
         feature: worker.feature,
@@ -1376,6 +1364,7 @@ export const digestDiff = (input: {
         ...(contract === undefined ? {} : { interface: contract }),
         overlapsWith: [...worker.overlapsWith].toSorted(),
         actionKey: actionEvidenceKey(worker),
+        ...(actNow.length === 0 ? {} : { actNow }),
         ...(worker.lastReport === undefined
           ? {}
           : { reportKey: reportEvidenceKey(worker.lastReport) }),
@@ -1453,7 +1442,7 @@ export const digestDiff = (input: {
       }
       const action =
         before?.actionKey !== undefined && before.actionKey !== actionEvidenceKey(worker)
-          ? actionUrgency(worker, also)
+          ? actionUrgency(worker, also, before.actNow)
           : "none";
       if (action !== "none") remarks.push(actionEvidenceText(worker));
       const alarming = wentQuiet || switched || worker.worktreeMissing === true;
@@ -1699,6 +1688,8 @@ export const tidyNotes = (input: {
   readonly features: ReadonlyArray<FeatureLedgerEntry>;
   readonly groups: ReadonlyArray<FeatureGroupLedgerEntry>;
   readonly noted: ReadonlyArray<string>;
+  /** How many pieces What's next holds. */
+  readonly next?: number | undefined;
 }): { readonly notes: ReadonlyArray<string>; readonly noted: ReadonlyArray<string> } => {
   const before = new Set(input.noted);
   const now: Array<string> = [];
@@ -1781,6 +1772,14 @@ export const tidyNotes = (input: {
     );
   }
 
+  const next = input.next ?? NEXT_ITEMS_LOW;
+  const finished = input.features.some(({ state }) => state === "merged" || state === "delivered");
+  if (finished && next < NEXT_ITEMS_LOW && fresh("next:low")) {
+    notes.push(
+      `What's next has ${next === 0 ? "nothing" : `only ${next}`} for the user to start. When this digest's news is dealt with, fill it with \`suggest_next\` from their goals and your memory; no message to them about it.`,
+    );
+  }
+
   return { notes, noted: now.toSorted() };
 };
 
@@ -1800,6 +1799,14 @@ const workLabel = (work: BackgroundWork): string => {
       return `${work.kind} “${shown}”`;
   }
 };
+
+/** What a session that starts afresh is told is in What's next, which it may not remember. */
+export const nextNotes = (items: ReadonlyArray<NextItem> = []): ReadonlyArray<string> =>
+  items.length === 0
+    ? []
+    : [
+        `What's next, as the user sees it now: ${items.map((item) => JSON.stringify(workText(item.title))).join(", ")}. Set it again with \`suggest_next\` if any of it no longer holds.`,
+      ];
 
 const workList = (lost: ReadonlyArray<BackgroundWork>): string => {
   const shown = lost.slice(0, RESTART_WORK_NAMED).map(workLabel);

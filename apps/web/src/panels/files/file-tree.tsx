@@ -2,7 +2,6 @@ import type { FsEntry, ThreadId } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, GitBranch } from "lucide-react";
 import {
-  createContext,
   useContext,
   useLayoutEffect,
   useRef,
@@ -16,9 +15,12 @@ import { pathDragProps } from "@/composer/path-drag";
 import { errorMessage } from "@/api/errors";
 import { folderAccessDenial } from "@/api/folder-access";
 import { FolderAccessRecovery } from "@/components/folder-access-recovery";
+import { useLayoutSync } from "@/lib/effects";
 import { cn } from "@/lib/utils";
 import { Shimmer, Spinner } from "@/motion";
 
+import { ActiveItem } from "./active-item";
+import { useFilesAlone } from "./alone";
 import { fileIcon } from "./file-icon";
 import { useFilesStore } from "./files-store";
 import { useFoldedRoots } from "./folded-roots";
@@ -36,11 +38,6 @@ const sortEntries = (entries: readonly FsEntry[]) =>
   );
 
 const indent = (depth: number) => ({ paddingInlineStart: `${(depth - 1) * 12 + 6}px` });
-
-const ActiveItem = createContext<{
-  readonly active: string | undefined;
-  readonly setActive: (path: string) => void;
-}>({ active: undefined, setActive: () => {} });
 
 /**
  * Moves focus between the visible items, in DOM order: ↑ / ↓, Home / End, → into an open folder's
@@ -89,15 +86,14 @@ export interface TreeRoot {
   readonly name: string;
   readonly branch: string | undefined;
   readonly chip?: ReactNode;
-  /** On this machine, where a filter can list every name under it at once. */
-  readonly local: boolean;
 }
 
 /**
  * The checkout as a lazily expanded tree: folders load when opened. With several `roots` (a thread
  * across repositories), each is a row of its own, open until folded, that loads and empties on its
  * own. One Tab stop; ↑ ↓ Home End move, → / ← open and close a folder or step into and out of it,
- * ⏎ opens a folder or previews a file.
+ * ⏎ opens a folder or previews a file. A filter lists the files of each of several `roots` by name,
+ * past the folders opened, and so does one over a single root on a page without the app.
  */
 export function FileTree({
   threadId,
@@ -110,6 +106,10 @@ export function FileTree({
 }) {
   const [active, setActive] = useState<string>();
   const treeRef = useRef<HTMLUListElement>(null);
+  const filter = useFilesStore((s) => s.filter.trim().toLowerCase());
+  const several = roots !== undefined && roots.length > 1;
+  const byName = useFilesAlone() !== undefined && filter !== "" && !several;
+  useRootNames(threadId, root, byName);
 
   // oxlint-disable-next-line react/exhaustive-deps -- runs after every render, as folders load lazily
   useLayoutEffect(() => {
@@ -128,8 +128,10 @@ export function FileTree({
         className="p-1 text-reading"
         onKeyDown={treeKeyDown}
       >
-        {roots !== undefined && roots.length > 1 ? (
+        {several ? (
           roots.map((each) => <RootRow key={each.path} threadId={threadId} root={each} />)
+        ) : byName ? (
+          <RootMatches threadId={threadId} root={root} filter={filter} />
         ) : (
           <TreeLevel threadId={threadId} path={root} depth={1} />
         )}
@@ -144,8 +146,8 @@ function RootRow({ threadId, root }: { threadId: ThreadId; root: TreeRoot }) {
   const folded = useFoldedRoots((s) => s.byThread[threadId]?.includes(root.path) ?? false);
   const toggleRoot = useFoldedRoots((s) => s.toggle);
   const filter = useFilesStore((s) => s.filter.trim().toLowerCase());
-  const byName = filter !== "" && root.local;
-  const names = useRootNames(root.path, byName);
+  const byName = filter !== "";
+  const names = useRootNames(threadId, root.path, byName);
   const listing = useQuery({
     queryKey: filesQueryKey(threadId, root.path, showHidden),
     queryFn: () => api.fsList(root.path, { threadId, showHidden }),
@@ -324,6 +326,10 @@ function TreeRow({
   const activate = () => (isDir ? toggle(threadId, entry.path) : select(threadId, entry.path));
   const { active, setActive } = useContext(ActiveItem);
   const { icon: Icon, tone } = fileIcon(entry.name, entry.kind, expanded);
+  const row = useRef<HTMLDivElement>(null);
+  useLayoutSync(() => {
+    if (selected) row.current?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
 
   return (
     <li
@@ -355,10 +361,11 @@ function TreeRow({
       }}
     >
       <div
+        ref={row}
         title={entry.path}
         style={indent(depth)}
         className={cn(
-          "flex h-(--space-row) cursor-default items-center gap-1.5 rounded-md pe-2 hover:bg-accent group-focus-visible/row:ring-2 group-focus-visible/row:ring-ring/50",
+          "flex h-(--space-row) cursor-default items-center gap-1.5 rounded-md pe-2 hover:bg-accent group-focus-visible/row:ring-2 group-focus-visible/row:ring-ring/50 phone:h-11",
           selected && "bg-accent text-foreground",
         )}
       >

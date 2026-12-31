@@ -7,7 +7,8 @@ import type { RoutineSchedule, ThreadId, WorkspaceId } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
-import { AppToolRegistry, approvalFor } from "../app-tools/registry.ts";
+import { AppToolRegistry } from "../app-tools/registry.ts";
+import { approvalFor } from "../app-tools/approval-rule.ts";
 import { hasGit } from "../git/test-repo.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import {

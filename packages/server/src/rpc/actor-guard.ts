@@ -38,6 +38,11 @@ import {
   RoutedFor,
 } from "../host/ownership.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
+import {
+  mayActOnThread,
+  mayChangeWorkspaceAt,
+  NOT_YOUR_WORKSPACE,
+} from "../host/workspace-owner.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
 import {
   namesServerDisk,
@@ -258,6 +263,9 @@ export const UNRECORDED_RPCS: ReadonlySet<string> = new Set([
   "worktree.storage",
 ]);
 
+const actsOnWork = (action: string): boolean =>
+  !VIEWER_RPCS.has(action) && !WORDLESS_RPCS.has(action);
+
 const isDreamId = Schema.is(DreamId);
 
 const threadsNamed = (payload: unknown): ReadonlyArray<ThreadId> => {
@@ -442,6 +450,23 @@ export class ActorGuard extends RpcMiddleware.Service<ActorGuard>()("@gram/serve
             if (!(yield* mayReachThread(store.getThread, ownerOf, threadId))) return true;
           return false;
         }).pipe(Effect.provideService(RoutedFor, { person }));
+      const inAnothersWorkspace = (person: string | undefined, payload: unknown) =>
+        Effect.gen(function* () {
+          for (const threadId of new Set([...threadsNamed(payload), ...threadsMentioned(payload)]))
+            if (!(yield* mayActOnThread(store, threadId))) return true;
+          const terminalId = Predicate.isObject(payload) ? payload["terminalId"] : undefined;
+          const terminalOf =
+            typeof terminalId === "string" ? yield* threadOfTerminal(terminalId) : undefined;
+          if (terminalOf !== undefined && !(yield* mayActOnThread(store, terminalOf))) return true;
+          const workspaces = new Set([
+            ...workspacesNamed(payload),
+            ...workspacesMentioned(payload),
+            ...(yield* dreamWorkspaceOf(payload)),
+          ]);
+          for (const workspaceId of workspaces)
+            if (!(yield* mayChangeWorkspaceAt(store, WorkspaceId.make(workspaceId)))) return true;
+          return false;
+        }).pipe(Effect.provideService(RoutedFor, { person }));
       const namesUnreadable = (reader: Reader, payload: unknown, level: Level = "act") =>
         Effect.gen(function* () {
           if (!anyPrivate()) return false;
@@ -563,6 +588,8 @@ export class ActorGuard extends RpcMiddleware.Service<ActorGuard>()("@gram/serve
               return yield* Effect.die(new Error(NOT_READABLE));
             if (!VIEWER_RPCS.has(rpc._tag) && (yield* onAnothersMachine(undefined, payload)))
               return yield* Effect.die(new Error(NOT_YOUR_MACHINE));
+            if (actsOnWork(rpc._tag) && (yield* inAnothersWorkspace(undefined, payload)))
+              return yield* Effect.die(new Error(NOT_YOUR_WORKSPACE));
             return yield* listedFor(
               nobody,
               rpc._tag,
@@ -617,6 +644,8 @@ export class ActorGuard extends RpcMiddleware.Service<ActorGuard>()("@gram/serve
             return yield* Effect.die(new Error(ANSWER_OVER_HTTP));
           if (yield* onAnothersMachine(actor.id, payload))
             return yield* Effect.die(new Error(NOT_YOUR_MACHINE));
+          if (actsOnWork(action) && (yield* inAnothersWorkspace(actor.id, payload)))
+            return yield* Effect.die(new Error(NOT_YOUR_WORKSPACE));
           if (!WORDLESS_RPCS.has(action))
             yield* noteActed(store, actor.id, actedOn(action, payload), threadOfTerminal);
           const acted = WORDLESS_RPCS.has(action)

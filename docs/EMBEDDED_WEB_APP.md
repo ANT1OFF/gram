@@ -22,9 +22,10 @@ out. Nothing here changes the desktop app.
 | `gram-web-kit.js`           | Gram's own controls, for your pages (below).                                        |
 | `gram-web-kit-lite.js`      | The basic controls alone, for a page shown before Gram mounts (below).              |
 | `gram-web-kit-lite.css`     | The light kit's stylesheet: Gram's theme, base styles and fonts, and its controls'. |
-| `gram-web-follow.js`        | Follows a thread's turn for a page that shows it without the app (below).           |
 | `gram-web-command-words.js` | Says what a shell command does, for a page of your own (below).                     |
 | `gram-web-dictation.js`     | Dictation for a prompt box of your own, and Settings → Voice (below).               |
+| `gram-web-terminal.js`      | A thread's terminals, for a page of your own (below).                               |
+| `gram-web-thread-panes.js`  | A thread's side chat, files and drawings, for a page of your own (below).           |
 | `gram-web-look.js`          | The browser's part of Settings → Appearance, for a page of your own (below).        |
 | `theme.css`                 | The names of Gram's theme for your own Tailwind build (below).                      |
 | `classes.txt`               | Every class in `gram-web.css`, for that build to write again in one order (below).  |
@@ -345,14 +346,14 @@ thread](EMBEDDING.md#a-persons-message-for-a-thread) and [a fresh orchestrator
 session](EMBEDDING.md#a-fresh-orchestrator-session-for-a-person). Leave one out and Gram's server
 takes it as before.
 
-**More agents for the roles.** At Full autonomy Gram offers Grok Build and Antigravity
+**More agents for the roles.** With pushes and merges set to Allow Gram offers Grok Build and Antigravity
 as orchestrators and workers, and OpenCode as a worker. Neither `roleAgents` nor
 `GRAM_ROLE_AGENTS` is required. These agents cannot enforce the outward gate, so
 your decision hook blocks them in either role. Grok Build and Antigravity run in a config home of Gram's own wherever they run, so no allow rule of the
 person's clears their calls. OpenCode doesn't: wherever it runs it loads the account's own OpenCode
 config, with its providers, MCP servers and their sign-ins, plugins and rules; only a repository's
 `opencode.json` is kept out. So an OpenCode worker is refused in a workspace whose Connectors
-list leaves servers out, which that config would ignore, and it starts in Bypass, having no Auto.
+list leaves servers out, which that config would ignore, and it starts in Allow all, having no Auto.
 To keep these three off as workers, turn your decision hook on, or list no models for them where
 your machines' models are listed. Read once, at mount.
 
@@ -473,24 +474,11 @@ server doesn't have yet. It reads the thread's own feed while mounted, so pass `
 no reply is due, which subscribes to nothing. `messages` is empty until the feed is read, and where
 the reader may not open the thread.
 
-A page that has not mounted Gram can follow a thread too. `followTurn` from `@gram/web/follow` opens a
-socket of its own and tells `onTurn` of the turn the thread is on as it grows: the message that began
-it, then the agent's, with anything sent into the turn meanwhile. It closes the socket when `signal`
-aborts. It is a build of its own, without the app. It stops by itself when the server can't be reached
-three times in a row, so it never keeps a stopped server under calls. Call it again when you want it
-to try again.
-
-```ts
-import { followTurn } from "@gram/web/follow";
-
-await followTurn({ socket: "wss://example.com/cells/acme/ws", threadId, signal, onTurn: draw });
-```
-
 Gram's approval cards say what a command does in one plain sentence, with the command itself behind a
 press. `commandWords` from `@gram/web/command-words` gives a page of your own the same words: `says`,
 the `marks` to show beside it and a `caution`. They are told from the command and never from what the
 agent says of it, so show the agent's words (`ownWords`) as its own. `isCut` says whether a command came cut, so its card shows less than it runs. `notAllRead` says whether some of the command could not
-be read for certain. It is a build of its own too.
+be read for certain. It is a build of its own, without the app.
 
 ```ts
 import { commandWords } from "@gram/web/command-words";
@@ -872,8 +860,8 @@ await mountGram({
   `sidebarIcons: "accent"` puts its glyphs in the accent's text colour.
 
 Each part applies only while the person hasn't chosen it; their own choice always wins. Pass the
-same `defaults` to `applyGramTheme` on the pages you draw before Gram mounts, so they paint the
-same look.
+same `defaults` to `applyGramTheme` (in the kit and in the light kit) on the pages you draw before
+Gram mounts, so they paint the same look.
 
 ### Where a person's look is kept
 
@@ -1033,6 +1021,9 @@ For what opens over the page:
   mounted while closed, so it slides away with its content. A `Dialog` rendered inside it dims
   it, and a click on the dim only closes the dialog; one rendered beside it covers it with its
   own backdrop.
+- `SideResizeHandle`: the grip on a side panel's inner edge, dragged or moved with the arrow keys:
+  `side`, `label`, `width`, `bounds` (`min`, `max`, `default`), `onResize` and `onActive`. A
+  double-click goes back to the default. The panel holds the width and is positioned.
 - `Menu`: a menu hung from a button, with Gram's popup and rows. `Menu` holds a `MenuTrigger`
   (give it a `render`, such as a `Button`) and a `MenuContent` (`side`, `align`, default under
   the trigger at its end, and `sideOffset`). Rows: `MenuItem` (`onClick`, `disabled`, `danger`
@@ -1168,6 +1159,88 @@ It draws the microphone button where you put it and, in the element `under`, the
 heard, a download's progress and errors. Enter and submit in the box's form finish a dictation
 first, and Escape throws it away. `VoiceSettings` is Settings → Voice. Neither asks a server
 anything, so a project's names aren't spelled there. `voice` is the object `shell.voice` takes.
+
+### A thread's terminals on a page of yours
+
+`ThreadTerminal` from `@gram/web/terminal` is the app's terminal panel for one thread, on a page that
+Gram isn't mounted on:
+
+```tsx
+<ThreadTerminal threadId={threadId} server={{ base: "/cells/acme/", session }} />
+```
+
+`server` is what `mountGram` takes. The panel makes a connection of its own and closes it when it
+goes; the shells stay on the server, and the next one to open the thread's terminals finds them. The
+server refuses whoever may not open one, in the panel's own words. It needs the thread's machine up:
+[`thread-machine`](EMBEDDING.md) starts it and says how far it is. Import it lazily, since it brings
+the app's connection and the terminal with it.
+
+### A thread's side chat on a page of yours
+
+`@gram/web/thread-panes` has two more of the app's panels for one thread, on a page that Gram isn't
+mounted on. Each makes a connection of its own, as `ThreadTerminal` does, needs the thread's machine
+up, and loads its code only as it is first drawn.
+
+**`ThreadSideChat`** is the [side chat](AGENTS_AND_FEATURES.md#side-chats): questions answered while
+the thread's agent works, by a session that only reads.
+
+```tsx
+<ThreadSideChat
+  threadId={threadId}
+  server={{ base: "/cells/acme/", session }}
+  ask={held[0]}
+  onAsked={(id) => letGo(id)}
+  draft={draft}
+  onDraft={setDraft}
+  onAdd={(text) => addToMessage(text)}
+  meanwhile={<QuestionBox />}
+/>
+```
+
+- `ask` is a question your page holds, such as one written while the machine started: `{ id, text,
+  about }`, where `about` is a passage it is about. It is asked once the side chat is open and no
+  answer is under way, once for each `id`. `onAsked` says that it was sent, so drop it there and give
+  the next. One that doesn't arrive comes back through `onDraft`, with the reason in the panel.
+- `draft` and `onDraft` let your page keep the question being written, so it outlives the panel.
+  Without them the panel keeps it for as long as the window is open.
+- `onAdd` gets an answer, quoted under its question, for your own prompt box ("Add to thread").
+- `meanwhile` is shown under the progress until it is open. A text box in it that has the cursor
+  hands it on to the panel's own.
+
+The server decides who may ask: a viewer only reads a side chat, and a private thread's is its
+reader's alone.
+
+### A thread's files on a page of yours
+
+`ThreadFiles` from `@gram/web/thread-panes` is the app's Files panel for one thread, on a page that
+Gram isn't mounted on: the tree of each of the thread's checkouts, the files opened from it, the name
+filter and the search in files.
+
+```tsx
+<ThreadFiles
+  threadId={threadId}
+  server={{ base: "/cells/acme/", session }}
+  open={{ path: "web/src/app.ts", id: "1" }}
+  onMention={(mention) => addToDraft(mention)}
+/>
+```
+
+- `open` opens a file or a folder: a path in the thread's checkout, or in another of its checkouts
+  after that one's name, and a file at a line with `:3` after it. Give a new `id` to open the next,
+  or the same one again.
+- `onShown` is told once the files are shown. A page that lists the names itself until then takes its
+  list away and returns the `filter`, whether the cursor was in it (`focused`) and the open
+  `folders`, which the panel carries on from.
+- `onMention` shows "Mention in message" on an open file and gets `@path`: in quotes where the path
+  has a space, absolute for a file of another checkout. Without it the button isn't there.
+- `onAgain` is what "Try again" does where the files can't be read, such as starting the thread's
+  machine. Without it the panel asks the server again.
+
+It makes a connection of its own as `ThreadTerminal` does, and needs the thread's machine up. What
+only the app on the person's own computer can do isn't shown: opening in an editor, showing in the
+file manager, pull request marks, and HTML as a page (it shows as source). A server refuses the tree
+to someone who may only read, so show them something else. Import it lazily; the code colours load
+with the first file that needs them.
 
 ### Before Gram mounts
 

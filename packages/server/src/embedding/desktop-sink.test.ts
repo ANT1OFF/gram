@@ -82,6 +82,7 @@ const world = () => {
   const store = {
     listThreads: Effect.succeed([tA, tB]),
     listRequests: () => Effect.succeed([]),
+    openRequests: Effect.succeed(new Map()),
     listWorkspaces: Effect.succeed([]),
     getWorkspace: (id: WorkspaceId) =>
       Effect.fail(new NotFound({ entity: "workspace", id, message: "none" })),

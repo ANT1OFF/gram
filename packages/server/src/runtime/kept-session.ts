@@ -1,5 +1,6 @@
-import type { HostId, ThreadId } from "@gram/contracts";
+import type { BackgroundTask, HostId, ThreadId } from "@gram/contracts";
 import type { HostSessionOpened } from "@gram/contracts/host";
+import type * as Effect from "effect/Effect";
 import type { CostSession } from "./cost-ledger.ts";
 
 /**
@@ -26,6 +27,12 @@ export interface KeptSession {
   readonly disk?: string | undefined;
   /** Where the count of its cost stood at `confirmed`. */
   readonly cost?: CostSession | undefined;
+  readonly background?:
+    | {
+        readonly tasks: readonly BackgroundTask[];
+        readonly subagents: readonly string[];
+      }
+    | undefined;
 }
 
 /** What opening a session needs to keep it across this Gram's restart, and to take one up. */
@@ -52,6 +59,8 @@ export interface KeepHooks {
   /** Notes a session's `KeptSession.handled`, recorded now and then, and as this Gram quits. */
   readonly progress: (threadId: ThreadId, handle: string, handled: number) => void;
   readonly forget: (threadId: ThreadId, handle: string) => void;
+  /** Waits until what was recorded outlives this Gram: only then may a host let its events go. */
+  readonly saved?: Effect.Effect<void>;
   /** True once the app is quitting: its sessions are left running, not closed. */
   readonly detaching: () => boolean;
 }

@@ -6,6 +6,7 @@ import {
   type HostUnavailable,
   type Thread,
   type ThreadId,
+  type TurnId,
 } from "@gram/contracts";
 import {
   type HostBusy,
@@ -22,7 +23,7 @@ import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 import type { HostGitConnection } from "./protocol.ts";
 import { SHARED_FLUSH_MS, STOP_CANCEL_MS } from "./budgets.ts";
-import type { HeardChanges } from "./stop-marks.ts";
+import type { HeardChanges, StopMarks } from "./stop-marks.ts";
 import { LEFT_OTHER_WORK } from "./stop.ts";
 import { unsavedCause } from "./unsaved-notices.ts";
 
@@ -32,11 +33,23 @@ const SHARED_UNSENT =
 
 export interface StopResumeDeps {
   readonly hosts: Pick<RemoteHostsShape, "connection" | "machines" | "stops">;
-  readonly store: Pick<ThreadStore["Service"], "listThreads">;
+  readonly store: Pick<ThreadStore["Service"], "listThreads"> &
+    Partial<Pick<ThreadStore["Service"], "lastTurn">>;
   readonly runtimes: Pick<ThreadRuntimesShape, "restSession" | "startSession"> &
     Partial<Pick<ThreadRuntimesShape, "summaryOf">>;
   /** Sends the machine's shared-folder files up one last time; how many it couldn't, if known. */
   readonly sharedFlush?: (id: HostId) => Effect.Effect<number | undefined>;
+  /** Whether a spawn holds a seat on the machine: its worker has no thread there yet. */
+  readonly spawning?: (id: HostId) => boolean;
+  /**
+   * Carries on, without being waited for, the threads a stop cut off mid-turn whose saved folders
+   * are back on another disk. Marks each delivery with `stops.continued`. Absent, each waits
+   * for its person.
+   */
+  readonly carryOn?: (
+    threadIds: ReadonlyArray<ThreadId>,
+    recovery: { stops: StopMarks; hostId: HostId; generation: number },
+  ) => Effect.Effect<void>;
 }
 
 export const checkoutsOf = (thread: Thread): ReadonlyArray<Checkout> => [
@@ -70,6 +83,9 @@ export const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** The most folders one stop is asked to keep (`host.stop.prepare`'s limit). */
 export const STOP_FOLDERS_MAX = 512;
+
+const NOTHING_ASKED: HostBusy = { turns: 0, terminals: 0, clones: 0, checks: 0 };
+const SPAWNING = "A worker is on its way to it.";
 
 const NOT_BACK_KEPT =
   "Its folder wasn't put back at the machine's last resume, so nothing of it was kept over what the remote has.";
@@ -210,6 +226,11 @@ export const remember = (
   for (const [threadId, folders] of heard) deps.hosts.stops.changesHeard({ threadId, folders });
 };
 
+const wasSaved = (deps: Pick<StopResumeDeps, "hosts">, id: HostId, work: KeptWork): boolean =>
+  work.commit !== undefined &&
+  work.note !== WIP_LEASE_REFUSED &&
+  deps.hosts.stops.keptOf(id, work.threadId, work.cwd)?.commit === work.commit;
+
 /**
  * How a keep of a machine's folders went, as a log says it. `savedBefore` counts work it couldn't
  * push that an earlier keep did, at the very commit: whoever stops a machine readies it first, and
@@ -222,12 +243,7 @@ export const howKept = (
   kept: ReadonlyArray<KeptWork>,
 ) => {
   const failed = kept.filter((work) => !work.pushed);
-  const savedBefore = failed.filter(
-    (work) =>
-      work.commit !== undefined &&
-      work.note !== WIP_LEASE_REFUSED &&
-      deps.hosts.stops.keptOf(id, work.threadId, work.cwd)?.commit === work.commit,
-  );
+  const savedBefore = failed.filter((work) => wasSaved(deps, id, work));
   return {
     kept: kept.length - failed.length,
     savedBefore: savedBefore.length,
@@ -240,7 +256,9 @@ export const howKept = (
  * Readies the machine to stop (`host.stop.prepare`), with every folder its threads hold there to
  * keep. When it says it is idle, the threads' sessions there are put to rest, so each opens again
  * on its conversation with its next message. Forced, whatever runs there is cut off by the stop:
- * those threads wait for the machine and go on once a host on its disk dials in.
+ * those threads wait for the machine and go on once a host on its disk dials in. With `keepCards`,
+ * a thread whose turn only waits for an answer is put to rest too, its card left open, so nothing
+ * wants the machine until somebody answers.
  *
  * The machine is held as being readied (`StopMarks.readying`) from before the host is asked until
  * this ends, however it ends, so a session that wants it meanwhile waits for it
@@ -248,7 +266,8 @@ export const howKept = (
  * knows it is wanted once it is stopped. That hold is no stop: a connection lost and made
  * meanwhile owes the machine nothing. Not forced, nothing short of a confirmed idle lets it go: a
  * shared-folder flush that left a file unsent, couldn't say, or ran out of time is not idle, and
- * neither is a stop taken back at any point before it is answered. An idle answer says
+ * neither is a stop taken back at any point before it is answered, nor one of a machine a spawn
+ * holds a seat on (`spawning`), whose host isn't asked at all. An idle answer says
  * `idleChecked` only when it was not forced and its host counts what runs detached on it too
  * (`stop-detached`): what an idle pause stops on, and nothing less.
  *
@@ -258,10 +277,16 @@ export const howKept = (
 export const prepareStop = (
   deps: StopResumeDeps,
   id: HostId,
-  options: { readonly force?: boolean | undefined; readonly remote?: string | undefined } = {},
+  options: {
+    readonly force?: boolean | undefined;
+    readonly remote?: string | undefined;
+    readonly keepCards?: boolean | undefined;
+  } = {},
 ): Effect.Effect<StopPrepared, HostFailed | HostUnavailable> =>
   Effect.gen(function* () {
     const connection = yield* deps.hosts.connection(id);
+    if (options.force !== true && deps.spawning?.(id) === true)
+      return { idle: false, busy: NOTHING_ASKED, kept: [], working: [], note: SPAWNING };
     const placed = placedOn(yield* deps.store.listThreads, id);
     const rank = (entry: (typeof placed)[number]) =>
       entry.session ? 0 : entry.thread.parked ? 2 : 1;
@@ -310,7 +335,9 @@ export const prepareStop = (
     const working: Array<ThreadId> = [];
     for (const { thread, session } of placed) {
       if (!session) continue;
-      const state = yield* deps.runtimes.restSession(thread.id);
+      const state = yield* deps.runtimes.restSession(thread.id, {
+        keepingCards: options.keepCards,
+      });
       if (state === "rested") rested.push(thread.id);
       else if (state === "working") working.push(thread.id);
     }
@@ -342,7 +369,31 @@ export const prepareStop = (
       yield* takeBack;
       return { ...answer, idle: false, working, note: SHARED_UNSENT };
     }
-    deps.hosts.stops.stopped(id, rested);
+    const safe = (threadId: ThreadId, cwd: string) =>
+      kept.some(
+        (work) =>
+          work.threadId === threadId &&
+          work.cwd === cwd &&
+          (work.pushed || wasSaved(deps, id, work)),
+      );
+    const cut = placed.flatMap(({ thread, cwds }) =>
+      working.includes(thread.id) && cwds.length > 0 && cwds.every((cwd) => safe(thread.id, cwd))
+        ? [thread.id]
+        : [],
+    );
+    const unsaved = working.filter((threadId) => !cut.includes(threadId));
+    const turns: Record<string, TurnId> = {};
+    if (deps.store.lastTurn) {
+      for (const threadId of cut) {
+        const last = yield* deps.store.lastTurn(threadId);
+        if (last) turns[threadId] = last.id;
+      }
+      if (takenBack()) {
+        yield* takeBack;
+        return { ...answer, idle: false, working, note: TAKEN_BACK };
+      }
+    }
+    deps.hosts.stops.stopped(id, rested, cut, unsaved, turns);
     yield* Effect.logInfo("a machine was readied to stop").pipe(
       Effect.annotateLogs({ hostId: id, idle: prepared.idle, rested: rested.length }),
     );

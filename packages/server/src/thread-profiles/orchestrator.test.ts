@@ -190,6 +190,61 @@ describe.skipIf(!hasGit)("an orchestrator started from a profile", () => {
     ),
   );
 
+  it.effect("spawns workers of the other agents the profile offers, each with its skills", () =>
+    inServer(() =>
+      Effect.gen(function* () {
+        yield* turnOn;
+        const store = yield* ThreadStore;
+        const starter = yield* profileStarterHere;
+        const offered = profile({
+          autonomy: "full",
+          model: { model: "opus", choices: [] },
+          workerModels: [
+            { agent: "claude", model: "opus" },
+            { agent: "grok", model: "grok-9" },
+          ],
+        });
+        yield* starter.startOne(offered, { threadId: ID });
+        const { charter } = yield* store.getWorkspace(ID as string as WorkspaceId);
+        expect(charter.workerModels).toEqual([
+          { agent: "claude", model: "opus", default: true },
+          { agent: "grok", model: "grok-9" },
+        ]);
+        const orchestrator = yield* waitSent(ID, 1);
+        yield* completeTurn(orchestrator);
+        const spawnOn = (feature: string, model?: string) =>
+          Effect.gen(function* () {
+            const result = (yield* orchestrator.callTool("spawn_worker", {
+              project: "Runbooks",
+              feature,
+              title: feature,
+              brief: "Draft it.",
+              ...(model === undefined ? {} : { model }),
+            })) as { readonly threadId: ThreadId };
+            return yield* store.getThread(result.threadId);
+          });
+
+        const own = yield* spawnOn("rota");
+        expect(own.model).toMatchObject({ agent: "claude", model: "opus" });
+        const other = yield* spawnOn("report", "grok:grok-9");
+        expect(other.model).toMatchObject({ agent: "grok", model: "grok-9" });
+        expect(existsSync(join(other.checkout.path, ".grok/skills/triage/SKILL.md"))).toBe(true);
+        expect(existsSync(join(other.checkout.path, ".claude"))).toBe(false);
+        expect(other.profile).toMatchObject({ models: ["opus", "grok-9"] });
+        // The orchestrator itself keeps to the profile's own model.
+        expect((yield* store.getThread(ID)).profile?.models).toEqual(["opus"]);
+        yield* waitSent(other.id, 1);
+      }).pipe(
+        Effect.provide(
+          Layer.succeed(DecisionHook)({
+            enabled: Effect.succeed(true),
+            decide: () => Effect.succeed({ id: "dec-1", decision: "allow" }),
+          }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("is refused before anything is made where it can't be one", () =>
     inServer((world) =>
       Effect.gen(function* () {
@@ -214,7 +269,7 @@ describe.skipIf(!hasGit)("an orchestrator started from a profile", () => {
   );
 
   it.effect(
-    "runs a Grok Build profile orchestrator at Full autonomy even when DecisionHook is enabled",
+    "runs a Grok Build profile orchestrator with pushes and merges set to Allow even when DecisionHook is enabled",
     () =>
       inServer(() =>
         Effect.gen(function* () {
@@ -252,30 +307,32 @@ describe.skipIf(!hasGit)("an orchestrator started from a profile", () => {
       ),
   );
 
-  it.effect("still refuses a Grok Build profile orchestrator below Full autonomy", () =>
-    inServer(() =>
-      Effect.gen(function* () {
-        yield* turnOn;
-        const starter = yield* profileStarterHere;
-        const refused = yield* starter
-          .startOne(
-            profile({
-              agent: "grok",
-              model: { model: "grok-4.7" },
-              autonomy: "publish",
+  it.effect(
+    "still refuses a Grok Build profile orchestrator below pushes and merges set to Allow",
+    () =>
+      inServer(() =>
+        Effect.gen(function* () {
+          yield* turnOn;
+          const starter = yield* profileStarterHere;
+          const refused = yield* starter
+            .startOne(
+              profile({
+                agent: "grok",
+                model: { model: "grok-4.7" },
+                autonomy: "publish",
+              }),
+              { threadId: ID },
+            )
+            .pipe(Effect.flip);
+          expect(refused.message).toContain("pushes and merges set to Allow");
+        }).pipe(
+          Effect.provide(
+            Layer.succeed(DecisionHook)({
+              enabled: Effect.succeed(true),
+              decide: () => Effect.succeed({ id: "dec-2", decision: "allow" }),
             }),
-            { threadId: ID },
-          )
-          .pipe(Effect.flip);
-        expect(refused.message).toContain("Full autonomy");
-      }).pipe(
-        Effect.provide(
-          Layer.succeed(DecisionHook)({
-            enabled: Effect.succeed(true),
-            decide: () => Effect.succeed({ id: "dec-2", decision: "allow" }),
-          }),
+          ),
         ),
       ),
-    ),
   );
 });

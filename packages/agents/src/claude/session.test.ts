@@ -46,8 +46,6 @@ import {
   BROWSER_GATE_REASON,
   actsInBrowser,
   chromeArgs,
-  claudeSettingsDir,
-  widenedEntries,
   CONFINED_DISALLOWED,
   CONFINED_MCP,
   ClaudeHost,
@@ -59,6 +57,7 @@ import {
   SHELL_OUTPUT_READ_TIMEOUT_MS,
   SHELL_OUTPUT_TIMEOUTS,
 } from "./session.ts";
+import { claudeSettingsDir, widenedEntries } from "./mcp-list-settings.ts";
 import { CANCELLED, CLOSED, withInterruptNote } from "./cut-off.ts";
 import { fixtureMessages } from "./testing.ts";
 
@@ -505,21 +504,15 @@ describe("ClaudeHost on a gateway profile", () => {
   it.effect("gives an orchestrator listing none every server only where tool search is on", () =>
     Effect.gen(function* () {
       const lean = { audience: "orchestrator", mcpNoneWithoutToolSearch: true } as const;
-      // The gateway's base URL turns tool search off, so it takes none of the user's servers.
+      // It searches behind a gateway too, so only the workspace's lists hold it.
       const onGateway = harness({ gateway: provider });
-      const gatewaySession = yield* openSession({
-        ...lean,
-        model: gatewayModel,
-        mcpDenylist: ["parse"],
-      }).pipe(Effect.provide(onGateway.layer));
-      expect(query(onGateway).options.settings).toEqual({
-        ...REFUSE_PEER_MESSAGES,
-        allowedMcpServers: [],
-        deniedMcpServers: [{ serverName: "parse" }],
-      });
-      expect(gatewaySession.connectors?.allowlist).toEqual([]);
+      const gatewaySession = yield* openSession({ ...lean, model: gatewayModel }).pipe(
+        Effect.provide(onGateway.layer),
+      );
+      expect(query(onGateway).options.settings).toEqual(REFUSE_PEER_MESSAGES);
+      expect(gatewaySession.connectors).not.toHaveProperty("allowlist");
 
-      // On the subscription it searches, so only the workspace's lists hold it.
+      // So it does on the subscription.
       const own = harness();
       const ownSession = yield* openSession(lean).pipe(Effect.provide(own.layer));
       expect(query(own).options.settings).toEqual(REFUSE_PEER_MESSAGES);
@@ -531,17 +524,16 @@ describe("ClaudeHost on a gateway profile", () => {
         allowedMcpServers: [{ serverName: "parse" }],
       });
 
-      // Search forced off in the user's env makes a subscription session as lean as a gateway's.
-      const forcedOff = harness({ env: { ENABLE_TOOL_SEARCH: "false" } });
-      yield* openSession(lean).pipe(Effect.provide(forcedOff.layer));
+      // Search forced off in the user's env, it takes none of the user's servers.
+      const forcedOff = harness({ gateway: provider, env: { ENABLE_TOOL_SEARCH: "false" } });
+      const lists = { ...lean, model: gatewayModel, mcpDenylist: ["parse"] };
+      const none = yield* openSession(lists).pipe(Effect.provide(forcedOff.layer));
       expect(query(forcedOff).options.settings).toEqual({
         ...REFUSE_PEER_MESSAGES,
         allowedMcpServers: [],
+        deniedMcpServers: [{ serverName: "parse" }],
       });
-      // Forced on, a gateway session searches and keeps the user's servers.
-      const forcedOn = harness({ gateway: provider, env: { ENABLE_TOOL_SEARCH: "true" } });
-      yield* openSession({ ...lean, model: gatewayModel }).pipe(Effect.provide(forcedOn.layer));
-      expect(query(forcedOn).options.settings).toEqual(REFUSE_PEER_MESSAGES);
+      expect(none.connectors?.allowlist).toEqual([]);
     }),
   );
 

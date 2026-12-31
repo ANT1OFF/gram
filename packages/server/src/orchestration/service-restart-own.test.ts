@@ -356,4 +356,44 @@ describe.skipIf(!hasGit)("a deployment that continues cut turns", () => {
       expect(yield* sentAfterRestart(chosen, off)).toEqual([]);
     }),
   );
+
+  it.effect("leaves a worker that still waits on a card for the person's answer", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const worker = yield* cutWorker(world);
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* (yield* ThreadStore).putRequest(
+            worker,
+            {
+              kind: "approval",
+              id: "card-1" as RequestId,
+              toolName: "Bash",
+              displayName: "Bash",
+              input: { command: "ls" },
+              suggestions: [],
+              shown: "s-1",
+              outlives: "anyone",
+            },
+            1,
+          );
+          yield* (yield* ThreadRuntimes).shutdown;
+        }),
+      );
+      const sinkOn: Partial<ServerConfigShape> = {
+        ...ON,
+        eventSink: { url: "http://127.0.0.1:9/", token: "t" },
+      };
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* settleBoot(world);
+          expect(yield* allSent(worker)).toEqual([]);
+          expect(yield* (yield* ThreadStore).listRequests(worker)).toHaveLength(1);
+        }),
+        sinkOn,
+      );
+    }),
+  );
 });

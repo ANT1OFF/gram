@@ -30,6 +30,7 @@ import {
   wakeEnd,
 } from "./idle-measure.ts";
 import { type Machine, makeSampler, onDemandWorkerKind } from "./idle-sampler.ts";
+import { spawningOn } from "../orchestration/worker-packing.ts";
 import { OnDemand } from "./on-demand.ts";
 import { type PauseRecord, summarizePauses } from "./idle-pause.ts";
 import { makeFirstSeen, makeIdlePauser } from "./idle-pause-live.ts";
@@ -138,6 +139,7 @@ export const IdleMeasureLive = Layer.effectDiscard(
       store,
       runtimes,
       ...(sharedFlush === undefined ? {} : { sharedFlush }),
+      spawning: spawningOn(remote),
     };
     const { stops } = remote;
     const takeBack = (id: HostId) => cancelStop(stopDeps, id).pipe(Effect.ignore);

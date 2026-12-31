@@ -60,7 +60,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           );
           expect(reopened.options).toMatchObject({ audience: "plain" });
           expect(reopened.options.outwardGate).toBeUndefined();
-          expect(reopened.options.instructions).toBeUndefined();
+          expect(reopened.options.instructions).not.toContain("Your role");
         }),
       ),
   );

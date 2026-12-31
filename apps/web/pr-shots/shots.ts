@@ -2816,7 +2816,7 @@ const ORCHESTRATOR_CONTINUE_IN_SHOTS: readonly Shot[] = [
   },
   {
     name: "orchestrator-antigravity",
-    title: "Full autonomy · Start fresh in Antigravity",
+    title: "Pushes and merges on Allow · Start fresh in Antigravity",
     open: async (page) => {
       await openOrchestratorSettingsRow(page);
       await page.getByRole("button", { name: /Start fresh in Antigravity/ }).click();
@@ -3219,14 +3219,14 @@ export const SHOTS: readonly Shot[] = [
   },
   {
     name: "composer-chip-bypass",
-    title: "A solo thread in Bypass: the open lock in the warning colour after the model's name",
+    title: "A solo thread in Allow all: the open lock in the warning colour after the model's name",
     open: async (page) => {
       await openSoloComposer(1440)(page);
       await page.getByTestId("composer-toolbar").getByTestId("composer-choices").click();
       await page.getByTestId("composer-choices-popup").getByTestId("choices-mode").click();
       await page
         .getByRole("listbox", { name: "Mode" })
-        .getByRole("option", { name: "Bypass", exact: true })
+        .getByRole("option", { name: "Allow all", exact: true })
         .click();
       await page.getByTestId("composer-choices-popup").waitFor({ state: "hidden" });
       await page.mouse.move(0, 0);
@@ -4340,7 +4340,7 @@ export const SHOTS: readonly Shot[] = [
   },
   {
     name: "workspace-autonomy",
-    title: "Workspace settings: Autonomy at Full, its selected level marked",
+    title: "Workspace settings: Pushes and merges on Allow, its selected level marked",
     open: async (page) => {
       await openSwitchWorkspace(page);
       await page.getByTestId("autonomy").scrollIntoViewIfNeeded();
@@ -5516,7 +5516,7 @@ export const SHOTS: readonly Shot[] = [
   },
   {
     name: "new-thread-pickers",
-    title: "The new-thread prompt box's toolbar: Fast speed, High effort and Bypass mode",
+    title: "The new-thread prompt box's toolbar: Fast speed, High effort and Allow all mode",
     open: async (page) => {
       await seedMockSettings(page, {
         agents: {

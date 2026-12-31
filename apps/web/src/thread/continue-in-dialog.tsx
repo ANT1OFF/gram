@@ -173,7 +173,7 @@ function ContinueInSheet({ threadId, model: picked, to: asked, onClose }: Contin
   const refusal = offer.offered
     ? offer.refusal
     : orchestrator && fullOnlyOrchestrator(to)
-      ? `${AGENT_SHORT[to]} is unavailable. Check Full autonomy, host policy and sign-in.`
+      ? `${AGENT_SHORT[to]} is unavailable. Check that pushes and merges are set to Allow, host policy and sign-in.`
       : undefined;
   const fresh = sent
     ? undefined

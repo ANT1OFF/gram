@@ -22,6 +22,8 @@ export interface SessionArrivalDeps {
     agent: AgentKind,
     movedFrom?: string,
   ) => Effect.Effect<string | undefined>;
+  /** The same turns, for the new session of a branch or a rewind (`SessionRestartData.retold`). */
+  readonly retell: (rt: Runtime, agent: AgentKind) => Effect.Effect<string | undefined>;
 }
 
 const NOT_FOUND_THERE =
@@ -43,20 +45,22 @@ export interface SessionArrival {
  * left keeps the files. So is one whose open fell back to a new session with no turns to give it
  * (`lost` absent, its conversation marked unused). Each is marked as said on the
  * thread as it is taken. A session whose turns never reached it reads them again:
- * they wait in memory for the first input, so a Gram that restarted before one lost them.
+ * they wait in memory for the first input, so a Gram that restarted before one lost them. The new
+ * session of a branch or a rewind is given its turns the same way, at its first open too.
  */
 export const makeSessionArrival =
-  ({ store, publishUpsert, seed }: SessionArrivalDeps) =>
+  ({ store, publishUpsert, seed, retell }: SessionArrivalDeps) =>
   (rt: Runtime, thread: Thread, lost: string | undefined): Effect.Effect<SessionArrival> =>
     Effect.gen(function* () {
       const agent = thread.model.agent;
       let reads = lost;
       if (
         reads === undefined &&
-        thread.agentSessionUnused === true &&
-        (yield* turnsStillOwed(store, rt.threadId))
-      )
-        reads = yield* seed(rt, agent);
+        (thread.agentSessionUnused === true || thread.agentSessionId === undefined)
+      ) {
+        const owed = yield* turnsStillOwed(store, rt.threadId);
+        if (owed !== undefined) reads = yield* (owed === "retold" ? retell : seed)(rt, agent);
+      }
       const cameFrom = thread.transferredFrom;
       if (cameFrom !== undefined && cameFrom.seeded !== true && reads === undefined) {
         reads = yield* seed(rt, agent, cameFrom.name);
@@ -152,16 +156,22 @@ export const takeSessionMarks = (
 };
 
 const turnsStillOwed = (store: SessionArrivalDeps["store"], threadId: ThreadId) =>
-  Effect.map(store.lastMessages(threadId, 16), (messages) => {
-    const lost = messages.findLastIndex((message) =>
-      message.parts.some(
-        (part) => part.type === "data-session-restart" && part.data.conversationLost === "rebuilt",
+  Effect.map(store.lastMessages(threadId, 16), (messages): "lost" | "retold" | undefined => {
+    const marks = messages.map((message) =>
+      message.parts.flatMap((part) =>
+        part.type !== "data-session-restart"
+          ? []
+          : part.data.retold !== undefined
+            ? ["retold" as const]
+            : part.data.conversationLost === "rebuilt"
+              ? ["lost" as const]
+              : [],
       ),
     );
-    return (
-      lost >= 0 &&
-      messages
-        .slice(lost + 1)
-        .every((message) => message.role === "user" || isRestartMarker(message))
-    );
+    const at = marks.findLastIndex((mark) => mark.length > 0);
+    return messages
+      .slice(at + 1)
+      .every((message) => message.role === "user" || isRestartMarker(message))
+      ? marks[at]?.at(-1)
+      : undefined;
   });

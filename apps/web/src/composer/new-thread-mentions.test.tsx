@@ -75,7 +75,7 @@ describe("New thread draft @ mentions", () => {
     // its caution tint and Fast's bolt after the model's name, their words in its name.
     const chip = screen.getByTestId("composer-choices");
     const name = chip.getAttribute("aria-label") ?? "";
-    expect(name).toContain("Mode: Bypass");
+    expect(name).toContain("Mode: Allow all");
     expect(name).toContain("Speed: Fast");
     expect(chip.getAttribute("data-warning")).toBe("true");
     expect(chip.textContent).toBe("gpt-5.5");

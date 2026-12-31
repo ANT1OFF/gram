@@ -3,6 +3,7 @@ import { type CheckoutRequest, HostId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import {
   defaultMachine,
+  forMachine,
   GATEWAY_STAYS_HERE,
   headlessAgentHosts,
   headlessLocal,
@@ -220,6 +221,26 @@ describe("headlessAgentHosts", () => {
       // An API key or a provider of the machine's own lists as a ChatGPT login does.
       const keyed = yield* codexOf({ ...CODEX, signIn: "apiKey", models: CODEX_MODELS });
       expect(yield* keyed.listModels()).toEqual(CODEX_MODELS);
+    }),
+  );
+
+  it.effect("answers for the machine the work is on, not the one new work would go on", () =>
+    Effect.gen(function* () {
+      const hosts = headlessAgentHosts(
+        remote([
+          machine("m-first", { onlineSince: 1 }),
+          machine("m-second", {
+            joinedAt: 2,
+            onlineSince: 2,
+            codex: { ...CODEX, gateReady: true, models: CODEX_MODELS },
+          }),
+        ]),
+      );
+      const codex = yield* hosts.get("codex");
+      expect(yield* codex.nativeGateReady!).toBe(false);
+      const second = forMachine(HostId.make("m-second"));
+      expect(yield* second(codex.nativeGateReady!)).toBe(true);
+      expect(yield* second(codex.listModels())).toEqual(CODEX_MODELS);
     }),
   );
 

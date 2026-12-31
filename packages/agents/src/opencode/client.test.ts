@@ -28,7 +28,27 @@ const recording = (answer: (sent: Sent) => Response) => {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+const document = (servers: object) => ({ type: "document", info: { mcp: { servers } } });
+
 describe("the OpenCode client", () => {
+  it("reads each configured MCP server from the last document that names it, as OpenCode does", async () => {
+    const local = { type: "local", command: ["x"] };
+    const { sent, fetch } = recording(() =>
+      json([
+        document({
+          docs: { ...local, disabled: true },
+          moved: { type: "remote", url: "https://ok.example.test/mcp" },
+          off: local,
+        }),
+        { type: "directory", path: "/home/a/.config/opencode" },
+        document({ docs: local, moved: local, off: { ...local, disabled: true } }),
+      ]),
+    );
+    const client = makeOpenCodeClient({ baseUrl: "http://127.0.0.1:9", password: "pw", fetch });
+    expect(await client.configuredServers("/w")).toEqual([{ name: "docs" }, { name: "moved" }]);
+    expect(new URL(sent[0]!.url).searchParams.get("location[directory]")).toBe("/w");
+  });
+
   it("sends the password as Basic auth for opencode, and reads the data envelope", async () => {
     const { sent, fetch } = recording(() =>
       json({

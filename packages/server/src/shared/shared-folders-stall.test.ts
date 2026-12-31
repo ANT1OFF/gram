@@ -160,6 +160,43 @@ it.effect("starts comparing a previous mirror again when it comes back after fiv
   }).pipe(Effect.scoped),
 );
 
+it.effect("compares again, unasked, once a machine it had stopped comparing joins", () =>
+  Effect.gen(function* () {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "gram-shared-joins-")));
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 })),
+    );
+    const plain = sharedOnHost(join(dir, "host"));
+    let online = true;
+    let listed = yield* Deferred.make<void>();
+    const shared = {
+      ...plain,
+      list: (id: WorkspaceId) =>
+        Effect.suspend(() => Effect.andThen(Deferred.succeed(listed, undefined), plain.list(id))),
+    };
+    const folders = yield* makeSharedFolders(join(dir, "data"), {
+      get: () =>
+        Effect.sync(
+          () => ({ id: REMOTE, shared: online ? shared : undefined }) as unknown as WorkerHost,
+        ),
+    });
+    yield* folders.forSession({
+      id: ThreadId.make("t-1"),
+      workspaceId: WS,
+      checkout: { kind: "main", path: "/work", hostId: REMOTE },
+    } as unknown as Thread);
+    online = false;
+    yield* TestClock.adjust("6 minutes");
+    yield* folders.compareBack;
+    yield* TestClock.adjust("6 minutes");
+    listed = yield* Deferred.make<void>();
+    online = true;
+    yield* folders.compareBack;
+    yield* TestClock.adjust(SHARED_SYNC_EVERY);
+    yield* Deferred.await(listed);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("allows longer comparisons per machine and workspace until one completes", () =>
   Effect.gen(function* () {
     let finish = false;

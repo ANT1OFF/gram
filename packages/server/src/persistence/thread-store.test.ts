@@ -32,6 +32,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqlClient } from "../platform/unstable.ts";
 import { decodeMended } from "./stored.ts";
+import { clonedTestStore } from "./test-database.ts";
 import { findUserMessages, ThreadStore } from "./thread-store.ts";
 
 const TABLES = [
@@ -73,7 +74,7 @@ const thread = (projectId: string, overrides: Partial<Thread> = {}): Thread =>
   }) as Thread;
 
 const withStore = <A, E>(effect: Effect.Effect<A, E, ThreadStore | SqlClient.SqlClient>) =>
-  effect.pipe(Effect.provide(ThreadStore.layerSqlite(":memory:").pipe(Layer.orDie)));
+  effect.pipe(Effect.provide(clonedTestStore.pipe(Layer.orDie)));
 
 /** The messages and turns kept for a closed thread. */
 const keptCounts = (threadId: string) =>
@@ -367,13 +368,10 @@ describe("ThreadStore", () => {
         // drops a type it no longer holds, and a truncation drops the row.
         const handoffs = () =>
           store.messagesWithParts(id, ["data-handoff"]).pipe(Effect.map((m) => m.map((x) => x.id)));
-        yield* store.upsertMessage(id, replyA4([{ type: "text", text: "a" }]), undefined, {
-          streaming: true,
-        });
+        yield* store.openMessage(id, replyA4([{ type: "text", text: "a" }]));
         const handoff = { type: "data-handoff", id: "h", data: { reason: "context", at: 1 } };
-        yield* store.upsertMessage(id, replyA4([{ type: "text", text: "a" }, handoff]), undefined, {
-          streaming: true,
-        });
+        const delta = { parts: [{ at: 1, part: handoff }], metadata: {}, toolTimes: {} };
+        expect(yield* store.appendToMessage(id, "a4", delta)).toBe(true);
         expect(yield* handoffs()).toEqual([]);
         expect(yield* store.refreshSearch(id, "a4")).toBe(true);
         expect(yield* handoffs()).toEqual(["a4"]);

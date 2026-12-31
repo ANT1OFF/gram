@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { hasGit } from "../git/test-repo.ts";
+import { hasGit, makeRepo, run } from "../git/test-repo.ts";
+import { renameSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { makeWorld, openOrchestrator, withServer } from "../orchestration/test-harness.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { EmbedInbound, type EmbedHandler } from "./inbound.ts";
@@ -12,6 +14,13 @@ const person = { id: "user-7", name: "Ada" };
 
 interface Shown {
   readonly id: string;
+  readonly name: string;
+  readonly environment?: string;
+  readonly projects: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly home: boolean;
+  }>;
   readonly paused: boolean;
   readonly settings: Record<string, unknown>;
   readonly routines: ReadonlyArray<{ readonly routine: Record<string, unknown> }>;
@@ -87,6 +96,59 @@ describe.skipIf(!hasGit)("a workspace's controls for a person signed in outside"
     }),
   );
 
+  it.effect("renames a workspace, and adds and removes repositories", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* openOrchestrator(world);
+          const clones = join(world.dir, "clones");
+          mkdirSync(clones, { recursive: true });
+          renameSync(makeRepo(join(world.dir, "made-web")), join(clones, "web"));
+          run(join(clones, "web"), "remote", "add", "origin", "https://github.com/acme/web");
+          const store = yield* ThreadStore;
+          yield* store.updateSettings(
+            (settings) => ({ ...settings, agents: { ...settings.agents, cloneFolder: clones } }),
+            [["agents", "cloneFolder"]],
+          );
+          const call = yield* served;
+          const change = (fields: Record<string, unknown>) =>
+            call({ action: "workspace.change", ...fields });
+          const before = (yield* call()).workspace!;
+          const home = before.projects[0]!;
+
+          const named = yield* change({ name: "Shop" });
+          expect(named.workspace).toMatchObject({ name: "Shop" });
+          expect(named.workspace?.projects).toEqual(before.projects);
+
+          const added = yield* change({ addRepositories: ["acme/web"] });
+          expect(added.workspace).toMatchObject({ name: "Shop" });
+          expect(added.workspace?.projects.map(({ name }) => name)).toEqual([home.name, "web"]);
+          const web = added.workspace!.projects[1]!;
+
+          expect((yield* change({ removeProjects: [home.id] })).error).toMatch(/home repository/);
+          expect((yield* change({ removeProjects: ["gone"] })).status).toBe(409);
+          expect((yield* change({ addRepositories: ["not a repository"] })).status).toBe(409);
+          expect((yield* change({ name: "" })).status).toBe(400);
+          const deny = (names: ReadonlyArray<string>, was: unknown) =>
+            call({
+              action: "settings.change",
+              changes: { connectors: { deny: names } },
+              was: { connectors: was },
+            });
+          expect((yield* deny(["parse"], null)).workspace?.settings["connectors"]).toEqual({
+            deny: ["parse"],
+          });
+          expect((yield* deny(["mail"], null)).error).toMatch(/changed meanwhile/);
+          expect((yield* deny(["parse", "mail"], { deny: ["parse"] })).status).toBe(200);
+          const removed = yield* change({ removeProjects: [web.id] });
+          expect(removed.workspace?.projects).toEqual(before.projects);
+        }),
+      );
+    }),
+  );
+
   it.effect(
     "saves a routine, changes only what is given, turns it off and on, and removes it",
     () =>
@@ -134,10 +196,13 @@ describe.skipIf(!hasGit)("a workspace's controls for a person signed in outside"
       yield* withServer(
         world,
         Effect.gen(function* () {
-          yield* openOrchestrator(world);
+          const { thread } = yield* openOrchestrator(world);
           const call = yield* served;
           expect((yield* call({ action: "pause", paused: true })).workspace?.paused).toBe(true);
-          expect((yield* call({ action: "pause", paused: false })).workspace?.paused).toBe(false);
+          const byItsThread = { workspaceId: thread.id };
+          expect(
+            (yield* call({ action: "pause", paused: false }, byItsThread)).workspace?.paused,
+          ).toBe(false);
           expect((yield* call({ action: "workspace.remove" })).status).toBe(400);
           expect(
             (yield* call({ action: "pause", paused: true }, { workspaceId: "elsewhere" })).status,

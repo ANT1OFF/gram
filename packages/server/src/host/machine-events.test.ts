@@ -19,7 +19,10 @@ describe("sendQueuedOnJoin", () => {
         const listeners = new Set<() => void>();
         const sent: Array<string> = [];
         yield* sendQueuedOnJoin(
-          { sendQueuedOn: (id) => Effect.sync(() => void sent.push(id)) },
+          {
+            sendQueuedOn: (id) => Effect.sync(() => void sent.push(id)),
+            leaveUnsentOn: () => Effect.void,
+          },
           {
             states: () => states,
             watch: (listener) => {
@@ -52,7 +55,10 @@ describe("sendQueuedOnJoin", () => {
       const listeners = new Set<() => void>();
       const sent: Array<string> = [];
       yield* sendQueuedOnJoin(
-        { sendQueuedOn: (id) => Effect.sync(() => void sent.push(id)) },
+        {
+          sendQueuedOn: (id) => Effect.sync(() => void sent.push(id)),
+          leaveUnsentOn: () => Effect.void,
+        },
         {
           states: () => states,
           watch: (listener) => {
@@ -82,7 +88,10 @@ describe("sendQueuedOnJoin", () => {
       const ready = new Set<(id: HostId) => void>();
       const sent: Array<string> = [];
       yield* sendQueuedOnJoin(
-        { sendQueuedOn: (id) => Effect.sync(() => void sent.push(id)) },
+        {
+          sendQueuedOn: (id) => Effect.sync(() => void sent.push(id)),
+          leaveUnsentOn: () => Effect.void,
+        },
         {
           states: () => [machine("a", true)],
           watch: () => () => {},

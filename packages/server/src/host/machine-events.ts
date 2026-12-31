@@ -79,9 +79,15 @@ const signedOutIn = (hosts: Pick<RemoteHostsShape, "states">): ReadonlySet<HostI
  * the queue doesn't open a session while they are being put back, and their coming back sends it.
  * And so does a machine this computer was signed out of the server of (`MachineState.signedOut`),
  * once it is signed in there again: the session that sends it asks for the machine to be started.
+ *
+ * A machine taken off the list may be gone for good: what waits for it is told of there
+ * (`leaveUnsentOn`), as nothing will send it.
  */
 export const sendQueuedOnJoin = (
-  runtimes: { readonly sendQueuedOn: (hostId: HostId) => Effect.Effect<void> },
+  runtimes: {
+    readonly sendQueuedOn: (hostId: HostId) => Effect.Effect<void>;
+    readonly leaveUnsentOn: (hostId: HostId) => Effect.Effect<void>;
+  },
   hosts: Pick<RemoteHostsShape, "states" | "watch"> & {
     readonly stops?: Pick<RemoteHostsShape["stops"], "onReady">;
   },
@@ -90,6 +96,7 @@ export const sendQueuedOnJoin = (
     const run = yield* FiberSet.makeRuntime<never>();
     let online = onlineIn(hosts);
     let signedOut = signedOutIn(hosts);
+    let listed = new Set(hosts.states().map((machine) => machine.id));
     yield* Effect.acquireRelease(
       Effect.sync(() =>
         hosts.watch(() => {
@@ -100,6 +107,9 @@ export const sendQueuedOnJoin = (
           const signedIn = [...signedOut].filter((id) => !out.has(id) && !now.has(id));
           signedOut = out;
           for (const id of [...joined, ...signedIn]) run(runtimes.sendQueuedOn(id));
+          const before = listed;
+          listed = new Set(hosts.states().map((machine) => machine.id));
+          for (const id of before) if (!listed.has(id)) run(runtimes.leaveUnsentOn(id));
         }),
       ),
       (unwatch) => Effect.sync(unwatch),

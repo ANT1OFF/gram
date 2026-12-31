@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { JoinedMachine } from "./machines-api";
@@ -47,6 +47,7 @@ const renderPage = () =>
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -438,6 +439,7 @@ describe("adding a machine over SSH", () => {
       // The machine joins before the install ends, and the dialog's poll sees it.
       () => (joining ? [machine({ confirmed: false })] : []),
     );
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Add a machine" }));
     fireEvent.change(await screen.findByRole("combobox", { name: "SSH host" }), {
@@ -447,6 +449,7 @@ describe("adding a machine over SSH", () => {
     expect(await screen.findByText(/Installing on build-box over SSH/)).toBeTruthy();
     const listed = () => calls.filter((call) => call.path === "/machines/list").length;
     const before = listed();
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
     await waitFor(() => expect(listed()).toBeGreaterThan(before), { timeout: 4_000 });
     expect(screen.queryByTestId("machines-joined-new")).toBeNull();
     finish?.(reply({ machines: [machine()], joined: machine().id, output: "Fingerprint: X" }));

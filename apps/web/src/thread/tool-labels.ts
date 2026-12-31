@@ -44,6 +44,8 @@ const GRAM_TOOLS: Readonly<Record<string, Verbs>> = {
   schedule_wake: ["Scheduling a wake", "Scheduled a wake"],
   cancel_wake: ["Cancelling a wake", "Cancelled a wake"],
   set_title: ["Naming the thread", "Named the thread"],
+  set_number_goal: ["Setting a number to reach", "Set a number to reach"],
+  measure_goal: ["Measuring the number", "Measured the number"],
   set_plan: ["Updating the plan", "Updated the plan"],
   mark_chapter: ["Marking a chapter", "Marked a chapter"],
   mark_completed: ["Marking it done", "Marked it done"],

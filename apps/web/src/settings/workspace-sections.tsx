@@ -267,7 +267,7 @@ function Permissions({ state, changes, brief }: SectionProps) {
           setRefusal(undefined);
           void changes.saveCharter(
             withAutonomy(charter, autonomy),
-            `Autonomy set to ${autonomyLevel(autonomy).label}`,
+            `Pushes and merges set to ${autonomyLevel(autonomy).label}`,
             (message) => setRefusal({ charter, message }),
           );
         }}

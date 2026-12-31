@@ -6,6 +6,7 @@ import {
 } from "@gram/contracts";
 import {
   ArrowLeft,
+  ChartGantt,
   ChevronLeft,
   ChevronRight,
   CircleX,
@@ -18,7 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import * as Predicate from "effect/Predicate";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,7 @@ import { DeferredOutput } from "./deferred-output";
 import { RETRIED_REASON, toolNameOf } from "./parts";
 import { replyTokens } from "./reply-tokens-model";
 import { formatElapsed } from "./subagent-strip-model";
+import { Story, Told } from "./trace-story";
 import {
   offsetLabel,
   traceTurns,
@@ -41,6 +43,7 @@ import {
   type TraceKind,
   type TraceStep,
 } from "./trace-model";
+import { useTraceViewStore } from "./trace-view-store";
 import { deferredCallOf, useFilledPart } from "./tool-outputs";
 import { tookLabel, turnReplies } from "./turn-timeline-model";
 
@@ -100,9 +103,10 @@ const clip = (text: string) =>
     : text;
 
 /**
- * A thread's trace, in place of its conversation: one turn's steps as a tree with a bar each on one
- * time axis, a worker's own steps under it, and the selected step's detail beside them. Read from
- * the thread's loaded messages, and again each second while the turn runs.
+ * A thread's trace, in place of its conversation: what waits for the person, one turn's steps in the
+ * order they were done with a worker's own under it, and the selected step's detail beside them.
+ * Timing adds the model's time and a bar for each step on one axis. Read from the thread's loaded
+ * messages, and again each second while the turn runs.
  */
 export function TraceView({
   threadId,
@@ -111,6 +115,7 @@ export function TraceView({
   subagentUsage,
   turn: wanted,
   working,
+  waiting,
   onTurn,
   onClose,
   onReveal,
@@ -124,6 +129,8 @@ export function TraceView({
   turn: string | undefined;
   /** The thread's agent is at work, so its last turn has no end yet. */
   working: boolean;
+  /** What the thread asks the person now, over its steps. */
+  waiting?: ReactNode;
   onTurn: (turn: string) => void;
   onClose: () => void;
   /** Shows a message in the conversation. */
@@ -173,12 +180,17 @@ export function TraceView({
       awaiting,
     ],
   );
+  const timing = useTraceViewStore((s) => s.timing);
+  const setTiming = useTraceViewStore((s) => s.setTiming);
   const [pick, setPick] = useState<{ turn: string | undefined; id: string } | undefined>();
   const picked = pick?.turn === turn?.id ? pick?.id : undefined;
   const setPicked = (id: string) => setPick({ turn: turn?.id, id });
   const selected =
     trace?.steps.find((step) => step.id === picked) ??
-    (picked === undefined ? trace?.steps.find((step) => step.tone === "failed") : undefined);
+    (picked === undefined
+      ? (trace?.steps.find((step) => step.tone === "failed") ??
+        (timing ? undefined : trace?.steps.findLast((step) => step.kind === "tool")))
+      : undefined);
   useSubscription(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) onClose();
@@ -201,8 +213,20 @@ export function TraceView({
           <ArrowLeft aria-hidden data-icon="inline-start" />
           Conversation
         </Button>
-        <span className="font-medium text-foreground">Trace</span>
+        <span className="font-medium text-foreground @max-md/tracetop:hidden">Steps</span>
         <span className="ml-auto flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            title="How long each step and the model took"
+            data-testid="trace-timing"
+            aria-pressed={timing}
+            className="mr-1 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+            onClick={() => setTiming(!timing)}
+          >
+            <ChartGantt aria-hidden data-icon="inline-start" />
+            <span className="@max-md/tracetop:sr-only">Timing</span>
+          </Button>
           <Button
             variant="ghost"
             size="icon-xs"
@@ -245,6 +269,14 @@ export function TraceView({
           </Button>
         </span>
       </div>
+      {waiting !== undefined && (
+        <div
+          data-testid="trace-waiting"
+          className="max-h-[50%] shrink-0 overflow-y-auto border-b border-border px-4 py-1"
+        >
+          {waiting}
+        </div>
+      )}
       {trace === undefined ? (
         <p data-testid="trace-empty" className="px-4 py-6 text-muted-foreground">
           {turn === undefined || turn.tools === 0
@@ -253,10 +285,18 @@ export function TraceView({
         </p>
       ) : (
         <>
-          <Summary trace={trace} running={running} tokens={tokens?.total} />
+          {timing ? (
+            <Summary trace={trace} running={running} tokens={tokens?.total} />
+          ) : (
+            <Told trace={trace} running={running} />
+          )}
           <div className="@container/trace flex min-h-0 flex-1 flex-col">
             <div className="flex min-h-0 flex-1 flex-col @4xl/trace:flex-row">
-              <Waterfall trace={trace} selected={selected?.id} onSelect={setPicked} />
+              {timing ? (
+                <Waterfall trace={trace} selected={selected?.id} onSelect={setPicked} />
+              ) : (
+                <Story trace={trace} selected={selected?.id} onSelect={setPicked} />
+              )}
               <aside
                 data-testid="trace-detail"
                 className="flex max-h-[45%] shrink-0 flex-col gap-3 overflow-y-auto border-t border-border bg-panel px-4 py-3 @4xl/trace:max-h-none @4xl/trace:w-88 @4xl/trace:border-t-0 @4xl/trace:border-l"

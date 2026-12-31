@@ -43,7 +43,9 @@ export const makeRoleAdmission = (
       if (thread.role === "dream" || (thread.role === undefined && thread.spawnedBy === undefined))
         return;
       const state = yield* findWorkspace(thread.workspaceId);
-      const profileGated = thread.profile !== undefined || state?.workspace.fromProfile === true;
+      const profileGated =
+        thread.profile !== undefined ||
+        (thread.spawnedBy === undefined && state?.workspace.fromProfile === true);
       const hooked = profileGated
         ? undefined
         : yield* hookedRoleRefusal({ ...thread, model }, hookOn);

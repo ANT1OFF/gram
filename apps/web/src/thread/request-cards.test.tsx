@@ -161,7 +161,7 @@ const workspaceCreate: Extract<PendingRequest, { kind: "approval" }> = {
       { root: "/repos/warehouse", name: "warehouse", change: "added", unregistered: true },
     ],
     rows: [
-      { key: "workspace.autonomy", label: "Autonomy", before: null, after: "Supervised" },
+      { key: "workspace.autonomy", label: "Pushes and merges", before: null, after: "Ask first" },
       { key: "workspace.workerMode", label: "Worker mode", before: null, after: "Auto" },
     ],
   },
@@ -184,7 +184,14 @@ const workspaceUpdate: Extract<PendingRequest, { kind: "approval" }> = {
       { root: "/repos/old", name: "old", change: "removed" },
       { root: "/repos/warehouse", name: "warehouse", change: "added", unregistered: true },
     ],
-    rows: [{ key: "workspace.autonomy", label: "Autonomy", before: "Full", after: "Publish" }],
+    rows: [
+      {
+        key: "workspace.autonomy",
+        label: "Pushes and merges",
+        before: "Allow",
+        after: "Ask before merging",
+      },
+    ],
   },
   description: "Change 3 things in the workspace “shop”.",
 };
@@ -842,7 +849,7 @@ describe("an app tool's approval", () => {
     // A new workspace lists what it will have: no "Now" column.
     expect(screen.queryByText("Now")).toBeNull();
     expect(screen.getAllByTestId("settings-diff-row").map((row) => row.textContent)).toEqual([
-      "AutonomySupervised",
+      "Pushes and mergesAsk first",
       "Worker modeAuto",
     ]);
     expect(screen.queryByTestId("approval-always")).toBeNull();
@@ -876,7 +883,7 @@ describe("an app tool's approval", () => {
       "Adds/repos/warehousewarehouse · new to Gram, added as a project",
     ]);
     expect(screen.getAllByTestId("settings-diff-row").map((row) => row.textContent)).toEqual([
-      "AutonomyFullPublish",
+      "Pushes and mergesAllowAsk before merging",
     ]);
     expect(screen.getByTestId("approval-allow").textContent).toContain("Apply changes");
   });

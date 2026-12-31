@@ -62,6 +62,7 @@ import { makeEarlyStop } from "./early-stop.ts";
 import {
   projectOfCheckout,
   workersOf,
+  keptPrMark,
   prMarkOf,
   pausedFeatureOf,
   type OrchestrationKit,
@@ -599,7 +600,7 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
           mark?.state === "merged"
         )
           yield* onWorkerMerged(thread, state, badge);
-        prMarks.set(key, mark);
+        prMarks.set(key, keptPrMark(prMarks.get(key), mark));
       }
       extraBadges.set(thread.id, git.extraPrs ?? []);
       yield* noteConflict(thread, git);
@@ -818,6 +819,7 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
           pausedFeatureOf(state, worker) === undefined &&
           memo?.userIntervened !== true &&
           (yield* store.listQueue(worker.id)).length === 0 &&
+          (yield* store.listRequests(worker.id)).length === 0 &&
           !(yield* stoppedByPerson(store, worker.id)) &&
           (yield* takeBootContinuation(runtimes, worker.id));
         const continued =

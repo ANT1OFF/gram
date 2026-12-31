@@ -88,7 +88,7 @@ describe("alwaysRules", () => {
     } satisfies ApprovalRequest;
     expect(alwaysRules(request).map((rule) => [rule.behavior, rule.rule])).toEqual([
       ["Add folder", "/tmp/out"],
-      ["Mode", "Accept edits without asking"],
+      ["Mode", "Allow edits without asking"],
     ]);
     expect(
       alwaysRules({ ...bash("session"), suggestions: [], browseHost: "docs.example.com" }),

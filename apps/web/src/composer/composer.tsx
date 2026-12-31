@@ -1033,7 +1033,6 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
       shortcut: { id: "composer.effort", keys: "mod+shift+e" },
     }),
     modeSection({
-      agent: model?.agent,
       value: summary?.thread.mode,
       onChange: onMode,
       shortcut: { id: "composer.mode", keys: "mod+shift+a" },

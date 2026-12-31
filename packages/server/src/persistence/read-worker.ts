@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import { Worker } from "node:worker_threads";
 import { UnknownError } from "effect/sql/SqlError";
 import { SqlClient, SqlError } from "../platform/unstable.ts";
+import { loadedFor } from "./late-loading.ts";
 import * as UpdateSeal from "./update-seal.ts";
 
 const BUSY_TIMEOUT_MS = 1_000;
@@ -193,13 +194,14 @@ export const readOffLoop = <A extends object>(
   params: ReadonlyArray<unknown>,
 ): Effect.Effect<ReadonlyArray<A>, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
+    const client = yield* SqlClient.SqlClient;
     const worker = yield* Effect.serviceOption(ReadWorker);
-    if (Option.isSome(worker)) {
+    const isLoaded = yield* loadedFor(client, sql, params);
+    if (isLoaded && Option.isSome(worker)) {
       const rows = yield* worker.value.all(sql, params);
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the read worker runs the caller's own query, whose rows are the A it names
       if (Option.isSome(rows)) return rows.value as ReadonlyArray<A>;
     }
-    const client = yield* SqlClient.SqlClient;
     return yield* client.unsafe<A>(sql, params);
   });
 

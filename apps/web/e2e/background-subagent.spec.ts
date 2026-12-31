@@ -18,6 +18,14 @@ test("an idle thread shows its background subagent running under it, then the ag
   const card = page.locator('[data-testid="tool-card"][data-tool="Agent"]');
   const cardState = card.getByRole("button").first();
 
+  // The subagent is behind one closed bar, which says what it is for and that it runs.
+  const bar = page.getByTestId("subagent-group").getByRole("button").first();
+  await expect(bar).toHaveAttribute("aria-expanded", "false");
+  await expect(bar).toContainText("1 subagent");
+  await expect(bar).toContainText("List all files in the repository");
+  await expect(bar).toContainText("Running");
+  await expect(card).toHaveCount(0);
+  await bar.click();
   await expect(cardState).toContainText("Explore");
   await expect(cardState).toContainText("Running");
   await expect(card).toContainText("Running in the background");
@@ -45,9 +53,23 @@ test("an idle thread shows its background subagent running under it, then the ag
   await expect(stripRow).toContainText("Explore");
   await expect(stripRow.getByTestId("subagent-elapsed")).toHaveText(/^for \d+s$/);
   await expect(stripRow.getByTestId("subagent-strip-stop")).toBeVisible();
+  await bar.click();
+  await expect(bar).toHaveAttribute("aria-expanded", "false");
   await page.getByLabel("Message", { exact: true }).focus();
   await page.keyboard.press("ControlOrMeta+Alt+j");
   await expect(cardState).toBeFocused();
+  await expect(bar).toHaveAttribute("aria-expanded", "true");
+
+  // Find opens the bar again too, though its cards stayed drawn, and brings the match into view.
+  await bar.click();
+  await expect(bar).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("ControlOrMeta+f");
+  await page.getByLabel("Find in thread").fill("List all files in the repository");
+  await expect(bar).toHaveAttribute("aria-expanded", "true");
+  await expect
+    .poll(() => page.evaluate(() => [...(CSS.highlights.get("gram-find-current") ?? [])].length))
+    .toBe(1);
+  await page.keyboard.press("Escape");
 
   await page.evaluate(() => window.gramMock?.release("subagent-report"));
 
@@ -117,7 +139,7 @@ test("counts a background shell and a busy terminal under a thread, and stops th
   await expect(status).toHaveAttribute("data-running", "1");
   await expect(glyph.getByTestId("running-count")).toHaveCount(0);
 
-  // Past three the strip folds to one line, which opens to list each with its own Stop.
+  // Past one the strip folds to one line, which opens to list each with its own Stop.
   await page.evaluate(() => {
     const at = Date.now();
     window.gramMock!.simulateBackground(
@@ -138,8 +160,7 @@ test("counts a background shell and a busy terminal under a thread, and stops th
   await expect(folded).toHaveAttribute("aria-expanded", "true");
   await expect(stripRow).toHaveCount(4);
   await page.getByRole("button", { name: "Stop pnpm build" }).click();
-  // Three left fit unfolded.
-  await expect(folded).toHaveCount(0);
+  await expect(folded).toContainText("3 running");
   await expect(stripRow).toHaveCount(3);
   await expect(page.getByTestId("subagent-strip")).not.toContainText("pnpm build");
 

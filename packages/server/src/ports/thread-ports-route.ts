@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { OnDemand } from "../embedding/on-demand.ts";
 import { ActingPerson } from "../embedding/person.ts";
 import {
   machineHoldsUnreadable,
@@ -42,6 +43,7 @@ import {
   SOCKET_LIFETIME_MS,
 } from "../http/fronted-identity.ts";
 import { ActingInWindow } from "../rpc/window-reach.ts";
+import { connectionUse, tellUse, toldNowAndThen } from "./port-use.ts";
 
 /** `GET ?thread=<id>`: the ports open on the thread's machine for its work, `{ports: [{port, command}]}`. */
 export const THREAD_PORTS_PATH = "/threads/ports";
@@ -68,6 +70,8 @@ export interface ThreadPortsDeps {
   readonly store: Pick<ThreadStore["Service"], "getThread" | "appendActorEvents">;
   readonly hosts: Pick<WorkerHostsShape, "get">;
   readonly ownerOf: () => OwnerOf;
+  /** Told of a machine as a person uses one of its ports. It must not wait. */
+  readonly inUse?: ((hostId: HostId) => Effect.Effect<void>) | undefined;
 }
 
 const SHARED_MACHINE =
@@ -113,11 +117,13 @@ const dropOldest = (kept: Map<string, unknown>) => {
  * ends, when the caller goes, or when the tunnel fails. What the caller sends is held, up to
  * `WINDOW_BYTES`, while the port doesn't read, so that what it says and its leaving are still heard.
  * What it sends once the port reads no more is dropped: the port's answer may still be on its way.
+ * `inUse` runs as the caller sends what a person does (`connectionUse`), and never as the port sends.
  */
 export const bridge = (
   socket: Socket.Socket,
   tunnels: HostLoopbackConnection,
   { host, port }: Pick<HostOpenPort, "host" | "port">,
+  inUse: Effect.Effect<void> = Effect.void,
 ) =>
   Effect.gen(function* () {
     const { pull } = yield* socket.reader;
@@ -130,6 +136,7 @@ export const bridge = (
     let room = yield* Deferred.make<void>();
     let received = 0;
     let passedOn = 0;
+    const personSent = connectionUse();
 
     const fromPort = tunnels.open(tunnelId, host, port).pipe(
       Stream.runForEach((event) =>
@@ -183,6 +190,7 @@ export const bridge = (
             received += frame.length;
             if (received - passedOn > WINDOW_BYTES) return yield* refused;
             yield* Queue.offer(held, frame);
+            if (personSent(frame)) yield* inUse;
             continue;
           }
           if (frame === "end") {
@@ -331,7 +339,11 @@ export const threadPortsRoutes = (deps: ThreadPortsDeps) => {
       if (host === undefined)
         return refusal(409, "HostUnavailable", "This thread's machine isn't running.");
       if (host.openPorts === undefined || host.loopback === undefined)
-        return refusal(409, "InvalidState", "This thread's machine is too old to open its ports.");
+        return refusal(
+          409,
+          "InvalidState",
+          "This thread's machine is too old to open its ports, or runs no commands and so has none.",
+        );
 
       if (path === THREAD_PORTS_PATH)
         return json(200, {
@@ -361,7 +373,7 @@ export const threadPortsRoutes = (deps: ThreadPortsDeps) => {
           untilMachineHoldsUnreadable({ subject: actor.id }, hostId),
           Effect.sleep(identity.socketLifetimeMs ?? SOCKET_LIFETIME_MS),
         ),
-        bridge(socket, host.loopback, open),
+        bridge(socket, host.loopback, open, deps.inUse?.(hostId)),
       );
       return HttpServerResponse.empty();
     }).pipe(
@@ -384,11 +396,22 @@ export const threadPortsHere = Effect.gen(function* () {
   const store = yield* Effect.serviceOption(ThreadStore);
   const hosts = yield* Effect.serviceOption(WorkerHosts);
   const remote = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
+  const provider = Option.getOrUndefined(yield* Effect.serviceOption(OnDemand));
+  const scope = yield* Effect.scope;
   return Option.isNone(store) || Option.isNone(hosts)
     ? undefined
     : threadPortsRoutes({
         store: store.value,
         hosts: hosts.value,
         ownerOf: () => ownersOf(remote?.machines),
+        inUse:
+          provider === undefined
+            ? undefined
+            : toldNowAndThen((hostId) =>
+                tellUse(
+                  provider,
+                  remote?.machines.known().find((machine) => machine.id === hostId),
+                ).pipe(Effect.forkIn(scope), Effect.asVoid),
+              ),
       });
 });

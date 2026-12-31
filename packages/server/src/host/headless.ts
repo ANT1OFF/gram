@@ -13,9 +13,11 @@ import {
   embeddingOn,
   type HostId,
   InvalidState,
+  LOCAL_HOST_ID,
   NO_MACHINE_RUNNING,
 } from "@gram/contracts";
 import { WorktreeError } from "@gram/git";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -187,6 +189,32 @@ export const machineFor = (
   return defaultMachine(machines);
 };
 
+/**
+ * The machine the work being decided on goes to, where that is known: what a headless Gram's agents
+ * list and hold is then asked of it alone, rather than of whichever machine new work would go on.
+ */
+export const WorkMachine = Context.Reference<HostId | undefined>("@gram/server/WorkMachine", {
+  defaultValue: () => undefined,
+});
+
+/** Runs `work` as decided for `hostId`, when that names a joined machine. */
+export const forMachine =
+  (hostId: HostId | undefined) =>
+  <A, E, R>(work: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    hostId === undefined || hostId === LOCAL_HOST_ID
+      ? work
+      : Effect.provideService(work, WorkMachine, hostId);
+
+const onlyMachine = (
+  machines: ReadonlyArray<PlaceableMachine>,
+  machine: HostId | undefined,
+): ReadonlyArray<PlaceableMachine> =>
+  machine === undefined
+    ? machines
+    : machines
+        .filter((each) => each.id === machine)
+        .map((each) => ({ ...each, owner: undefined, onDemand: undefined }));
+
 /** Placement over the machines joined now; with no way for a machine to join, there is none. */
 export const headlessPlacement = (
   remote:
@@ -324,8 +352,9 @@ export const headlessAgentHosts = (
   };
   const listModels = (agent: MachineAgent) =>
     Effect.gen(function* () {
-      const person = yield* callerPerson;
-      const machines = remote?.list() ?? [];
+      const machine = yield* WorkMachine;
+      const person = machine === undefined ? yield* callerPerson : undefined;
+      const machines = onlyMachine(remote?.list() ?? [], machine);
       let listed = modelsFor(machines, person, onDemand, remembered[agent], agent);
       const asking = "error" in listed ? unlisted(machines, person, onDemand, agent) : undefined;
       if (asking !== undefined && remote?.checkSignIn !== undefined) {
@@ -334,15 +363,23 @@ export const headlessAgentHosts = (
           Effect.timeoutOption(statusWaitMs),
           Effect.ignore,
         );
-        listed = modelsFor(remote.list(), person, onDemand, remembered[agent], agent);
+        listed = modelsFor(
+          onlyMachine(remote.list(), machine),
+          person,
+          onDemand,
+          remembered[agent],
+          agent,
+        );
       } else if ("error" in listed) remote?.list(undefined, SIGN_IN_FRESH_MS);
       return "error" in listed
         ? yield* Effect.fail(unavailable(agent, listed.error))
         : listed.models;
     });
   const placedCodex = Effect.gen(function* () {
-    const machines = remote?.list() ?? [];
-    const picked = machineFor(machines, yield* callerPerson, onDemand);
+    const machine = yield* WorkMachine;
+    const machines = onlyMachine(remote?.list() ?? [], machine);
+    const person = machine === undefined ? yield* callerPerson : undefined;
+    const picked = machineFor(machines, person, onDemand);
     return "error" in picked ? undefined : machines.find((each) => each.id === picked.id)?.codex;
   });
   const claude: AgentHost = {

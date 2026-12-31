@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { repoFromPrUrl } from "./git.ts";
 import { MessageId, ThreadId } from "./ids.ts";
 
 /**
@@ -41,8 +42,8 @@ export type WaitKind = typeof WaitKind.Type;
 export const WaitSource = Schema.Literals(["agent", "helper", "user"]);
 export type WaitSource = typeof WaitSource.Type;
 
-/** Who resolved an item. Stored. */
-export const WaitResolver = Schema.Literals(["agent", "user", "helper"]);
+/** Who resolved an item: `gram` where its pull request was merged or closed (`waitPrOf`). Stored. */
+export const WaitResolver = Schema.Literals(["agent", "user", "helper", "gram"]);
 export type WaitResolver = typeof WaitResolver.Type;
 
 /**
@@ -94,6 +95,13 @@ export const WaitItem = Schema.Struct({
   copy: Schema.optionalKey(Schema.String),
   /** An http(s) link Open opens. */
   link: Schema.optionalKey(Schema.String),
+  /** Its `link` is a pull request, but it goes on waiting once that is merged or closed. */
+  keepAfterMerge: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * What Gram last saw of the pull request it links to (`waitPrOf`): only one seen `open` while the
+   * item waited ends it. `ended` was over before the item, or the item was opened again after it.
+   */
+  prSeen: Schema.optionalKey(Schema.Literals(["open", "ended"])),
   source: WaitSource,
   /** Epoch ms. */
   createdAt: Schema.Number,
@@ -194,6 +202,24 @@ export const waitsFor = <Item extends Pick<WaitItem, "person">>(
 /** Whether `item` still waits on the user. */
 export const waitIsOpen = (item: Pick<WaitItem, "resolvedAt">): boolean =>
   item.resolvedAt === undefined;
+
+/**
+ * The pull request `item` waits on, so that it ends with it: what an agent asked the user to review
+ * or do, linked to one on github.com, unless it is to outlive the merge (`keepAfterMerge`).
+ */
+export const waitPrOf = (item: {
+  readonly kind: WaitKind;
+  readonly link?: string | undefined;
+  readonly keepAfterMerge?: boolean | undefined;
+  readonly source?: WaitSource | undefined;
+}): { readonly repo: string; readonly number: number } | undefined => {
+  if (item.kind !== "review" && item.kind !== "action") return undefined;
+  if (item.keepAfterMerge === true || (item.source ?? "agent") !== "agent") return undefined;
+  const link = item.link?.trim() ?? "";
+  const number = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/(\d+)(?:[/?#]|$)/iu.exec(link)?.[1];
+  const repo = repoFromPrUrl(link);
+  return number === undefined || repo === undefined ? undefined : { repo, number: Number(number) };
+};
 
 /** How `item` ended, or `undefined` while it waits. */
 export const waitEndingOf = (
@@ -394,7 +420,10 @@ export const waitNoteText = (
   const fresh = new Set(news.map((item) => item.id));
   const resolved = news.filter((item) => !waitIsOpen(item));
   const byOrchestrator = resolved.filter((item) => item.resolverThread !== undefined);
-  const byUser = resolved.filter((item) => item.resolverThread === undefined);
+  const withPr = resolved.filter((item) => item.resolvedBy === "gram");
+  const byUser = resolved.filter(
+    (item) => item.resolverThread === undefined && item.resolvedBy !== "gram",
+  );
   const done = byUser.filter((item) => waitEndingOf(item) === "done");
   const inferred = done.filter((item) => item.resolvedBy === "helper");
   const marked = done.filter((item) => item.resolvedBy !== "helper");
@@ -418,6 +447,9 @@ export const waitNoteText = (
     inferred.length === 0
       ? undefined
       : `Gram took the user’s message as marking done: ${named(inferred)}.`,
+    withPr.length === 0
+      ? undefined
+      : `Gram took off the user's list, with the pull request it linked to: ${namedWhy(withPr)}.`,
     ...told(dismissed, "dismissed, without doing it, as no longer needed", namedWhy),
     withdrawn.length === 0
       ? undefined

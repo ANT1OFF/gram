@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ServerConfig } from "../config.ts";
 import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import { type WorkerHost, WorkerHosts, type WorkerHostsShape } from "../host/worker-host.ts";
-import { TEST_CONFIG } from "../runtime/test-harness.ts";
+import { TEST_CONFIG } from "../runtime/test-config.ts";
 import { type HostShared, sharedOnHost } from "./host-shared.ts";
 import { makeSharedFolders, SharedFolders, type SharedNotice } from "./shared-folders.ts";
 

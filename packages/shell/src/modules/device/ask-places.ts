@@ -51,9 +51,14 @@ export interface AskPlaces {
   readonly place: (requestId: string, place: unknown) => Promise<number | undefined>;
   /** Moves the focus into the ask in sight, for the person's own shortcut. Whether there was one. */
   readonly focus: () => boolean;
-  /** Draws the oldest request in a window of the app's own, wherever its page is. */
+  /**
+   * Draws the oldest request in a window of the app's own, wherever its page is. While the app
+   * quits it does nothing, and the request waits on.
+   */
   readonly openApart: () => void;
   readonly waiting: () => number;
+  /** A quit was called off, so `openApart` has a window again. */
+  readonly stayed: () => void;
   readonly close: () => void;
 }
 
@@ -323,7 +328,7 @@ export const makeAskPlaces = (options: AskPlacesOptions): AskPlaces => {
     },
     openApart: () => {
       const item = apartOf ?? [...items.values()].find(({ ask }) => ask !== undefined);
-      if (item?.ask === undefined) return;
+      if (item?.ask === undefined || !apart.opens()) return;
       item.apart = true;
       apartOf = item;
       undraw(item);
@@ -338,6 +343,7 @@ export const makeAskPlaces = (options: AskPlacesOptions): AskPlaces => {
         .catch(() => item.queue.gone(show));
     },
     waiting: () => items.size,
+    stayed: apart.stayed,
     close: () => {
       for (const item of items.values()) item.queue.close();
       apart.hide();

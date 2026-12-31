@@ -306,80 +306,6 @@ test("a shared mock is a compact card that opens beside the chat, and Pick sends
   await expect(page.getByText('Go with the "Guided" direction').first()).toBeVisible();
 });
 
-test("the agent's private screen streams beside the chat, folds to a chip, comes back and stops", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/t/t-flaky");
-  await expect(page.getByTestId("app-shell")).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+Alt+6");
-  await page.getByTestId("companion-avatar").click();
-  await expect(page.getByTestId("companion-side")).toHaveCount(0);
-
-  await page.evaluate(() =>
-    window.gramMock!.simulateComputerScreen({
-      threadId: "t-flaky" as never,
-      action: "Clicked at 300, 200",
-    }),
-  );
-  const side = page.getByTestId("companion-side");
-  const chip = page.getByTestId("companion-side-chip");
-  await expect(chip).toHaveAccessibleName("Watch screen · live");
-  await expect(side).toHaveCount(0);
-  await expect(page.locator("html")).toHaveAttribute("data-companion-sharing", "");
-  await chip.press("Enter");
-  await expect(side).toHaveAttribute("data-tab", "screen");
-  await expect(side.getByTestId("companion-side-frame")).toHaveAttribute(
-    "src",
-    /^data:image\/jpeg/,
-  );
-  await expect(side.getByTestId("companion-side-status")).toContainText("Clicked at 300, 200");
-  await expect(page.getByTestId("companion-bubble")).toBeVisible();
-
-  await side.getByRole("button", { name: "Minimise" }).click();
-  await expect(side).toHaveCount(0);
-  await expect(chip).toHaveAccessibleName("Watch screen · live");
-  await chip.click();
-  await expect(side).toBeVisible();
-  await expect(side.getByTestId("companion-side-frame")).toHaveAttribute(
-    "src",
-    /^data:image\/jpeg/,
-  );
-
-  await side.getByRole("button", { name: "Stop" }).click();
-  await expect(side).toHaveCount(0);
-  expect(await page.evaluate(() => window.gramMock!.computerScreenStops.count)).toBe(1);
-  await page.evaluate(() =>
-    window.gramMock!.simulateComputerScreen({ threadId: "t-deps" as never }),
-  );
-  await expect(chip).toBeVisible();
-  await expect(side).toHaveCount(0);
-  await page
-    .getByTestId("companion-bubble")
-    .getByRole("button", { name: "Stop", exact: true })
-    .press("Enter");
-  await expect(chip).toHaveCount(0);
-  await expect(page.locator("html")).not.toHaveAttribute("data-companion-sharing");
-  expect(await page.evaluate(() => window.gramMock!.computerScreenStops.count)).toBe(2);
-});
-
-test("the main window says a private screen is live and can stop it, with the companion closed", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/t/t-flaky");
-  await expect(page.getByTestId("app-shell")).toBeVisible();
-  const chip = page.getByTestId("private-screen-chip");
-  await expect(chip).toHaveCount(0);
-  await page.evaluate(() =>
-    window.gramMock!.simulateComputerScreen({ threadId: "t-flaky" as never, action: "Typed" }),
-  );
-  await expect(chip).toContainText("Private screen live");
-  await chip.getByRole("button", { name: "Stop" }).click();
-  await expect(chip).toHaveCount(0);
-  expect(await page.evaluate(() => window.gramMock!.computerScreenStops.count)).toBe(1);
-});
-
 const openTools = async (bubble: Locator) => {
   const more = bubble.getByTestId("companion-more");
   if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
@@ -514,22 +440,6 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await expect(page.getByTestId("companion-activity")).toHaveCount(0);
   await expect(showActivity).toHaveCount(1);
 
-  // A live screen keeps Watch and Stop. Its Activity tab takes over the unread mark.
-  await page.evaluate(() =>
-    window.gramMock!.simulateComputerScreen({ threadId: "t-flaky" as never, action: "Typed" }),
-  );
-  await expect(chip).toHaveAccessibleName("Watch screen · live");
-  await expect(showActivity).toHaveCount(1);
-  await chip.click();
-  await expect(side).toHaveAttribute("data-tab", "screen");
-  await expect(showActivity).toHaveCount(0);
-  const tab = side.getByRole("tab", { name: /Activity/ });
-  await expect(tab).toHaveAccessibleName(/New activity/);
-  await tab.click();
-  await expect(tab).toHaveAccessibleName("Activity");
-  await side.getByRole("button", { name: "Stop" }).click();
-  await side.getByRole("button", { name: "Minimise" }).click();
-  await openTools(bubble);
   await activity.click();
   await expect(side).toHaveAttribute("data-tab", "activity");
   await expect(chip).toHaveCount(0);

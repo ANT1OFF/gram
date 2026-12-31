@@ -7,10 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqlClient } from "../platform/unstable.ts";
 import { sqliteProbe } from "../perf/sqlite-probe.ts";
+import { clonedTestStore } from "./test-database.ts";
 import { findUserMessages, ThreadStore } from "./thread-store.ts";
 
 const withStore = <A, E>(effect: Effect.Effect<A, E, ThreadStore | SqlClient.SqlClient>) =>
-  effect.pipe(Effect.provide(ThreadStore.layerSqlite(":memory:").pipe(Layer.orDie)));
+  effect.pipe(Effect.provide(clonedTestStore.pipe(Layer.orDie)));
 
 const addThread = (id: string, title: string) =>
   Effect.gen(function* () {
@@ -69,10 +70,15 @@ describe("messagesSince", () => {
             `EXPLAIN QUERY PLAN ${body!.sql}`,
             body!.bindings,
           );
-          expect(plan.map((row) => row.detail)).toEqual([
+          // The parts of a message still being written are read only for such a message.
+          const reads = plan
+            .map((row) => row.detail)
+            .filter((detail) => /^(?:SEARCH|SCAN) /.test(detail) && !detail.includes("_progress "));
+          expect(reads).toEqual([
+            "SEARCH m USING INTEGER PRIMARY KEY (rowid=?)",
             "SEARCH messages USING INDEX messages_thread_rev (thread_id=? AND rev>?)",
-            "USE TEMP B-TREE FOR ORDER BY",
           ]);
+          expect(plan.map((row) => row.detail).at(-1)).toBe("USE TEMP B-TREE FOR ORDER BY");
           expect((yield* store.messagesSince(id, 990, 10, "m-998"))?.map((m) => m.id)).toEqual([
             "m-998",
             "m-999",
@@ -465,6 +471,36 @@ describe("ledgerReads", () => {
               completedReason: yield* store.getCompletedReason(id),
               plan: yield* store.getPlan(id),
             });
+        }),
+      ),
+    ),
+  );
+});
+
+describe("closeOpenTurns", () => {
+  it.effect("finds the open turns without reading the closed ones", () =>
+    withStore(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const sql = yield* SqlClient.SqlClient;
+          const id = yield* addThread("busy", "many turns");
+          yield* sql`WITH RECURSIVE n(x) AS (
+            SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 1000
+          ) INSERT INTO turns (id, thread_id, started_at, ended_at, reason)
+            SELECT 't-' || x, ${id}, x, CASE WHEN x < 1000 THEN x + 1 END, 'completed' FROM n`;
+          const probe = yield* Effect.acquireRelease(Effect.sync(sqliteProbe), (p) =>
+            Effect.sync(p.restore),
+          );
+          probe.start();
+          expect((yield* store.closeOpenTurns(2000)).map((turn) => turn.id)).toEqual(["t-1000"]);
+          const call = probe.stop().calls.find((each) => each.sql.includes("UPDATE turns"));
+          expect(call).toBeDefined();
+          const plan = yield* sql.unsafe<{ detail: string }>(
+            `EXPLAIN QUERY PLAN ${call!.sql}`,
+            call!.bindings,
+          );
+          expect(plan.map((row) => row.detail)).toContain("SCAN turns USING INDEX turns_open");
         }),
       ),
     ),

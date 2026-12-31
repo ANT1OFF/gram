@@ -6,9 +6,7 @@ import { defineAppTool } from "../app-tools/definition.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { redactText } from "../logging/redact.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
-import { captureReadWorker, withReadWorker } from "../persistence/read-worker.ts";
-import { SqlClient } from "../platform/unstable.ts";
-import { searchWorkspaceTranscripts } from "../search/search.ts";
+import { ServerRecords } from "../persistence/server-records.ts";
 import { refusal } from "./rules.ts";
 import { Orchestration } from "./service.ts";
 
@@ -29,8 +27,7 @@ export const TranscriptSearchAppToolsLive = Layer.effectDiscard(
     const registry = yield* AppToolRegistry;
     const orchestration = yield* Orchestration;
     const store = yield* ThreadStore;
-    const sql = yield* SqlClient.SqlClient;
-    const reads = withReadWorker(yield* captureReadWorker);
+    const { search } = yield* ServerRecords;
 
     const scopeOf = (caller: ThreadId) =>
       Effect.gen(function* () {
@@ -76,14 +73,14 @@ export const TranscriptSearchAppToolsLive = Layer.effectDiscard(
               message: refusal("no_authority", NO_WORKSPACE),
             });
           const limit = Math.min(Math.max(input.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
-          const result = yield* searchWorkspaceTranscripts({
+          const result = yield* search.transcripts({
             query: input.query,
             workspaceId: scope,
             threadId: input.threadId === undefined ? undefined : ThreadId.make(input.threadId),
             workersOnly: input.workersOnly === true,
             withText: input.withText === true,
             limit,
-          }).pipe(Effect.provideService(SqlClient.SqlClient, sql), reads);
+          });
           return {
             hits: result.hits.map((hit) => ({
               threadId: hit.threadId,

@@ -1,4 +1,4 @@
-import type { AgentKind, UserInput } from "@gram/contracts";
+import { type AgentKind, runsWithoutCommands, type UserInput } from "@gram/contracts";
 import {
   type HostFeature,
   type HostHello,
@@ -21,6 +21,23 @@ export const HOST_DREAMS_MISSING =
 export const HOST_SIDE_CHATS_MISSING =
   "Its gram-host is older than this Gram and doesn't run side chats. Update Gram there (Settings → Machines), then try again.";
 
+/** Why a session that runs no commands isn't opened on a host that doesn't name `no-command-sessions`. */
+export const HOST_NO_COMMANDS_MISSING =
+  "Its gram-host is older than this Gram and can't keep a session from running commands. Update Gram there (Settings → Machines), then try again.";
+
+/** Why a session that may run commands isn't opened on a host that names `runs-no-commands`. */
+export const HOST_RUNS_NO_COMMANDS =
+  "This machine runs no commands (GRAM_HOST_COMMANDS=none): it takes only threads whose profile says they run none. Pick another machine.";
+
+/**
+ * Whether a host that runs no commands may open `request`: one held to none, or a side chat of
+ * Claude Code's, which only reads.
+ */
+export const holdsNoCommands = (request: HostSessionOpen): boolean =>
+  request.dreamFilesOnly !== true &&
+  runsWithoutCommands(request.agent) &&
+  (request.commands === "none" || (request.readOnly === true && request.agent === "claude"));
+
 /** Why a Codex session isn't opened on a host that doesn't name `agent-codex`. */
 export const HOST_CODEX_MISSING =
   "Its gram-host is older than this Gram and doesn't run Codex sessions. Update Gram there (Settings → Machines), then try again.";
@@ -37,9 +54,9 @@ export const HOST_GROK_MISSING =
 export const HOST_ANTIGRAVITY_MISSING =
   "Its gram-host doesn't run Antigravity sessions: it is older than this Gram, or has no Antigravity CLI. Update Gram there (Settings → Machines), then try again.";
 
-/** Why a GitHub Copilot session isn't opened on a joined machine: no `gram-host` names `agent-copilot` yet. */
-export const HOST_COPILOT_MISSING =
-  "GitHub Copilot runs only in Gram on your own computer for now: joined machines don't run it yet. Start the thread on your own computer, or pick another agent.";
+/** Why no GitHub Copilot session is opened anywhere: threads made when Gram ran it are still read. */
+export const COPILOT_REMOVED =
+  "Gram no longer runs GitHub Copilot. This conversation stays readable: move it to another agent to go on.";
 
 const AGENT_FEATURES: Partial<Record<AgentKind, HostFeature>> = {
   opencode: "agent-opencode",
@@ -100,7 +117,8 @@ export const withoutAgents = (input: UserInput, agent: AgentKind): UserInput => 
 
 /**
  * Why `request` isn't opened on the host that said `hello`, whoever routed it there: it can't hold
- * the browser off, or doesn't run the agent or a memory update. `undefined` when it can open it.
+ * the browser off, can't hold it to no commands, runs none itself, or doesn't run the agent or a
+ * memory update. `undefined` when it can open it.
  */
 export const openRefusal = (
   hello: Pick<HostHello, "capabilities" | "features">,
@@ -115,8 +133,7 @@ export const openRefusal = (
   if (request.agent === "grok" && !hostServes(hello, "agent-grok")) return HOST_GROK_MISSING;
   if (request.agent === "antigravity" && !hostServes(hello, "agent-antigravity"))
     return HOST_ANTIGRAVITY_MISSING;
-  if (request.agent === "copilot" && !hostServes(hello, "agent-copilot"))
-    return HOST_COPILOT_MISSING;
+  if (request.agent === "copilot") return COPILOT_REMOVED;
   if (
     (request.dreamFilesOnly === true || request.audience === "dream") &&
     !hostServes(hello, "dream-sessions")
@@ -124,6 +141,10 @@ export const openRefusal = (
     return HOST_DREAMS_MISSING;
   if (request.readOnly === true && !hostServes(hello, "read-only-sessions"))
     return HOST_SIDE_CHATS_MISSING;
+  if (request.commands === "none" && !hostServes(hello, "no-command-sessions"))
+    return HOST_NO_COMMANDS_MISSING;
+  if (hostServes(hello, "runs-no-commands") && !holdsNoCommands(request))
+    return HOST_RUNS_NO_COMMANDS;
   return undefined;
 };
 

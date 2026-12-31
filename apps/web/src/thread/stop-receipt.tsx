@@ -12,13 +12,18 @@ import { stopOf, type StopReceipt } from "./attempt-model";
 import { inTurn } from "./orchestration-model";
 import { useStopStore } from "./stop-store";
 
-/** "Stopped by you · 14:05", or "Stopped · 14:05" for a stop the user didn't make from here. */
+/**
+ * "Stopped by you at 14:05", or "Stopped at 14:05" for a stop the user didn't make from here. The
+ * word tells a time of day from how long it ran, which "03:13" alone reads as.
+ */
 export const stopLabel = (
   receipt: StopReceipt,
   now = Date.now(),
   intl: { readonly timeZone?: string } = {},
-): string =>
-  `${receipt.byYou ? "Stopped by you" : "Stopped"} · ${formatStamp(receipt.at, now, intl)}`;
+): string => {
+  const stamp = formatStamp(receipt.at, now, intl);
+  return `${receipt.byYou ? "Stopped by you" : "Stopped"}${/^\d{1,2}[:.]\d\d/.test(stamp) ? " at" : " ·"} ${stamp}`;
+};
 
 const CONTINUE = "Continue";
 

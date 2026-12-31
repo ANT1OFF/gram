@@ -1,10 +1,4 @@
-import {
-  PAUSE_STOP_TEXT,
-  stopNote,
-  type AgentSession,
-  type AppToolRegistryPort,
-  type CutOffBy,
-} from "@gram/agents";
+import { PAUSE_STOP_TEXT, type AgentSession, type AppToolRegistryPort } from "@gram/agents";
 import {
   type RequestId,
   type QueueItemId,
@@ -19,8 +13,6 @@ import {
   LOCAL_HOST_ID,
   type ThreadNotFound,
   type ThreadSummary,
-  type ThreadStatus,
-  type Checkout,
   type WorktreeDirty,
   sessionHostOf,
   listedRow,
@@ -28,7 +20,6 @@ import {
 } from "@gram/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -36,7 +27,7 @@ import * as Duration from "effect/Duration";
 import { gramSays } from "./user-input.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import type * as Fiber from "effect/Fiber";
+import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
@@ -66,14 +57,16 @@ import { RemoteHosts } from "../host/remote-hosts.ts";
 import { connectorsAsked } from "../host/session-connectors.ts";
 import { worktreeHooksOn } from "../host/worktree-hooks.ts";
 import { makeWorktreeActivations, makeWarmWorktreeWake } from "./worktree-activations.ts";
+import { makeClaimStop } from "./claim-stop.ts";
 import { makeIdleDelivery } from "./idle-delivery.ts";
 import { makeAccountScopes } from "./account-scopes.ts";
 import { ephemeralAccountScope } from "../usage/account-scope.ts";
 import { ownedRuntimes } from "./owned-runtimes.ts";
-import { asRecorded, fromStored, mayReachThread, type StoredActor } from "../host/ownership.ts";
+import { asRecorded, fromStored, type StoredActor } from "../host/ownership.ts";
+import { mayWriteIn } from "../host/workspace-owner.ts";
 import { type CheckoutService, TurnHooks } from "./hooks.ts";
 import { turnsHere } from "./turns-here.ts";
-import { accountOf, type EarlyReleases, type ReleaseWave } from "./limit-wait.ts";
+import { BACKUP_TEXT, accountOf, type EarlyReleases, type ReleaseWave } from "./limit-wait.ts";
 import { makeRateLimitGate } from "./rate-limits.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { RETRIES_EXHAUSTED, restsOnModelUntil, withoutModelError } from "./thread-error.ts";
@@ -89,8 +82,12 @@ import type { RuntimeObserver } from "./runtime-observer.ts";
 import { makeSessionPolicy } from "./session-policy.ts";
 import type { ResumeHold, QueueHold, TurnHold } from "./turn-holds.ts";
 import { makeSessionRestarts, makeRestartMethods } from "./session-restarts.ts";
+import { makeRelocate } from "./relocate.ts";
+import { makeKeptCards } from "./kept-cards.ts";
 import { KeptSessions } from "./kept-sessions.ts";
-import { makeResumePlans, makeHistoryMethods } from "./history-plans.ts";
+import { bringAttachments, ObjectStore } from "../embedding/object-store.ts";
+import { makePastMethods } from "./thread-points.ts";
+import { makeResumePlans } from "./history-plans.ts";
 import {
   type ServerApprovalRequest,
   makeServerApprovals,
@@ -106,16 +103,20 @@ import {
   makeTurnId,
   locked,
   evictable,
+  onlyWaits,
   failedAtRest,
   NOTHING_RUNNING,
   guarded,
   replyOf,
   type GetRuntime,
-  BACKGROUND_WORK,
 } from "./runtime-state.ts";
 import { makeFeedWriter, makeFeedMethods, unsettledIn } from "./feed-writer.ts";
 import { makeWorkingThreads } from "./working-threads.ts";
-import { makeLimitResume, makeLimitMethods } from "./limit-resume.ts";
+import { makeStartFreshOn } from "./fresh-on.ts";
+import { makeLimitMethods } from "./limit-methods.ts";
+import { retoldContextOf } from "./recent-turns.ts";
+import { onBackup } from "./backup-model.ts";
+import { LIMIT_RESUME_KEY, makeLimitResume } from "./limit-resume.ts";
 import { makeTurnLifecycle } from "./turn-lifecycle.ts";
 import { makeMessageQueue, makeQueueMethods, sentSince } from "./message-queue.ts";
 import { unreadInputOf } from "./unread-input.ts";
@@ -129,14 +130,13 @@ import { EventSink } from "../embedding/event-sink.ts";
 import { makeHookedRequests } from "../embedding/hooked-requests.ts";
 import { makeSessionSwitch, makeSwitchMethods } from "./session-switch.ts";
 import { AGENT_NAMES } from "./agent-names.ts";
-import { checkFreshTarget, checkProfileModel, makeAgentSwitch } from "./agent-switch.ts";
+import { makeAgentSwitch } from "./agent-switch.ts";
+import { checkProfileModel } from "./profile-checks.ts";
 import { confirmSelection, selectableModels } from "./model-efforts.ts";
 import { makeSessions } from "./session-lifecycle.ts";
 import type { InputUndelivered } from "./undelivered.ts";
 
-const RELOCATABLE: ReadonlySet<ThreadStatus> = new Set(["cold", "idle", "error", "starting"]);
 const SUMMARY_LOCK_WAIT_MS = 200;
-const MOVED_MEANWHILE = "the thread was placed elsewhere meanwhile";
 
 export {
   type CreateThreadInput,
@@ -254,7 +254,7 @@ const make = Effect.gen(function* () {
   const hookProc = Option.getOrUndefined(yield* Effect.serviceOption(Proc));
   const hookPath = Option.getOrUndefined(yield* Effect.serviceOption(PathProbe));
   const worktreeWakes = yield* FiberMap.make<ThreadId>();
-  const hooks = turnsHere(yield* TurnHooks, store);
+  const hooks = yield* turnsHere(yield* TurnHooks, store, workerHosts);
   const sessions = yield* FiberMap.make<ThreadId>();
   let shuttingDown = false;
   const switchGenerations = new Map<ThreadId, string>();
@@ -292,6 +292,7 @@ const make = Effect.gen(function* () {
   const timers = yield* Timers;
   const decisions = Option.getOrUndefined(yield* Effect.serviceOption(DecisionHook));
   const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
+  const objects = yield* ObjectStore;
   const eventSink = Option.getOrUndefined(yield* Effect.serviceOption(EventSink));
   const hooked = makeHookedRequests();
   const outliving = yield* FiberSet.make();
@@ -348,8 +349,12 @@ const make = Effect.gen(function* () {
   const sharedThroughProxyFor = sharedThroughProxyWith(proxyTokens, httpServer);
 
   const kept = Option.getOrUndefined(yield* Effect.serviceOption(KeptSessions)) ?? KeptSessions.off;
-  const { continuationBudget, cutRecord, outwardTurns } = yield* bootRecordsHere;
-  const { closed: cutOff, told: cutAtBoot } = yield* closeAtBoot(store, cutRecord, kept.survivors);
+  const { continuationBudget, cutRecord, outwardTurns, keptAnswers } = yield* bootRecordsHere;
+  const {
+    closed: cutOff,
+    told: cutAtBoot,
+    keptCards: cardsKept,
+  } = yield* closeAtBoot(store, cutRecord, kept.survivors, config.eventSink !== undefined);
   const detachKept = detachingOutOfSight(kept, outwardTurns);
   const withdrawn = yield* store.deleteQueuedMessages();
   if (withdrawn > 0) {
@@ -373,7 +378,7 @@ const make = Effect.gen(function* () {
           const stored: Array<(typeof listed)[number]> = [];
           for (const item of listed) {
             const may = yield* asRecorded(fromStored(item.actor))(
-              mayReachThread(store.getThread, workerHosts.ownerOf, threadId),
+              mayWriteIn(store, workerHosts.ownerOf, threadId),
             );
             if (may) stored.push(item);
             else
@@ -458,6 +463,15 @@ const make = Effect.gen(function* () {
             activityPublished: undefined,
             activityPublishedAt: 0,
           };
+          if (
+            (thread.agentSessionId === undefined &&
+              (yield* store.lastTurn(threadId)) !== undefined) ||
+            onBackup(thread) ||
+            stored.some(
+              (item) => item.noticeKey === LIMIT_RESUME_KEY && item.input.text === BACKUP_TEXT,
+            )
+          )
+            rt.lostSession = yield* retoldContextOf(store, rt, thread.model.agent);
           runtimes.set(threadId, rt);
           return rt;
         }),
@@ -528,7 +542,10 @@ const make = Effect.gen(function* () {
     closeOpenMessages,
     stampTurnEnd,
     setRetrying: (rt, retrying, detail) => setRetrying(rt, retrying, detail),
-    clearPendingRequests: (rt, reason) => clearPendingRequests(rt, reason),
+    clearPendingRequests: (rt, reason, keep) =>
+      clearPendingRequests(rt, reason, keep ? "heldAndHelpers" : undefined),
+    withdrawKeptCards: (threadId, how) =>
+      how === "withAnswers" ? keptCards.drop(threadId) : keptCards.withdraw(threadId),
     keepLooking: (rt) => keepLooking(rt),
     restoreGate,
     outward: whileRunning(outwardTurns, () => shuttingDown),
@@ -599,6 +616,12 @@ const make = Effect.gen(function* () {
     turnHolds,
     setStatus,
     recordFailure,
+    moveToBackup: (threadId, { why, effort, ...backup }) =>
+      startFreshOn(
+        threadId,
+        { ...backup, ...(effort === undefined ? {} : { variant: effort }) },
+        why,
+      ),
     isShuttingDown: () => shuttingDown,
     syncQueue: (rt) => syncQueue(rt),
     drainQueue: (rt) => drainQueue(rt),
@@ -610,6 +633,7 @@ const make = Effect.gen(function* () {
   const {
     limitedUntil,
     dropWaitForSwitch,
+    forgetWait,
     waitWithAccount,
     startRelease,
     credentialsChanged,
@@ -644,8 +668,13 @@ const make = Effect.gen(function* () {
             observer.onRetrying?.(rt.threadId, false),
           );
           yield* clearPendingRequests(rt, "retry-deadline");
-          const failed = yield* recordFailure(rt, RETRIES_EXHAUSTED, "", turnId);
-          return { failed, replyId: replyOf(rt, turnId), session, turn };
+          const wait = yield* limits.withBackup(rt, RETRIES_EXHAUSTED, "", undefined, turnId);
+          if (wait !== undefined) yield* limits.enterWait(rt, wait);
+          const failed =
+            wait === undefined
+              ? yield* recordFailure(rt, RETRIES_EXHAUSTED, "", turnId)
+              : undefined;
+          return { failed, wait, replyId: replyOf(rt, turnId), session, turn };
         }),
       );
       if (stuck === undefined) return;
@@ -664,7 +693,17 @@ const make = Effect.gen(function* () {
       yield* locked(
         rt,
         Effect.gen(function* () {
-          yield* publishFailure(rt, stuck.failed, turnId, stuck.replyId);
+          const { failed, wait } = stuck;
+          if (wait !== undefined) {
+            const last = yield* store.lastTurn(rt.threadId);
+            if (last?.id === turnId && last.reason === "completed") {
+              yield* dropWaitForSwitch(rt, wait.account);
+              return yield* drainQueue(rt);
+            }
+            return yield* limits.scheduleWait(rt.threadId, wait);
+          }
+          if (failed === undefined) return;
+          yield* publishFailure(rt, failed, turnId, stuck.replyId);
           const settled =
             rt.turn === undefined &&
             rt.session === stuck.session &&
@@ -672,7 +711,7 @@ const make = Effect.gen(function* () {
             (yield* store.lastTurn(rt.threadId))?.id === turnId;
           if (settled) {
             rt.errorAtRest = { session: stuck.session, turnId };
-            yield* setStatus(rt, "error", stuck.failed.text);
+            yield* setStatus(rt, "error", failed.text);
           }
         }),
       );
@@ -727,6 +766,8 @@ const make = Effect.gen(function* () {
     becomeIdle: (rt) => becomeIdle(rt),
     outlive,
     restoreGate,
+    paired: (id) => workerHosts.paired(id),
+    publishUpsert,
   });
   const unusedTurn = (rt: Runtime, turnId: TurnId | undefined) =>
     turnId === undefined
@@ -752,7 +793,7 @@ const make = Effect.gen(function* () {
     perform: (item, _retry, { rt, published }) =>
       Effect.gen(function* () {
         if (rt.session === undefined) return undefined;
-        if (!(yield* mayReachThread(store.getThread, workerHosts.ownerOf, rt.threadId))) {
+        if (!(yield* mayWriteIn(store, workerHosts.ownerOf, rt.threadId))) {
           yield* Effect.logWarning("a queued input not sent: its writer may not reach it").pipe(
             Effect.annotateLogs({ threadId: rt.threadId, itemId: item.id }),
           );
@@ -820,6 +861,7 @@ const make = Effect.gen(function* () {
     decisions,
     hooked,
     serverRaised: (requestId) => serverApprovalOrigins.has(requestId),
+    keptCards: () => keptCards,
     eventSink,
     forkDecision: outlive,
     config,
@@ -834,6 +876,7 @@ const make = Effect.gen(function* () {
     appendChunk,
     appendChunkLocked,
     appendDataPart,
+    flushUnsaved,
     publishUpsert,
     setStatus,
     clearQuiet,
@@ -851,11 +894,12 @@ const make = Effect.gen(function* () {
     turnHeld,
     modelChanged: limits.modelChanged,
     limitWaitOf: limits.limitWaitOf,
+    withBackup: limits.withBackup,
     queueHeld,
     switchHold,
     turnWentThrough: limits.turnWentThrough,
     enterWait: limits.enterWait,
-    scheduleAccount,
+    scheduleWait: limits.scheduleWait,
     setRetrying,
     becomeIdle,
     forkStopInMissing: (rt) => forkStopInMissing(rt),
@@ -881,7 +925,7 @@ const make = Effect.gen(function* () {
         openSession(rt, thread, resumeAt, switchAttempt),
     });
 
-  const { clearPendingRequests, requestApproval, respond } = makeServerApprovals({
+  const { clearPendingRequests, requestApproval, respond, noteAnswer } = makeServerApprovals({
     store,
     hub,
     decisions,
@@ -895,6 +939,7 @@ const make = Effect.gen(function* () {
     drainQueue,
     withSession,
     becomeIdle,
+    keptCards: () => keptCards,
   });
   const worktreeActivations =
     hookProc === undefined
@@ -957,6 +1002,7 @@ const make = Effect.gen(function* () {
     publishUpsert,
     setRetrying,
     clearPendingRequests,
+    holdCards: (threadId) => keptCards.hold(threadId),
     policyFor,
     ...admission,
     setPendingRestart,
@@ -969,12 +1015,14 @@ const make = Effect.gen(function* () {
       shutdownFailed = true;
     },
     sharedFolder: (thread) => sessionFolder(sharedFolders, thread),
-    ...(sharedFolders === undefined
-      ? {}
-      : {
-          namedShared: (thread, text, steer) =>
-            sharedFolders.bringNamed(thread, text, steer ? SHARED_NAMED_STEER_WAIT : undefined),
-        }),
+    bringNamed: (thread, { text, attachments = [] }, steer) =>
+      Effect.gen(function* () {
+        const attached = attachments.map(({ path }) => path);
+        const wait = steer ? SHARED_NAMED_STEER_WAIT : undefined;
+        const bringing = bringAttachments(objects, config.dataDir, thread.id, attached);
+        yield* wait === undefined ? bringing : bringing.pipe(Effect.timeoutOption(wait));
+        yield* sharedFolders?.bringNamed(thread, text, wait) ?? Effect.void;
+      }),
     workerHosts,
     currentAppTools: () => appTools,
     outwardLogFor: outwardTurns.logFor,
@@ -1003,28 +1051,40 @@ const make = Effect.gen(function* () {
     stopSession,
     failPendingDeliveries,
     send,
+    drainQueue,
+    userTyped,
+    dropSave: hooks.drop,
     openSession,
   });
-  const claimStop = (
-    rt: Runtime,
-    turnId?: TurnId,
-    by?: CutOffBy,
-  ): Effect.Effect<StopClaim | undefined> =>
-    Effect.gen(function* () {
-      if (rt.session === undefined) return undefined;
-      if (turnId !== undefined && rt.turn?.id !== turnId) return undefined;
-      if (rt.turn === undefined) return { background: rt.session };
-      if (by !== undefined) rt.stopNote = stopNote(by);
-      yield* clearPendingRequests(rt, "stop-requested");
-      rt.stopAsked = rt.turn.id;
-      rt.stopsPending = (rt.stopsPending ?? 0) + 1;
-      return { session: rt.session, turn: rt.turn };
-    });
+  const claimStop = makeClaimStop({
+    sessions,
+    persistQueue,
+    openTurn,
+    finishTurn,
+    setStatus,
+    clearPendingRequests: (rt, reason) => clearPendingRequests(rt, reason),
+  });
 
   const runStop = (rt: Runtime, target: StopClaim) =>
     Effect.gen(function* () {
       if ("background" in target) {
         yield* target.background.stopBackgroundTasks ?? Effect.void;
+        return;
+      }
+      const settle = locked(
+        rt,
+        Effect.gen(function* () {
+          rt.stopsPending = Math.max(0, (rt.stopsPending ?? 0) - 1);
+          if (stopHeld(rt)) return;
+          if (rt.turn === undefined && rt.session !== undefined && rt.status === "idle")
+            yield* becomeIdle(rt);
+          else if (rt.queue.length > 0 || rt.launch !== undefined) yield* drainQueue(rt);
+          else yield* pumpDeliveries(rt);
+        }),
+      );
+      if ("opening" in target) {
+        const closing = yield* outlive(target.opening.pipe(Effect.ensuring(settle)));
+        yield* Fiber.await(closing).pipe(Effect.timeoutOption(config.interruptWatchdog));
         return;
       }
       const turnId = target.turn.id;
@@ -1041,32 +1101,22 @@ const make = Effect.gen(function* () {
           }),
           Effect.catchTag("InterruptHung", () => recoverOwned(rt, turnId)),
         );
-      }).pipe(
-        Effect.ensuring(
-          locked(
-            rt,
-            Effect.gen(function* () {
-              rt.stopsPending = Math.max(0, (rt.stopsPending ?? 0) - 1);
-              if (stopHeld(rt)) return;
-              if (rt.turn === undefined && rt.session !== undefined && rt.status === "idle")
-                yield* becomeIdle(rt);
-              else if (rt.queue.length > 0 || rt.launch !== undefined) yield* drainQueue(rt);
-              else yield* pumpDeliveries(rt);
-            }),
-          ),
-        ),
-      );
+      }).pipe(Effect.ensuring(settle));
     });
 
-  const interrupt: ThreadRuntimesShape["interrupt"] = (threadId, options) =>
+  const interrupt: ThreadRuntimesShape["interrupt"] = (threadId, options = {}) =>
     Effect.gen(function* () {
       const rt = yield* getRuntime(threadId);
-      const target = yield* locked(rt, claimStop(rt, options?.turnId, options?.by));
-      const by = options?.by;
-      if (target !== undefined && "turn" in target && by?.kind === "user")
-        yield* store.putWakeStop(threadId, target.turn.id);
-      if (options?.endLimitWait === true) yield* cancelLimitWait(threadId);
-      if (target !== undefined) yield* runStop(rt, target);
+      const { turnId, by, endLimitWait } = options;
+      const stop = Effect.gen(function* () {
+        const target = yield* locked(rt, claimStop(rt, options));
+        const stopsTurn = target !== undefined && "turn" in target;
+        if (!stopsTurn && turnId === undefined) yield* keptCards.drop(threadId);
+        if (stopsTurn && by?.kind === "user") yield* store.putWakeStop(threadId, target.turn.id);
+        if (endLimitWait === true) yield* cancelLimitWait(threadId);
+        if (target !== undefined) yield* runStop(rt, target);
+      });
+      yield* Effect.flatten(Fiber.join(yield* outlive(Effect.exit(stop))));
     });
 
   const beginBoundaryStop = (rt: Runtime, session: AgentSession, turn: Turn): Effect.Effect<void> =>
@@ -1334,7 +1384,28 @@ const make = Effect.gen(function* () {
     claimStop,
     runStop,
     paired: (id) => workerHosts.paired(id),
+    publishUpsert,
   });
+
+  const keptCards = makeKeptCards({
+    store,
+    hub,
+    record: keptAnswers,
+    cards: cardsKept,
+    survivors: kept.survivors,
+    getRuntime,
+    noteAnswer,
+    setMode: (rt, mode) =>
+      Effect.gen(function* () {
+        if (rt.session !== undefined) yield* rt.session.setMode(mode).pipe(Effect.ignore);
+        yield* publishUpsert(
+          yield* store.updateThread(rt.threadId, (thread) => ({ ...thread, mode })),
+        );
+      }),
+    requestSystemDelivery: queueMethods.requestSystemDelivery,
+    later: (threadId, work) => dispatch(threadId, "kept card answers", work),
+  });
+  yield* keptCards.withdrawOrphans;
 
   const closeMethods = makeCloseMethods({
     getRuntime,
@@ -1347,9 +1418,13 @@ const make = Effect.gen(function* () {
     pumpDeliveries,
   });
 
-  const historyMethods = makeHistoryMethods({
+  const historyMethods = makePastMethods({
+    objects,
     store,
     hub,
+    hosts,
+    setStatus,
+    create,
     runtimes,
     config,
     getRuntime,
@@ -1358,6 +1433,10 @@ const make = Effect.gen(function* () {
     publishUpsert,
     replaceFeed,
     openSession,
+    notifyObservers,
+    syncQueue,
+    forgetWait,
+    settled: hooks.settled,
   });
 
   const approvalMethods = makeApprovalMethods({
@@ -1365,6 +1444,8 @@ const make = Effect.gen(function* () {
   });
 
   const restartMethods = makeRestartMethods({
+    finishWaitSwitch: limits.finishWaitSwitch,
+    scheduleWait: limits.scheduleWait,
     store,
     hub,
     checkouts,
@@ -1398,19 +1479,36 @@ const make = Effect.gen(function* () {
     modeAfterSwitch,
   });
 
-  const restSession: ThreadRuntimesShape["restSession"] = (threadId) =>
+  const holdsCards = (rt: Runtime) =>
+    onlyWaits(rt) ? keptCards.hold(rt.threadId) : Effect.succeed(false);
+
+  const sendWhatCameMeanwhile = (rt: Runtime) => Effect.andThen(drainQueue(rt), pumpDeliveries(rt));
+
+  const restSession: ThreadRuntimesShape["restSession"] = (threadId, options) =>
     Effect.gen(function* () {
       const rt = runtimes.get(threadId);
       if (rt === undefined) return "none";
       const { lastError } = yield* store.getThread(threadId).pipe(Effect.orDie);
       const refused = restsOnModelUntil(lastError, yield* Clock.currentTimeMillis) !== undefined;
-      const rested = yield* stopSession(rt, "evict", () => {
-        if (rt.agentRunning) return false;
-        if (rt.queue.length === 0)
-          return (evictable(rt) && rt.background.length === 0) || failedAtRest(rt);
-        return refused && failedAtRest(rt) && !sentSince(rt, lastError!.at);
-      });
+      const rested = yield* stopSession(
+        rt,
+        "evict",
+        Effect.sync(() => {
+          if (rt.agentRunning) return false;
+          if (rt.queue.length === 0)
+            return (evictable(rt) && rt.background.length === 0) || failedAtRest(rt);
+          return refused && failedAtRest(rt) && !sentSince(rt, lastError!.at);
+        }),
+      );
       if (rested) return "rested";
+      if (options?.keepingCards === true) {
+        const restsWithCards = stopSession(
+          rt,
+          "awaitAnswer",
+          Effect.suspend(() => holdsCards(rt)),
+        ).pipe(Effect.tap((held) => (held ? locked(rt, sendWhatCameMeanwhile(rt)) : Effect.void)));
+        if (yield* Fiber.join(yield* outlive(restsWithCards))) return "rested";
+      }
       return yield* locked(
         rt,
         Effect.sync(() =>
@@ -1427,8 +1525,13 @@ const make = Effect.gen(function* () {
       const rested = yield* stopSession(
         rt,
         "evict",
-        () =>
-          !rt.agentRunning && evictable(rt) && rt.background.length === 0 && rt.queue.length === 0,
+        Effect.sync(
+          () =>
+            !rt.agentRunning &&
+            evictable(rt) &&
+            rt.background.length === 0 &&
+            rt.queue.length === 0,
+        ),
       );
       return yield* locked(
         rt,
@@ -1446,81 +1549,16 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const relocate: ThreadRuntimesShape["relocate"] = (threadId, plan) =>
-    Effect.gen(function* () {
-      const rt = yield* getRuntime(threadId);
-      const busy = (message: string) => new InvalidState({ message, threadId, status: rt.status });
-      yield* locked(
-        rt,
-        Effect.gen(function* () {
-          if (rt.closing) return yield* busy("the thread is closing");
-          if (rt.reserved) return yield* busy("the thread is being worked on");
-          if (plan.endWork !== true && (rt.turn !== undefined || !RELOCATABLE.has(rt.status)))
-            return yield* busy("the thread is at work");
-          if (plan.endWork !== true && (rt.background.length > 0 || rt.activity.subagentsRunning))
-            return yield* busy(BACKGROUND_WORK);
-          if (rt.status === "ended") return yield* busy("the thread has ended");
-          if (!(yield* sameCheckout(threadId, plan.from))) return yield* busy(MOVED_MEANWHILE);
-          rt.reserved = true;
-        }),
-      );
-      const release = locked(
-        rt,
-        Effect.gen(function* () {
-          rt.reserved = false;
-          yield* pumpDeliveries(rt);
-          yield* drainQueue(rt);
-        }),
-      );
-      return yield* Effect.gen(function* () {
-        yield* stopSession(rt, "evict");
-        if (plan.endWork === true) {
-          yield* locked(
-            rt,
-            rt.turn !== undefined && rt.session === undefined
-              ? finishTurn(rt, "interrupted", "sessionExit")
-              : Effect.void,
-          );
-        }
-        const checkout = yield* plan.prepare;
-        return yield* locked(
-          rt,
-          Effect.gen(function* () {
-            if (
-              rt.session !== undefined ||
-              FiberMap.hasUnsafe(sessions, threadId) ||
-              rt.turn !== undefined ||
-              rt.launch !== undefined
-            )
-              return yield* busy("the thread started work on its old machine meanwhile");
-            if (!(yield* sameCheckout(threadId, plan.from))) return yield* busy(MOVED_MEANWHILE);
-            const thread = yield* store
-              .updateThread(
-                threadId,
-                ({ currentCheckout: _current, awaitingMachine: _awaited, ...t }) => ({
-                  ...(plan.rewrite?.({ ...t, checkout }) ?? t),
-                  checkout,
-                }),
-              )
-              .pipe(Effect.mapError(() => busy("the thread is gone")));
-            rt.modelHostId = undefined;
-            yield* publishUpsert(thread);
-            return thread;
-          }),
-        );
-      }).pipe(Effect.ensuring(release));
-    });
-
-  const sameCheckout = (threadId: ThreadId, from: Checkout) =>
-    store.getThread(threadId).pipe(
-      Effect.map(
-        (thread) =>
-          thread.currentCheckout === undefined &&
-          thread.checkout.path === from.path &&
-          thread.checkout.hostId === from.hostId,
-      ),
-      Effect.orElseSucceed(() => false),
-    );
+  const relocate = makeRelocate({
+    store,
+    sessions,
+    getRuntime,
+    stopSession,
+    finishTurn,
+    pumpDeliveries,
+    drainQueue,
+    publishUpsert,
+  });
 
   const switchSettles = yield* FiberSet.make<void>();
   const agentSwitch = makeAgentSwitch({
@@ -1580,6 +1618,15 @@ const make = Effect.gen(function* () {
   });
   let takenUp = false;
 
+  const startFreshOn = makeStartFreshOn({
+    store,
+    hosts,
+    getRuntime,
+    drainQueue,
+    freshSession: restartMethods.freshSession,
+    emitChunk: feedMethods.emitChunk,
+  });
+
   const sideChats = yield* makeSideChats({
     store,
     hub,
@@ -1604,7 +1651,10 @@ const make = Effect.gen(function* () {
     continuationBudget,
     ...queueMethods,
     holdSteers,
-    sendQueuedAtBoot: agentSwitch.handOverOwed.pipe(Effect.andThen(queueMethods.sendQueuedAtBoot)),
+    sendQueuedAtBoot: agentSwitch.handOverOwed.pipe(
+      Effect.andThen(queueMethods.sendQueuedAtBoot),
+      Effect.andThen(keptCards.tellOwed),
+    ),
     create,
     stopTask,
     send,
@@ -1678,74 +1728,7 @@ const make = Effect.gen(function* () {
         );
       }),
     ...restartMethods,
-    startFreshOn: (threadId, model) =>
-      Effect.gen(function* () {
-        const thread = yield* store.getThread(threadId);
-        const to = AGENT_NAMES[model.agent];
-        if (thread.role === "orchestrator")
-          return yield* new InvalidState({
-            threadId,
-            message: "The orchestrator starts fresh from its own Fresh session or Settings.",
-          });
-        if (
-          thread.model.agent === model.agent &&
-          thread.model.model === model.model &&
-          thread.model.profileId === model.profileId
-        )
-          return yield* new InvalidState({ threadId, message: `This thread already runs on it.` });
-        if (thread.parked)
-          return yield* new InvalidState({
-            threadId,
-            message: "Unarchive this thread before starting it fresh.",
-          });
-        if (thread.sessionSwitch !== undefined)
-          return yield* new InvalidState({
-            threadId,
-            message: "Resolve this thread's switch before starting it fresh.",
-          });
-        const rt = yield* getRuntime(threadId);
-        if (
-          rt.turn !== undefined ||
-          (rt.status !== "idle" && rt.status !== "cold" && rt.status !== "error")
-        )
-          return yield* new InvalidState({
-            threadId,
-            message: "Wait for this turn to finish, or stop it, then start fresh.",
-          });
-        if (rt.background.length > 0 || rt.activity.subagentsRunning)
-          return yield* new InvalidState({
-            threadId,
-            message: `${AGENT_NAMES[thread.model.agent]} still has background work running.`,
-          });
-        yield* checkFreshTarget(store, hosts, model, thread);
-        if (thread.mode === "plan" && model.agent !== thread.model.agent) {
-          const host = yield* hosts
-            .get(model.agent)
-            .pipe(Effect.mapError((e) => new InvalidState({ threadId, message: e.message })));
-          if (!host.capabilities.planMode)
-            return yield* new InvalidState({
-              threadId,
-              message: `${to} can't keep this thread's Plan mode. Finish the plan first.`,
-            });
-        }
-        const previous = yield* restartMethods.freshSession(threadId, model, { carryTurns: true });
-        yield* feedMethods
-          .emitChunk(threadId, {
-            type: "data-handoff",
-            id: randomUUID(),
-            data: {
-              reason: "user",
-              ...(previous === undefined ? {} : { previousAgentSessionId: previous }),
-              agent: model.agent,
-              model: model.model,
-              previousAgent: thread.model.agent,
-              previousModel: thread.model.model,
-              at: yield* Clock.currentTimeMillis,
-            },
-          })
-          .pipe(Effect.ignore);
-        return yield* store.getThread(threadId);
-      }),
+    startFreshOn: (threadId, model) => startFreshOn(threadId, model),
     setMode: (threadId, mode) =>
       Effect.gen(function* () {
         const generation = switchGenerations.get(threadId);
@@ -1825,6 +1808,7 @@ const make = Effect.gen(function* () {
             if (movedAgent !== undefined) return yield* movedAgent;
             const session = rt.session;
             yield* confirmSelection(session, threadId, model);
+            if (model.model !== current.model.model) yield* limits.dropBackup(rt);
             const thread = yield* store.updateThread(threadId, (t) => ({
               ...withoutModelError(t),
               model,
@@ -1943,5 +1927,5 @@ const make = Effect.gen(function* () {
       detachKept();
     }),
   );
-  return ThreadRuntimes.of(ownedRuntimes(service, store.getThread, workerHosts.ownerOf));
+  return ThreadRuntimes.of(ownedRuntimes(service, store, workerHosts.ownerOf));
 });

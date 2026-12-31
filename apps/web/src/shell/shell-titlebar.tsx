@@ -45,7 +45,7 @@ import {
   useTitlebarThread,
 } from "@/shell/titlebar-slot";
 import { SettingsTitle } from "@/shell/settings-title";
-import { EmbedWorkspaceAction, PrivateScreenChip } from "@/shell/titlebar-late";
+import { EmbedWorkspaceAction } from "@/shell/titlebar-late";
 import { EmbedPageTitle, EmbedSwitcher, useEmbedPageTitle } from "@/embed/slots";
 import { TitlebarPath, TitlebarPathViews, usePathBar } from "@/shell/titlebar-path";
 import { TopLeftNav } from "@/shell/top-left-nav";
@@ -324,7 +324,6 @@ export function ShellTitlebar({
         {(!needsYouPill || beforeSetup) && <InboxButton />}
         {!settings && <EmbedWorkspaceAction placement="titlebar" />}
         <LaunchIssuesChip className="[-webkit-app-region:no-drag]" />
-        <PrivateScreenChip className="[-webkit-app-region:no-drag]" />
         {!soloBar && !settings && hostedShown === undefined && (
           <TitlebarPause className="[-webkit-app-region:no-drag]" />
         )}

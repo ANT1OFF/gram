@@ -21,7 +21,7 @@ export const MODE_OPTIONS: readonly PickerOption<PermissionMode>[] = [
   { value: "default", label: "Ask", description: "Asks before each file edit and command." },
   {
     value: "acceptEdits",
-    label: "Accept edits",
+    label: "Allow edits",
     compact: "Edits",
     description: "Edits files without asking. Asks before running a command.",
   },
@@ -37,7 +37,7 @@ export const MODE_OPTIONS: readonly PickerOption<PermissionMode>[] = [
   },
   {
     value: "bypassPermissions",
-    label: "Bypass",
+    label: "Allow all",
     description: "Never asks. Edits files and runs any command, risky ones too.",
   },
 ];

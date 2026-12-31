@@ -77,6 +77,27 @@ describe("a machine's places for profile threads", () => {
     }).pipe(Effect.scoped, Effect.provide(ProcLive)),
   );
 
+  it.live("takes a folder that is there already when told to keep it, and only a folder", () =>
+    Effect.gen(function* () {
+      const { home, clones, places } = yield* machine();
+      const folder = join(clones, HOST_THREADS_DIR, THREAD);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "AGENTS.md"), "mine now\n");
+      const files = [
+        { path: "AGENTS.md", content: "# House rules\n" },
+        { path: "more.md", content: "More.\n" },
+      ];
+      expect(yield* places.make(THREAD, files, { keep: true })).toEqual({ path: folder });
+      expect(readFileSync(join(folder, "AGENTS.md"), "utf8")).toBe("mine now\n");
+      expect(readFileSync(join(folder, "more.md"), "utf8")).toBe("More.\n");
+
+      yield* places.remove(THREAD);
+      symlinkSync(home, folder);
+      yield* places.make(THREAD, files, { keep: true }).pipe(Effect.flip);
+      expect(existsSync(join(home, "more.md"))).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(ProcLive)),
+  );
+
   it.live("checks the id and every path itself, and leaves nothing of a refused start", () =>
     Effect.gen(function* () {
       const { home, clones, places } = yield* machine();

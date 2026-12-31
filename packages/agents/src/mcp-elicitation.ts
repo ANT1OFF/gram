@@ -167,6 +167,22 @@ export const promptSubject = (prompt: McpPrompt): string | undefined => {
   );
 };
 
+/**
+ * What a card for the prompt holds beside its words: who asks, what one yes would send
+ * (`sends`), and the call the server says it is for (`call`).
+ */
+export const promptInput = (prompt: McpPrompt): Readonly<Record<string, unknown>> => {
+  const subject = promptSubject(prompt);
+  const sends = acceptFor(prompt, "once")?.content ?? {};
+  const call = record(record(prompt.meta)?.["tool_params"]);
+  return {
+    server: prompt.serverName,
+    ...(subject === undefined ? {} : { app: subject }),
+    ...(Object.keys(sends).length === 0 ? {} : { sends }),
+    ...(call === undefined ? {} : { call }),
+  };
+};
+
 /** The answer to the prompt: the user's yes for `scope`, or a decline. */
 export const promptAnswer = (
   prompt: McpPrompt,

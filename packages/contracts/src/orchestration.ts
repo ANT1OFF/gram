@@ -1113,6 +1113,11 @@ export const Handoff = /* @__PURE__ */ Schema.Struct({
   noteMode: /* @__PURE__ */ Schema.optionalKey(SwitchNoteMode),
   /** Limit mode's: why the old agent wrote no note, out of usage or its last turn failed. */
   limit: /* @__PURE__ */ Schema.optionalKey(/* @__PURE__ */ Schema.Literals(["usage", "failed"])),
+  /**
+   * A fresh session on the thread's backup, which Gram opened by itself: its provider was out of
+   * usage (`limit`) or couldn't be reached (`outage`).
+   */
+  backup: /* @__PURE__ */ Schema.optionalKey(/* @__PURE__ */ Schema.Literals(["limit", "outage"])),
   /** A switch's handoff note, once written, and who wrote it. */
   note: /* @__PURE__ */ Schema.optionalKey(HandoffNote),
   /** A switch's facts from Gram's own state, exactly as the new session was given them. */

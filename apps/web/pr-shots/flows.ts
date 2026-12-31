@@ -398,7 +398,7 @@ const steps: readonly Shot[] = [
       await page.getByText("I'll start by reading the test").waitFor();
       await page.getByRole("button", { name: "Stop", exact: true }).click();
       await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeHidden();
-      await expect(page.getByTestId("stop-receipt")).toContainText(/Stopped by you · \d\d:\d\d/);
+      await expect(page.getByTestId("stop-receipt")).toContainText(/Stopped by you at \d\d:\d\d/);
     },
   },
   {

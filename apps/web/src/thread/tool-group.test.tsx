@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { AnyToolPart } from "./parts";
-import { ToolGroup, TurnFoldRow } from "./tool-group";
+import { SubagentGroup, ToolGroup, TurnFoldRow } from "./tool-group";
+import { revealCard } from "./transcript";
 
 const tool = (id: string, name: string, input: object, state: AnyToolPart["state"]) =>
   ({ type: `tool-${name}`, toolCallId: id, state, input, output: "" }) as AnyToolPart;
@@ -16,6 +17,91 @@ const card = {
 };
 
 afterEach(cleanup);
+
+const agent = (id: string, description: string, state: AnyToolPart["state"]) =>
+  tool(id, "Agent", { description, prompt: "p" }, state);
+
+describe("SubagentGroup", () => {
+  it("hides them all behind one closed bar, and lists them closed under it", () => {
+    const calls = [
+      agent("a", "Read the docs", "output-available"),
+      agent("b", "Check the tests", "input-available"),
+      agent("c", "Find the caller", "output-error"),
+    ];
+    render(<SubagentGroup calls={calls} {...card} />);
+    const bar = screen.getByRole("button", { name: /3 subagents/ });
+    expect(bar.getAttribute("aria-expanded")).toBe("false");
+    expect(bar.textContent).toContain("1 running");
+    expect(bar.textContent).toContain("1 failed");
+    expect(screen.queryByTestId("tool-card")).toBeNull();
+
+    fireEvent.click(bar);
+    expect(screen.getAllByTestId("tool-card")).toHaveLength(3);
+    const first = screen.getByRole("button", { name: /Read the docs/ });
+    expect(first.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("says what an only one is for, and opens to its open card", () => {
+    render(<SubagentGroup calls={[agent("a", "Read the docs", "output-available")]} {...card} />);
+    const bar = screen.getByRole("button", { name: /1 subagent/ });
+    expect(bar.textContent).toContain("Read the docs");
+    expect(bar.textContent).not.toMatch(/running/i);
+    fireEvent.click(bar);
+    const only = within(screen.getByTestId("tool-card")).getByRole("button");
+    expect(only.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("counts one left in the background for as long as its transcript streams", () => {
+    const launched = {
+      ...agent("a", "Read the docs", "output-available"),
+      output: { status: "async_launched" },
+    } as AnyToolPart;
+    const subagents = new Map([["a", [{ id: "m1", role: "assistant", parts: [] }]]]) as never;
+    const group = (streaming: string[]) => (
+      <SubagentGroup
+        calls={[launched]}
+        {...card}
+        subagents={subagents}
+        streamingIds={new Set(streaming)}
+      />
+    );
+    const { rerender } = render(group(["m1"]));
+    expect(screen.getByRole("button").textContent).toContain("Running");
+    rerender(group([]));
+    expect(screen.getByRole("button").textContent).not.toContain("Running");
+  });
+
+  it("starts open and says it waits, not that it runs, while one needs an approval", () => {
+    render(<SubagentGroup calls={[agent("a", "Read the docs", "approval-requested")]} {...card} />);
+    const bar = screen.getAllByRole("button")[0]!;
+    expect(bar.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(bar);
+    expect(bar.textContent).toContain("Waiting for your approval");
+    expect(bar.textContent).not.toContain("Running");
+  });
+
+  it("opens on the way to a card in it", () => {
+    const calls = [
+      agent("a", "Read the docs", "input-available"),
+      agent("b", "Test", "input-available"),
+    ];
+    const { container } = render(<SubagentGroup calls={calls} {...card} />);
+    const step = () => {
+      let done: boolean | undefined;
+      act(() => {
+        done = revealCard(container, ["b"]);
+      });
+      return done;
+    };
+    expect([step(), step(), step()]).toEqual([false, false, true]);
+    const second = screen.getByRole("button", { name: /Test/ });
+    expect(document.activeElement).toBe(second);
+    expect(second.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: /2 subagents/ }));
+    expect([step(), step()]).toEqual([false, true]);
+  });
+});
 
 describe("ToolGroup", () => {
   it("folds a finished run into its summary and opens to the cards", () => {

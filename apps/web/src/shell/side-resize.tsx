@@ -5,7 +5,6 @@ import {
 } from "react";
 
 import { cn } from "@/lib/utils";
-import type { WidthBounds } from "@/stores/layout";
 
 const KEYBOARD_STEP = 16;
 const WINDOW_SETTLE_MS = 150;
@@ -68,7 +67,7 @@ export function SideResizeHandle({
   side: "left" | "right";
   label: string;
   width: number;
-  bounds: WidthBounds;
+  bounds: { readonly min: number; readonly max: number; readonly default: number };
   onResize: (width: number) => void;
   onActive: (active: boolean) => void;
   /** Replaces the reset; `hint` should say what it does instead. */

@@ -140,6 +140,25 @@ describe.skipIf(!hasGit)("fs RPCs", () => {
           });
           expect(nested.entries.map((e) => e.name)).toEqual(["cookie.ts"]);
 
+          const found = yield* client["fs.search"]({
+            threadId: thread.id,
+            root: extra!,
+            query: "const c",
+          });
+          expect(found.matches.map((e) => e.relativePath)).toEqual(["src/cookie.ts"]);
+          const own = yield* client["fs.search"]({ threadId: thread.id, query: "const c" });
+          expect(own.matches).toEqual([]);
+          const names = yield* client["fs.files"]({ threadId: thread.id, path: extra! });
+          expect(names.entries.map((e) => e.path)).toContain("src/cookie.ts");
+          expect(
+            yield* client["fs.search"]({ threadId: thread.id, root: web, query: "tracked" }).pipe(
+              Effect.flip,
+            ),
+          ).toMatchObject({ _tag: "InvalidState" });
+          expect(
+            yield* client["fs.files"]({ threadId: thread.id, path: web }).pipe(Effect.flip),
+          ).toMatchObject({ _tag: "InvalidState" });
+
           expect(
             yield* client["fs.list"]({ path: web, threadId: thread.id }).pipe(Effect.flip),
           ).toMatchObject({ _tag: "InvalidState" });

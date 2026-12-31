@@ -125,7 +125,7 @@ export const makeSteerNow = ({
           },
         });
         yield* store.addThreadWords(rt.threadId, wordsOfMessage(message));
-        const read = yield* inputForAgent(store, rt.threadId, input);
+        const read = yield* inputForAgent(store, rt.threadId, input, rt.identity?.commands);
         const keeps = item !== undefined || sent.author !== "server";
         const refused = Effect.gen(function* () {
           if (item !== undefined)

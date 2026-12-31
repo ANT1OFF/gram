@@ -2,6 +2,7 @@ import {
   InvalidState,
   cardShown,
   type FeatureCard,
+  type NextItem,
   type WorkspaceState,
   type NotFound,
   type WorkspaceId,
@@ -69,6 +70,8 @@ const workspaceWithFeatureRenamed = (
         }),
   };
 };
+
+const nextLine = (text: string) => redactText(text).replaceAll(/\s+/gu, " ").trim();
 
 /** What features take from the rest of the service. */
 export interface FeaturesDeps {
@@ -554,6 +557,40 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
       };
     });
 
+  const suggestNextAs: OrchestrationShape["suggestNextAs"] = (callerId, given) =>
+    Effect.gen(function* () {
+      const tool = "suggest_next";
+      const { state } = yield* requireAuthority(tool, callerId);
+      const by = yield* wordsOfCaller(store, callerId, state.workspace.orchestratorThreadId);
+      const items = given.map((item): NextItem => {
+        const clashes = nextLine(item.clashes ?? "");
+        const needs = nextLine(item.needs ?? "");
+        return {
+          title: nextLine(item.title),
+          why: nextLine(item.why),
+          size: item.size,
+          ...(clashes === "" ? {} : { clashes }),
+          ...(needs === "" ? {} : { needs }),
+        };
+      });
+      if (items.some((item) => item.title === "" || item.why === ""))
+        return yield* toolError(tool, "Every piece needs a title and a why.");
+      if (new Set(items.map((item) => item.title)).size < items.length)
+        return yield* toolError(tool, "Two pieces have the same title; give each its own.");
+      const at = yield* Clock.currentTimeMillis;
+      yield* store
+        .updateWorkspace(state.workspace.id, ({ next: _, ...current }) =>
+          items.length === 0 ? current : { ...current, next: { items, at } },
+        )
+        .pipe(
+          Effect.provideService(ChangeHolds, by),
+          Effect.mapError((e) => toolError(tool, e.message)),
+        );
+      yield* workspacesChanged;
+      yield* orchestrationChanged(state.workspace.id);
+      return { ready: items.length };
+    });
+
   return {
     noteForNextDigest,
     setStage,
@@ -563,6 +600,7 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
     renameFeature,
     setStageAs,
     setGroupAs,
+    suggestNextAs,
   };
 };
 

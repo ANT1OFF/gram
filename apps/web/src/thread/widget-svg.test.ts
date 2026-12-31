@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { svgDataUrl, themedSvg } from "./widget-svg";
+import { svgDataUrl, themedSvg, widgetSize } from "./widget-svg";
 
 describe("themedSvg", () => {
   it("declares the theme first inside the root, so the drawing's own styles still win", () => {
@@ -59,5 +59,27 @@ describe("svgDataUrl", () => {
     expect(url.startsWith("data:image/svg+xml;charset=utf-8,")).toBe(true);
     expect(decodeURIComponent(url.slice(url.indexOf(",") + 1))).toBe('<svg fill="#fff">é</svg>');
     expect(url).not.toContain("#");
+  });
+});
+
+describe("widgetSize", () => {
+  it("takes the drawing's own size, or its viewBox's when it says none or a share", () => {
+    expect(widgetSize('<svg width="480" height="240px"/>')).toEqual({ width: 480, height: 240 });
+    expect(widgetSize('<svg viewBox="0 0 360 240"/>')).toEqual({ width: 360, height: 240 });
+    expect(widgetSize("<svg viewBox='0,0,400,260' width='100%'/>")).toEqual({
+      width: 400,
+      height: 260,
+    });
+    expect(widgetSize('<svg viewBox="0 0 360 240" stroke-width="2"/>')).toEqual({
+      width: 360,
+      height: 240,
+    });
+    expect(widgetSize("<svg/>")).toEqual({ width: 320, height: 160 });
+  });
+
+  it("enlarges a tiny drawing and keeps a tall one to the height of a transcript's picture", () => {
+    expect(widgetSize('<svg viewBox="0 0 100 60"/>')).toEqual({ width: 320, height: 192 });
+    expect(widgetSize('<svg viewBox="0 0 10 10"/>')).toEqual({ width: 320, height: 320 });
+    expect(widgetSize('<svg width="400" height="768"/>')).toEqual({ width: 200, height: 384 });
   });
 });

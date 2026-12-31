@@ -5,7 +5,6 @@ import {
   aboveHigh,
   AppToolError,
   autonomyOf,
-  briefFooterOf,
   type Checkout,
   effectiveCheckout,
   embeddingOn,
@@ -31,6 +30,7 @@ import { OWNERS_DIFFER, sameOwner } from "../../host/ownership.ts";
 import { samePath } from "@gram/git";
 import * as Clock from "effect/Clock";
 import { briefInput, briefWordsNow } from "../brief-input.ts";
+import { briefFootersOf } from "../user-words.ts";
 import { makeJoinGroup } from "./join-group.ts";
 import * as Effect from "effect/Effect";
 import { heldCheckoutPaths } from "../../runtime/create-in-checkout.ts";
@@ -43,7 +43,7 @@ import type { WorkerAdmitting } from "./worker-admitting.ts";
 import type { RouteOffer } from "../limit-pause.ts";
 import { ASKED_BY_LOOK_BACK, askedByOf } from "../asked-by.ts";
 import { findUserMessages } from "../../persistence/thread-store.ts";
-import { FOOTER, routineText } from "../../persistence/workspace-texts.ts";
+import { FOOTER, routineText, SHARED_FOOTER } from "../../persistence/workspace-texts.ts";
 import { emptyWorkerMemo, withNotes, workerThreadId, type WorkerMemo } from "../outbox.ts";
 import {
   budgetVerdict,
@@ -63,11 +63,10 @@ import {
   worktreesOf,
   workerModel,
   toolError,
-  gateHoldsIn,
-  placedModelsOf,
   type OrchestrationKit,
   underKeysOf,
 } from "./kit.ts";
+import { gateHoldsIn, placedModelsOf } from "./roster.ts";
 import type {
   RoutineAdmission,
   SpawnWorkerInput,
@@ -82,6 +81,7 @@ import { admitMachineAcp, admitMachineCodex, admitMachineOpenCode } from "./mach
 import type { Projects } from "./projects.ts";
 import type { HeldSpawns, HeldSpawnsDeps } from "./held-spawns.ts";
 import { spawnRecheckRefusal } from "./spawn-recheck.ts";
+import { forMachine } from "../../host/headless.ts";
 import { type HomeWorker, readHomeProfile } from "../../thread-profiles/home.ts";
 import { makeOwnFolder } from "../../thread-profiles/own-folder.ts";
 import { makeThreadId } from "../../runtime/runtime-state.ts";
@@ -579,6 +579,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
               : undefined;
           const writers = yield* store.textWriters(state, [
             FOOTER,
+            SHARED_FOOTER,
             ...(input.routine === undefined ? [] : [routineText(input.routine.id)]),
           ]);
           const words =
@@ -828,18 +829,20 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
             chosen.agent,
             settings,
             state.charter,
-            yield* autoHere(chosen.agent, gate, chosen.profileId !== undefined),
+            yield* autoHere(chosen.agent, gate, chosen.profileId !== undefined).pipe(
+              forMachine(hostId),
+            ),
           );
           const verdict = workerModelVerdict({
             model: chosen,
             autonomy: autonomyOf(state.charter),
-            gateReady: yield* nativeGateReady(chosen.agent),
+            gateReady: yield* nativeGateReady(chosen.agent).pipe(forMachine(hostId)),
             hasGatewayProfile:
               chosen.profileId !== undefined &&
               (yield* store.listProfiles).some((profile) => profile.id === chosen.profileId),
             mode,
             gateHoldsInMode: gateHoldsIn(chosen.agent, mode),
-            hooked: state.workspace.fromProfile === true ? false : yield* kit.hookOn,
+            hooked: scratch === undefined && (yield* kit.hookOn),
             connectorsNarrowed: narrowsConnectors(state.charter),
           });
           if (!verdict.ok) return yield* toolError(tool, refusal(verdict.code, verdict.reason));
@@ -1028,7 +1031,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
               const folder = yield* makeOwnFolder(
                 { dataDir: config.dataDir, hosts: workerHosts },
                 id,
-                profileFilesOf(home.profile),
+                profileFilesOf({ ...home.profile, agent: model.agent }),
                 hostId,
               ).pipe(Effect.mapError((e) => toolError(tool, e.message)));
               return yield* runtimes
@@ -1235,10 +1238,11 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
   const briefFooter: OrchestrationShape["briefFooter"] = (callerId) =>
     Effect.gen(function* () {
       const authority = yield* authorityOf(callerId);
-      const footer = authority === undefined ? undefined : briefFooterOf(authority.state.charter);
-      return authority === undefined || footer === undefined
-        ? { writers: [] }
-        : { footer, writers: yield* store.textWriters(authority.state, [FOOTER]) };
+      if (authority === undefined) return { writers: [] };
+      return {
+        ...briefFootersOf(authority.state),
+        writers: yield* store.textWriters(authority.state, [FOOTER, SHARED_FOOTER]),
+      };
     });
 
   return {

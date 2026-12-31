@@ -5,6 +5,7 @@ import { CLOSED_THREADS_LIMIT, type HostId, type Thread, type ThreadId } from "@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { SqlClient } from "../platform/unstable.ts";
+import { clonedTestStore } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { EmbedInbound, type EmbedHandler } from "./inbound.ts";
 import { ThreadWritersInboundLive } from "./thread-writers.ts";
@@ -56,7 +57,7 @@ const asked = <A, E>(test: (ask: Ask) => Effect.Effect<A, E, ThreadStore | SqlCl
       ),
     );
     return yield* test((body) => handlers.get("POST thread-writers")!({ person: "ada", ...body }));
-  }).pipe(Effect.scoped, Effect.provide(ThreadStore.layerSqlite(":memory:").pipe(Layer.orDie)));
+  }).pipe(Effect.scoped, Effect.provide(clonedTestStore.pipe(Layer.orDie)));
 
 describe("whether another person wrote", () => {
   it.effect("in a thread: only somebody signed in who wrote there, or what can't be told", () =>

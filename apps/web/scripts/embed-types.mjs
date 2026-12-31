@@ -57,6 +57,7 @@ export const TYPES = [
   "settings/fields",
   "settings/settings-group",
   "settings/worker-machines-row",
+  "shell/side-resize",
   "shell/titlebar-popover",
   "thread/dialog-shell",
 ];
@@ -131,16 +132,6 @@ export function writeDeclarations(outDir) {
     ].join("\n"),
   );
   writeFileSync(
-    join(outDir, "gram-web-follow.d.ts"),
-    [
-      'import type { FollowTurn } from "./types/embed/contract.js";',
-      "",
-      "/** The turn a thread is on, for a page that shows it without the app. */",
-      "export declare const followTurn: FollowTurn;",
-      "",
-    ].join("\n"),
-  );
-  writeFileSync(
     join(outDir, "gram-web-command-words.d.ts"),
     [
       'import type { CommandIsCut, DescribeCommand, NotAllRead, OwnWords } from "./types/embed/contract.js";',
@@ -180,6 +171,32 @@ export function writeDeclarations(outDir) {
       "export declare const PromptDictation: (props: PromptDictationProps) => ReactElement | null;",
       "/** Settings → Voice, for a page that shows it without the app. */",
       "export declare const VoiceSettings: (props: { readonly voice: ShellVoice }) => ReactElement;",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(outDir, "gram-web-terminal.d.ts"),
+    [
+      'import type { ReactElement } from "react";',
+      'import type { ThreadTerminalProps } from "./types/embed/contract.js";',
+      "",
+      "/** A thread's terminals, for a page that shows them without the app. */",
+      "export declare const ThreadTerminal: (props: ThreadTerminalProps) => ReactElement;",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(outDir, "gram-web-thread-panes.d.ts"),
+    [
+      'import type { ReactElement } from "react";',
+      'import type { ThreadDrawingProps, ThreadFilesProps, ThreadSideChatProps } from "./types/embed/contract.js";',
+      "",
+      "/** A thread's side chat, for a page that shows it without the app. */",
+      "export declare const ThreadSideChat: (props: ThreadSideChatProps) => ReactElement;",
+      "/** The files of a thread's checkouts, for a page that shows them without the app. */",
+      "export declare const ThreadFiles: (props: ThreadFilesProps) => ReactElement;",
+      "/** A drawing an agent made in a thread, in the page's own theme. It makes no connection. */",
+      "export declare const ThreadDrawing: (props: ThreadDrawingProps) => ReactElement;",
       "",
     ].join("\n"),
   );

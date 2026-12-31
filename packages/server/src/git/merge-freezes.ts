@@ -29,9 +29,9 @@ import * as Stream from "effect/Stream";
 import { EventHub, isThreadRemoved } from "../events/event-hub.ts";
 import { folderExists, ghFolderOf } from "../fs/folders.ts";
 import { redactText } from "../logging/redact.ts";
+import { ServerRecords } from "../persistence/server-records.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { SqlClient, type SqlError } from "../platform/unstable.ts";
 import { BranchHeads } from "../wakes/branch-heads.ts";
 import { AutoMerges } from "./auto-merges.ts";
 import { bindingOf } from "./extra-prs.ts";
@@ -136,9 +136,6 @@ const publicOf = (stored: StoredFreeze): MergeFreeze => {
   return cwd === undefined ? stored : freeze;
 };
 
-const run = <A>(effect: Effect.Effect<A, SqlError>) =>
-  effect.pipe(Effect.catch((error) => Effect.die(error)));
-
 const oneLine = (text: string) =>
   Array.from(text, (char) => {
     const code = char.charCodeAt(0);
@@ -162,7 +159,7 @@ const folderOf = (thread: Thread) => ghFolderOf(thread.checkout);
 export const MergeFreezesLive = Layer.effect(
   MergeFreezes,
   Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
+    const { freezes: stored } = yield* ServerRecords;
     const store = yield* ThreadStore;
     const hub = yield* EventHub;
     const heads = yield* BranchHeads;
@@ -179,10 +176,7 @@ export const MergeFreezesLive = Layer.effect(
     const write = (key: string, freeze: StoredFreeze) =>
       Effect.gen(function* () {
         const data = encode(freeze);
-        yield* run(
-          sql`INSERT INTO merge_freezes (key, data) VALUES (${key}, ${data})
-            ON CONFLICT(key) DO UPDATE SET data = excluded.data`,
-        );
+        yield* stored.put(key, data);
         freezes.set(key, freeze);
       });
 
@@ -309,7 +303,7 @@ export const MergeFreezesLive = Layer.effect(
               if (current === undefined) return undefined;
               if (expected !== undefined && current.until !== expected.until) return undefined;
               freezes.delete(key);
-              yield* run(sql`DELETE FROM merge_freezes WHERE key = ${key}`);
+              yield* stored.remove(key);
               return current;
             }),
           );
@@ -338,12 +332,10 @@ export const MergeFreezesLive = Layer.effect(
         }),
       );
 
-    for (const row of yield* run(
-      sql<{ key: string; data: string }>`SELECT key, data FROM merge_freezes`,
-    )) {
+    for (const row of yield* stored.all) {
       const freeze = decode(row.data);
       if (Option.isNone(freeze)) {
-        yield* run(sql`DELETE FROM merge_freezes WHERE key = ${row.key}`);
+        yield* stored.remove(row.key);
         continue;
       }
       freezes.set(row.key, freeze.value);

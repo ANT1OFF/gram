@@ -24,11 +24,12 @@ export const restoreOnMachine = (
   request: {
     readonly thread: Thread;
     readonly fromPr: number | undefined;
+    readonly afresh?: boolean | undefined;
     readonly openCheckouts: ReadonlyArray<string>;
   },
 ) =>
   Effect.gen(function* () {
-    const { thread, fromPr, openCheckouts } = request;
+    const { thread, fromPr, afresh, openCheckouts } = request;
     const checkout = effectiveCheckout(thread);
     if (checkout.kind !== "worktree" || checkout.branch === undefined)
       return yield* new InvalidState({
@@ -40,6 +41,7 @@ export const restoreOnMachine = (
         worktreeDir: checkout.path,
         branch: checkout.branch,
         fromPr,
+        ...(afresh === true ? { afresh } : {}),
         ...(checkout.untrusted === true ? { untrusted: true } : {}),
         openCheckouts,
       })
@@ -53,6 +55,6 @@ export const restoreOnMachine = (
         ),
       );
     if (restored.kind === "restored")
-      yield* machine.madeAgain?.(thread, checkout.path) ?? Effect.void;
+      yield* machine.madeAgain?.(thread, checkout.path, restored.afresh === true) ?? Effect.void;
     return restored;
   });

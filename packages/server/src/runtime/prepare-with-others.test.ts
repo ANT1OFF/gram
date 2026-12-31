@@ -6,7 +6,7 @@ import { prepareWithOthers } from "./create-in-checkout.ts";
 const MACHINE = HostId.make("m-0123456789abcdef01234567");
 
 /** Checkouts as a machine's host makes them, recording what it was asked and what it gave back. */
-const fake = (refuse?: string) => {
+const fake = (refuse?: string, base?: string) => {
   const asked: Array<{ request: CheckoutRequest; root: string }> = [];
   const discarded: Array<string> = [];
   return {
@@ -24,6 +24,7 @@ const fake = (refuse?: string) => {
                   path: `/there${root}/.worktrees/${request.branch}`,
                   branch: request.branch,
                   hostId: MACHINE,
+                  ...(base === undefined ? {} : { base }),
                 }
               : { kind: "main", path: `/there${root}`, hostId: MACHINE };
           return Effect.succeed(checkout);
@@ -49,6 +50,35 @@ describe("prepareWithOthers", () => {
       });
       expect(place.extraCheckouts).toHaveLength(1);
       expect(place.additionalDirectories).toEqual(["/there/repos/web/.worktrees/feat/x"]);
+    }),
+  );
+
+  it.effect("goes on with a branch wherever origin has it, and only from origin's commit", () =>
+    Effect.gen(function* () {
+      const request = {
+        kind: "newWorktree",
+        branch: "fix/x",
+        base: "origin/fix/x",
+        fromOrigin: true,
+      } as const;
+      const { asked, deps } = fake(undefined, "origin/fix/x");
+      yield* prepareWithOthers(deps, request, "/repos/api", ["/repos/web"]);
+      expect(asked[1]?.request).toEqual({
+        kind: "newWorktree",
+        branch: "fix/x",
+        fromOrigin: "ifThere",
+        hostId: MACHINE,
+      });
+      // A machine older than this makes one from another commit, and doesn't name origin's as its base.
+      for (const base of [undefined, "origin/main"]) {
+        const older = fake(undefined, base);
+        const refused = yield* prepareWithOthers(older.deps, request, "/repos/api", [
+          "/repos/web",
+        ]).pipe(Effect.flip);
+        expect(refused.message).toContain("can't go on with fix/x of api");
+        expect(older.asked).toHaveLength(1);
+        expect(older.discarded).toEqual(["/there/repos/api/.worktrees/fix/x"]);
+      }
     }),
   );
 

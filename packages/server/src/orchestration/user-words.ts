@@ -1,8 +1,11 @@
 import {
   AppToolError,
+  briefFooterOf,
   type GramUIMessage,
+  sharedFooterOf,
   type ThreadId,
   type WorkerQuestion,
+  type WorkspaceState,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { fileURLToPath } from "node:url";
@@ -121,13 +124,46 @@ export const withUserAnswers = (text: string, questions: ReadonlyArray<WorkerQue
 export const BRIEF_FOOTER_LINE =
   "This workspace's standing instructions, which the user set in its settings and Gram adds to every worker brief:";
 
+/** The line a shared project's footer starts under, which says it isn't the user's. */
+export const sharedFooterLine = (name: string): string =>
+  `Standing instructions for everyone in the shared project “${name}”, written by its keepers, not by this workspace's user, and added by Gram to every worker brief:`;
+
+/** What Gram adds to every worker brief of a workspace. */
+export interface BriefFooters {
+  /** The user's own, from the charter (`briefFooterOf`). */
+  readonly footer?: string | undefined;
+  /** The keepers' of the shared project the workspace is part of (`sharedFooterOf`). */
+  readonly shared?: { readonly name: string; readonly footer: string } | undefined;
+}
+
+export const briefFootersOf = ({
+  charter,
+  shared,
+}: Pick<WorkspaceState, "charter" | "shared">): BriefFooters => ({
+  footer: briefFooterOf(charter),
+  shared: sharedFooterOf(shared),
+});
+
+const quoted = (text: string): string =>
+  text
+    .split(/\r\n|[\n\r\u2028\u2029]/)
+    .map((line) => `> ${line}`)
+    .join("\n");
+
 /**
- * `brief` with the workspace's worker brief footer after it, under a line saying it is the user's
- * standing instructions for the workspace; `brief` itself without one. The user's own words,
- * when attached, come after this, so everything under their line stays theirs.
+ * `brief` with the footers of its workspace after it, each under a line saying whose standing
+ * instructions it is, the shared project's before the user's; `brief` itself without one. The
+ * keepers' is quoted line by line, so that nothing in it reads as a line of Gram's own. The
+ * user's own words, when attached, come after this, so everything under their line stays theirs.
  */
-export const withBriefFooter = (brief: string, footer: string | undefined): string =>
-  footer === undefined ? brief : [brief, "", "---", BRIEF_FOOTER_LINE, "", footer].join("\n");
+export const withBriefFooters = (brief: string, { footer, shared }: BriefFooters): string =>
+  [
+    brief,
+    ...(shared === undefined
+      ? []
+      : ["", "---", sharedFooterLine(shared.name), "", quoted(shared.footer)]),
+    ...(footer === undefined ? [] : ["", "---", BRIEF_FOOTER_LINE, "", footer]),
+  ].join("\n");
 
 /**
  * `text` with the latest `count` of the user's messages in `caller`'s transcript after it, for

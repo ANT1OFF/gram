@@ -240,7 +240,7 @@ const waitingLines = (waiting: DigestWaiting): ReadonlyArray<string> => {
   }
   if (waiting.resolved !== undefined && waiting.resolved.length > 0) {
     lines.push(
-      `Since your last digest marked done (by the user, or by Gram from their words): ${waiting.resolved.map((title) => `"${inline(title)}"`).join(", ")}.`,
+      `Since your last digest marked done (by the user, or by Gram from their words or a merged pull request): ${waiting.resolved.map((title) => `"${inline(title)}"`).join(", ")}.`,
     );
   }
   if (waiting.dismissed !== undefined && waiting.dismissed.length > 0) {
@@ -249,7 +249,9 @@ const waitingLines = (waiting: DigestWaiting): ReadonlyArray<string> => {
     );
   }
   if (waiting.withdrawn !== undefined && waiting.withdrawn.length > 0) {
-    lines.push(`Since your last digest a worker withdrew: ${endedNames(waiting.withdrawn)}.`);
+    lines.push(
+      `Since your last digest withdrawn, by its worker or with its closed pull request: ${endedNames(waiting.withdrawn)}.`,
+    );
   }
   return lines;
 };

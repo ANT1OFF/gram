@@ -181,7 +181,10 @@ Authorization: Bearer <GRAM_EMBED_TOKEN>
 ```
 
 The answer is `{ "fired": true }`, or `{ "fired": false }` when nothing waits on that key: the wait
-was cancelled or has fired already, and the scheduler drops it. `GET /embed/v1/timers` lists what
+was cancelled or has fired already, and the scheduler drops it. A `limit:<thread>` key may be called
+before its time, by a scheduler that learns that the account's limit was lifted early: the thread
+tries its turn then, in batches when several are called together, and waits for the reset
+again if the agent still refuses it. `GET /embed/v1/timers` lists what
 is waiting now, as `{ "timers": [{ "key", "at", "atMs" }] }`, for a scheduler that wants to check
 its copy.
 
@@ -340,14 +343,16 @@ branch moving, aren't in the list. They are looked at while the server runs, and
 
 ## An object store
 
-With `GRAM_OBJECT_STORE_URL` set, attachments, docs and the files threads produce are kept in the deployment's object store as well as on the server's disk, so they outlive that disk and it can stay small. The data folder stays what the server reads and writes; the store is its mirror.
+With `GRAM_OBJECT_STORE_URL` set, attachments, docs, pages, project scripts, finished checks' output, profiles' files, files sent with a reply, the shared folders and the files threads produce are kept in the deployment's object store as well as on the server's disk, so they outlive that disk and it can stay small. The data folder stays what the server reads and writes; the store is its mirror.
 
-- An attachment is sent as it is uploaded, except a picture the companion took of a window, which is never sent (`docs/SECURITY_MODEL.md`). Every minute the attachments and docs folders are walked, and whatever is new or changed since it was last sent is sent: a doc that was saved, an image a tool call returned, a fork's copies.
+- An attachment is sent as it is uploaded, before the upload answers, and so are a message's files, a reply's and a workspace's profile, except a picture the companion took of a window, which is never sent (`docs/SECURITY_MODEL.md`). Every 10 seconds, and once more as the server stops, these folders are walked, and whatever is new or changed since it was last sent is sent: a doc that was saved, an image a tool call returned, a fork's copies.
 - A file a thread produced in its checkout (a report, a screenshot it wrote) is copied to the store when it is recorded as an output, since a checkout doesn't outlive its thread.
 - A thread on another machine: the file is checked and read on that machine, a part at a time through its host, and copied to the store under the same key, so it outlives the machine. Its path in the key is the path on that machine. This needs a host that names the `file-parts` feature; with an older host the file is neither recorded nor copied, as before.
 - What a thread on another machine changed is kept each time that machine keeps the thread's work: after a turn, every few minutes of a long one, and as the machine is readied to stop. It is one JSON record per thread (`ThreadChanges` in `@gram/contracts`), replaced whole, with each of the thread's folders: its repository, branch, commit and time, and the diff against where the branch left its base, edits that weren't committed among them. Work already in the base is no longer in it, and a checkout with no base at its remote has only the edits that weren't committed. So a deployment can show the changes with the machine and this server both stopped, and `thread.savedDiff` reads it once the server restarted. Whoever may read the thread may read it; Gram checks nothing there.
-- A closed thread's attachments, outputs and changes are deleted from the store with it, and so is anything the deployment keeps under `sessions/<threadId>/`. Nothing else is deleted: a file missing on the disk is never taken as a reason to delete it in the store.
-- A server that starts on a fresh disk lists the docs in the store and brings them back before anything reads them. An attachment is brought back the first time the transcript shows it.
+- What a message to a thread can name is kept beside its changes, so it can be written with the machine and this server both stopped. `changes/<threadId>/commands.json` (`ThreadCommands` in `@gram/contracts`) holds the commands the thread's agent last reported, at most 500, with their descriptions cut to 300 characters. `changes/<threadId>/files.json` (`ThreadFiles`) holds the names of the files and folders in each of the thread's folders on other machines, read once its session has started and each time its machine keeps its work. Git-ignored files and those that look like credentials are left out, and a record holds 2 MB of names, the thread's own folder first (`more` on a folder that was cut). Each is written only when it changed. No machine is started for them: a folder that can't be read stays as it was recorded. As with the changes, Gram checks nothing about who reads them.
+- A closed thread's attachments, outputs, changes and these names are deleted from the store with it, and so is anything the deployment keeps under `sessions/<threadId>/`. A doc, a page, a project's script file or a check's output that this server sent or brought back and that is gone from its disk is deleted from the store at the next walk, unless the whole folder is missing. An attachment missing on the disk is never taken as a reason to delete it in the store. What is still to be deleted is kept in `object-store-deletes.json`, with the server's state.
+- A server that starts on a fresh disk lists these folders in the store, all but the attachments, and brings them back, the profiles first. It serves once that is done or 30 seconds are over, goes on with the rest meanwhile, and tries again what failed until all of it is there. An attachment is brought back when the transcript shows it, when a message with it is given to an agent, and when a fork copies it.
+- What was written in the seconds before a server died, and isn't in the list above of what is sent at once, is lost with its disk: a doc or a page of the last 10 seconds.
 
 The store is plain HTTP, and every call carries `Authorization: Bearer <GRAM_OBJECT_STORE_TOKEN>` when the token is set. A redirect is refused.
 
@@ -363,6 +368,12 @@ The store is plain HTTP, and every call carries `Authorization: Bearer <GRAM_OBJ
 | `attachments/<threadId>/<file>`                       | A thread's attachment or stored tool image                                                                                                  |
 | `docs/<workspaceId>/<docId>.doc`                      | A doc's record: its metadata line, then its Markdown                                                                                        |
 | `changes/<threadId>/changes.json`                     | What the thread's folders on other machines changed, as last kept                                                                           |
+| `pages/<workspaceId>/<pageId>/…`                      | A page's record and the files of its versions                                                                                               |
+| `project-scripts/<file>`                              | A project's last good scripts, and the last error                                                                                           |
+| `profile-homes/<folder>/profile.json`                 | The profile a workspace made for an orchestrator was started from                                                                           |
+| `local-checks/<run>.log`, `<run>.log.evidence/…`      | A local check's output and evidence, once unchanged for 2 minutes                                                                           |
+| `shared/<workspaceId>/<sha256>`                       | The contents of a file in a shared folder, under their own hash                                                                             |
+| `shared-sync/<machine in hex>/<workspaceId>.json`     | What a machine's mirror and the folder last agreed on                                                                                       |
 | `outputs/<threadId>/<16 hex of SHA-256(path)>/<name>` | A file the thread produced outside its attachments                                                                                          |
 | `sessions/<threadId>/…`                               | The deployment's own: a thread's agent sessions it keeps so they outlive a machine. Gram never writes there, and deletes it with the thread |
 
@@ -445,7 +456,30 @@ The route is refused on a server that runs work itself, which would hand its age
 
 ## Shared folders
 
-Each workspace's shared folder (`docs/AGENTS_AND_FEATURES.md`, "Workspace shared folder") is kept in the data folder, at `shared/<workspaceId>/`, and what each machine's mirror last agreed on is kept in `shared-sync/`. Neither is sent to the object store. A deployment that keeps the data folder, or copies it, keeps them. The machines it starts need no setup: each host keeps its mirrors in its own folder, or in `GRAM_HOST_SHARED` when that is set, and the server brings them in step over the host's connection. When a machine is readied to stop (`/machines/stop/prepare`), its mirrors are brought in step once more, for up to 15 seconds, before the answer. A deployment can start its machines' hosts with `GRAM_HOST_SHARED_LAZY=1` so that each keeps a lazy copy instead of a full mirror: the host then names `shared-lazy`, and a round sends it the bodies of files of 256 KiB or less, newest first up to 64 MiB, and of files it already holds, and puts a `<name>.gram-remote` stand-in beside every other file. A stand-in is never sent up as the file, and an agent's delete of one deletes the version it names. `shared_get` and the files a message names bring bodies down, and past 2 GiB a copy turns the files asked for longest ago back into stand-ins. Off by default; see phase 2 as built.
+Each workspace's shared folder (`docs/AGENTS_AND_FEATURES.md`, "Workspace shared folder") is kept in the data folder, at `shared/<workspaceId>/`, and what each machine's mirror last agreed on is kept in `shared-sync/`. With an object store both are copied to it (below). Without one, a deployment that keeps the data folder, or copies it, keeps them. The machines it starts need no setup: each host keeps its mirrors in its own folder, or in `GRAM_HOST_SHARED` when that is set, and the server brings them in step over the host's connection. When a machine is readied to stop (`/machines/stop/prepare`), its mirrors are brought in step once more, for up to 15 seconds, before the answer. A deployment can start its machines' hosts with `GRAM_HOST_SHARED_LAZY=1` so that each keeps a lazy copy instead of a full mirror: the host then names `shared-lazy`, and a round sends it the bodies of files of 256 KiB or less, newest first up to 64 MiB, and of files it already holds, and puts a `<name>.gram-remote` stand-in beside every other file. A stand-in is never sent up as the file, and an agent's delete of one deletes the version it names. `shared_get` and the files a message names bring bodies down, and past 2 GiB a copy turns the files asked for longest ago back into stand-ins. Off by default; see phase 2 as built.
+
+### The shared folder's copy
+
+With an object store, each shared folder is copied there every 5 seconds and once more as the server stops: the contents as objects, the versions through the calls below, under the same address and token. A deployment that answers `404` to them keeps no copy, and is asked again after an hour; one that keeps a copy it can't reach just then has to answer `503`.
+
+| Call                                                  | Meaning                                                                                                   |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `GET <url>/shared`                                    | `{ "projects": ["<workspaceId>", …] }`: the folders it has a copy of                                      |
+| `GET <url>/shared/<workspaceId>`                      | `{ "last": <seq>, "bodies": ["<sha256>", …] }`: its last version, 0 before any, and the contents it holds |
+| `GET <url>/shared/<workspaceId>/versions?after=<seq>` | `{ "versions": […] }`: at most 500 versions after that one, oldest first                                  |
+| `GET <url>/shared/<workspaceId>/reads`                | `{ "reads": [{ "path", "at" }] }`: when each file was last read                                           |
+| `POST <url>/shared/<workspaceId>`                     | A change, made whole or not at all, answered `{ "last", "kept" }`                                         |
+
+A version is `{ seq, path, sha256, size, at, hostId, threadId, conflict, refused, cause }`; `sha256` is null for a delete. A change holds `after`, the last version the server thinks the copy has, and any of `versions`, `kept` (contents it has put), `dropped` (contents it no longer keeps) and `reads`, at most 500 of each. When the copy is at another version the answer is `409`, and nothing changes. With `setAside: true`, what the copy has past `after` is put aside first: the server's disk is older than the copy and goes on from there. `kept` in the answer names the contents the copy now holds; one it is just removing is left out, and sent again.
+
+- **Order.** Contents are sent before the versions that name them, a page at a time. Contents that don't arrive within a minute are sent again later, after a minute at first and after an hour at most, and their version goes ahead without them. After one such failure, or a minute of uploads, a pass sends the other versions without waiting for their contents, which the next passes send. A machine's agreement is sent once the copy has every file it names. An agreement goes from the copy when its machine is gone or the folder got another name.
+- **Coming back.** Before a folder is first opened after a start, the server compares its log with the copy. When the copy only goes on from where this disk ends (an empty disk is one that ends at 0), the server fetches what came later, writes the files, and then their versions with their numbers. A file on the disk that neither side's log knows is left as it is. On a disk with no version at all the machines' agreements come back too, so a file deleted meanwhile stays deleted; not when a file is missing or was changed here. A start that is cut off does it again.
+- **When it can't.** Until the copy answered, the folder here isn't opened. A thread on another machine that holds an earlier copy starts on that one after 3 seconds, or at once when the copy can't be reached, and it is brought in step once the folder is back. When a write of its replaces a version newer than that copy, the thread and the orchestrator are told, and `shared_restore` brings the version back. Any other thread waits, and starts without its shared folder when the copy can't be reached; the next one asks again. A large folder takes as long as files keep coming, sixteen at a time; after a minute without one the try ends. What was fetched by then is kept for the next. One that asked and stopped waiting doesn't end it.
+- **When they went different ways.** The server goes on with its own disk from the last version both have, and sets the copy's later ones aside. With no version in common it sends nothing and logs that, once an hour.
+- **What isn't copied.** The contents of a file over 64 MB, those the server had no room to keep, and those the store refuses (`400` or `413`): the version is copied without them. Files the shared folder's own rules hold back, and a version whose hash isn't one, aren't copied at all.
+- **A stop.** As the server stops it lists each folder once more, sends what is new, and then the other folders' files. That takes up to 45 seconds, so give the server a minute between the signal and the kill.
+- **A removed workspace.** Its copy stays until the deployment deletes it.
+- **How far behind.** A logged change is in the copy within seconds, after its upload; slow uploads add up to two minutes. The data folder stays the source.
 
 ## Hosts on demand
 
@@ -742,7 +776,7 @@ The server asks `POST /hosts/pause` with `{ kind: "worker", owner, name, reason:
   session that wants it meanwhile waits for it and asks for it once it is stopped. That hold is
   no stop, so a connection lost and made meanwhile owes the host no resume. Not forced, a
   shared folder whose last flush left a file unsent, couldn't say or ran out of time is not idle,
-  and neither is a stop taken back before it is answered.
+  and neither is a stop taken back before it is answered, nor one of a host a spawn holds a seat on.
 - **Refused** (`409` with a `code`, such as `released`, `not_running`, `shared` or `untracked`): it
   is asked again after another 10 minutes passing every gate.
 - **Pauses none** (any other `404`, as from a provider without the route): nothing is asked for an
@@ -929,7 +963,7 @@ follows, and this Gram's own cap is all that bounds a machine.
   this Gram's own name for its place, and only a provider that says `sharing` is ever told it),
   gives seats up, or with neither reads them. `200
   { workers, cap?, size?, mode? }`. `409 { code, message, cap?, workers? }` refuses the seat:
-  `machine_full`, `exclusive`, `other_orchestrator`, `environment_mismatch` or `released`. The
+  `machine_full`, `exclusive`, `other_orchestrator`, `environment_mismatch`, `released` or `pausing` (it is being put to rest). The
   spawn is then refused in the provider's words, and a machine it started is given back. `404`
   or `501`: it keeps none. A `machine_full` for a machine under its cap carries `reason`:
   `headroom` (too little memory left for one more heavy step) or `unmeasured` (no fresh reading
@@ -938,7 +972,9 @@ follows, and this Gram's own cap is all that bounds a machine.
   has room, else a new one, asked for once. One refused again on a machine it joined gets a new
   one; one refused on a machine it started is refused, so no spawn starts more than one. A spawn that named the machine is refused, and so is a `machine_full` with no
   `reason`, as before. For the next two minutes this Gram passes that machine over as full, as
-  it does one whose `usage.room` is `false` while it holds a seat.
+  it does one whose `usage.room` is `false` while it holds a seat. `pausing` is taken as a `machine_full` with
+  a `reason` is. A stopped shared machine takes a worker too: its seat first, then a `start` of its
+  name, which starts it again on its disk.
 - A provider that keeps something per machine for a worker (which machine may push its branches,
   say) adds `"moves": true` to `sharing`. When a worker is [moved](MACHINES.md#move-a-worker-to-another-machine)
   between two of its machines, its seat on the new one is taken first, with a plain `attach`,
@@ -1231,16 +1267,27 @@ POST /embed/v1/thread-interrupt
 POST /embed/v1/thread-change
 { "threadId": "...", "person": { "id": "user-7" }, "change": { "archived": true } }
 → 200 { "changed": true }
+
+POST /embed/v1/thread-settings
+{ "threadId": "...", "person": { "id": "user-7" }, "revision": 3, "settings": { "model": "opus", "effort": "high", "mode": "plan" } }
+→ 200 { "changed": true }
+
+POST /embed/v1/thread-machine
+{ "threadId": "...", "person": { "id": "user-7" } }
+→ 200 { "state": "starting", "began": true }
+→ 200 { "state": "ready" }
 ```
 
 - The message is the person's own, as one they typed: it is shown as theirs, recorded as their `thread.send` or `thread.steer`, and `person.id` is the id the proxy's statement gives them ([sign-in through a proxy](DOCKER.md#sign-in-through-a-proxy)). The platform decides that the person may write in the thread; the server trusts it to say who they are, as it does for a thread started for someone.
-- With `person.name`, the agent reads `[Written by <name>.]` above the message (below where it came from, for a conversation's), so it can tell apart several people a platform writes for as one subject, such as a subject no person signs in as that several members write through. The name is put on one line, with brackets and line breaks taken out, at most 120 characters. The transcript keeps the words as they were written. The name is the platform's to vouch for: it names the writer to the agent and grants nothing.
+- With `person.name`, the agent reads `[Written by <name>.]` above the message (below where it came from, for a conversation's), so it can tell apart several people a platform writes for as one subject, such as a subject no person signs in as that several members write through. The name is put on one line, with brackets and line breaks taken out, at most 120 characters. The transcript keeps the words as they were written. The name is the platform's to vouch for: it names the writer to the agent and grants nothing. A message that starts with one of the agent's commands (`/compact`) goes without the line, since the agent runs a command only where the message starts with it; one from a conversation keeps the line that says so, and runs nothing.
 - `mode` is `queue` (the default: sent now on a thread at rest, else after the running turn, `queued: true`), `steer` (into the running turn, cancelling nothing) or `interrupt` (the turn stops and the agent answers this). A steer the thread can't take now, with no turn running or an agent that can't, is sent as `queue` would send it.
 - `unconfirmed: true` on a `steer` or an `interrupt` means the agent hasn't said, within 20 seconds, whether it took the message. Gram goes on with the message by itself and delivers it at most once, so don't send it again under a new `key`. Under the same one it answers what became of it: delivered, queued, still `unconfirmed`, or `409` when the thread could no longer take it or the server restarted before the agent answered. After a restart, look in the thread before sending it again.
 - `key` names the message, 1 to 128 letters, digits, `_` or `-`. Sent again, it is the same message and answers what the first answered, so a caller that retries delivers once. Unlike a note's, it is kept with the thread.
 - A thread on a machine started for one person is written in and stopped only for that person: anyone else gets `409` with why.
-- A stop is a person's Stop: a thread waiting out a provider limit stops waiting too, and a turn that meets a limit as it stops ends with the limit as its error. Nothing resumes the thread on its own after it; the person's next message does.
+- If the session is still opening, Stop keeps the message that started it in the thread and cancels its delivery. Messages queued behind it go next, just as when Stop interrupts a running turn. A thread waiting out a provider limit stops waiting too, and a turn that meets a limit as it stops ends with the limit as its error. Nothing else resumes the thread on its own after it; the person's next message does.
 - `change` takes `title`, `archived` (off the active list and back, for a worker with no pull request only until the sweep removes it, a day after) and `label` (a label's name, `null` for none), at least one, recorded as the person's `thread.change`. An orchestrator isn't archived, nor a thread that is working or waiting on an answer; a copy of a thread moved elsewhere isn't changed.
+- `settings` takes `model` (one of the thread's own agent), `effort` and `mode` (one a thread's start may ask for), at least one, recorded as the person's `thread.settings`. The thread's next turn runs on them; a running turn takes them as it does a choice made in the web app. A new model keeps the effort only where it takes it. A model the agent doesn't list, or an effort the model doesn't take, is `409` with why, and nothing changes then. `revision` is a whole number the platform raises with each choice for the thread: one no higher than the last applied answers `changed: false`, so a choice that arrives late never undoes a newer one. The server keeps the last one only while it runs. A server from before this route answers `404` `no such path`: keep the choice until the server is updated.
+- `thread-machine` starts the machine a thread works on, for that person's terminal or [open ports](#a-threads-open-ports), and answers at once with how far it is: `starting`, `restoring` while the thread's files are put back, or `ready`. Ask again every few seconds until it is ready: a start nobody asks after for 3 minutes is let go. `began` says that this ask began it, recorded as the person's `thread.machine`. `"start": false` only looks. Whoever may not open a terminal there gets `409` in the same words, and so does a thread whose work isn't on a machine of its own. A server from before this route answers `404` `no such path`.
 - `404` for a thread the server doesn't have, `409` when it can't take the message now (it ended, or its agent couldn't start), `400` for a body that isn't one. `text` is 1 to 20,000 characters.
 - `conversation` (`{ "id", "label"? }`) says the message came from one of the platform's own conversations: see [Conversations](#conversations).
 - `claimConversation` (`true`), with `conversation`, gives that conversation to the addressed thread: see [Conversations](#conversations).
@@ -1308,15 +1355,38 @@ The platform can read and change how the server's workspaces work for a person i
 POST /embed/v1/workspace-controls
 { "person": { "id": "user-7", "name": "Ada" }, "workspaceId": "...",
   "control": { "action": "routine.save", "routine": { "name": "Triage", "brief": "...", "schedule": { "every": "day", "at": "09:00" } } } }
-→ 200 { "workspaces": [{ "id", "name", "projects", "paused", "settings", "routines", "features", "heldBriefs" }] }
+→ 200 { "workspaces": [{ "id", "name", "projects", "environment", "paused", "settings", "routines", "features", "heldBriefs" }] }
 ```
 
-- Without `control` it changes nothing and answers with every workspace the person may see, or the one named. With one, `workspaceId` may be left out only where there is a single workspace, and the answer is that workspace as it now stands.
+- `workspaceId` is a workspace's id, or its orchestrator's thread's. Without `control` it changes nothing and answers with every workspace the person may see, or the one named. With one, `workspaceId` may be left out only where there is a single workspace, and the answer is that workspace as it now stands.
 - `settings.change` takes `changes`: charter fields as the charter has them, `null` taking one away. `routines` has actions of its own, and `heavyStepsSet` is Gram's to write.
+- `settings.change` also takes `was`: how the settings stood when the person changed them, `null` for one not set. It is refused where they no longer stand so.
+- `workspace.change` takes any of `name`, `addRepositories` (up to 8, `owner/name` or a git URL) and `removeProjects` (ids from `projects`). The home repository stays.
 - `routine.save` takes `routine`: a new one, or the fields to change on the one its `id` or name finds. A `schedule` replaces an `on` and the other way round; `off` is `true` or `false`. `routine.remove` and `routine.run` name one by id or name.
 - `pause` takes `paused`, for the workspace or one `feature`. `feature.stage` (`stage`, `note`), `feature.group` (`group`, none to take it out), `feature.rename` (`to`) and `feature.archive` name a `feature`; `brief.release` names a held brief's `id`.
 - Each change is recorded as the person's `workspace.<action>`. A workspace only another person may see isn't there for this one, one it may only read (`Thread.readers`) isn't changed (`409`), and one whose orchestrator works on another person's machine isn't changed.
 - `404` for no such workspace; `409`, with the reason, for a change it can't take now, one that moved under it, or a setting that isn't valid; `400` for a body that isn't one. Whether the person may is the platform's to decide first.
+
+## Whose a workspace is, and the shared project it is part of
+
+The platform says whose a workspace is, and may make it part of a shared project: several people's workspaces over the same repositories, whose keepers hold what each one's charter may say. This route is the only way either is set.
+
+```
+POST /embed/v1/workspace-shared
+{ "workspaceId": "...", "owner": "user-7",
+  "shared": { "id": "sp-1", "name": "Atlas", "version": 3,
+    "limits": { "autonomy": "publish", "connectors": { "allow": ["github"] } },
+    "defaults": { "watchDefaultBranch": true }, "footer": "Name the issue in the pull request." } }
+→ 200 { "workspaceId": "...", "applied": 3, "narrowed": ["autonomy"] }
+```
+
+- Only the `owner`, their agents and the server's own work change the workspace (settings, routines, features, pause) or write to its threads. Everyone else reads what they read before and is refused with `409`, or by the RPC. This holds with no orchestrator open too. An agent on a machine of no one's changes its own workspace and no other owned one, and reaches none of the owner's machines. `POST /embed/v1/thread-interrupt` still stops a thread for whoever the platform lets. A workspace no owner was set on is anyone's, as before.
+- `limits` are charter fields at their widest. The charter is narrowed to them at once, running work or not, and `narrowed` names what had to change; a later change past one is refused, whoever makes it, naming the shared project. So is a worker's mode picked past `workerMode`. A browser list never gains an entry its owner didn't allow: with none in common it becomes `none.invalid`, which lets in nothing.
+- `defaults` are charter fields too. One applies where the charter has none, has what a new workspace starts with, or still has the shared default before it. What the owner changed stays.
+- `footer` goes into every worker's brief before the workspace's own, under a line saying the shared project's keepers wrote it and not the user, each line quoted with `> `. The orchestrator is told it is part of the shared project.
+- The same body again changes nothing. A `version` older than the one held is ignored, and `applied` is the one held. `"shared": null` makes the workspace an ordinary one again, with its owner and its charter as they stand; `applied` is then `null`.
+- `404` for no such workspace; `400` for a body that isn't one, such as an unknown field or a limit no charter could say.
+- A workspace's description (`workspace.described`, `workspace-controls`) carries `owner` and `shared`.
 
 ## A thread's open ports
 
@@ -1341,6 +1411,18 @@ person to a port is in the record (`thread.ports.connect`), and again after 15 m
 ends 15 minutes after it opened, as the app's own does, so a proxy that ends a sign-in needn't close
 it. It ends at once when a private thread the person may not see is placed on the machine. The machine's host names `loopback-tunnels` and `open-ports`; an older one is answered `409`.
 
+While a person sends something over such a connection to a machine the host provider started, the
+server asks `POST <GRAM_HOST_PROVIDER_URL>/hosts/use` with `{ name }`, at most every two minutes for a
+machine, so that the provider doesn't stop it as idle. An open connection and what the port sends are no
+use, nor are HTTP requests a page left open makes by itself: only one that opens a page, or a `POST`,
+`PUT`, `PATCH` or `DELETE`, is, and a WebSocket never. Any answer is let be, a `404` quietly.
+
+A deployment that opens these ports in a browser, on an address of its own for each, says where with
+`GRAM_THREAD_PORT_URL`: an http(s) URL with `$port` for the port and `$threadHex` for the thread's
+id without its dashes. Each thread on a machine is then told its own address as its session opens,
+so its agent can give a person the link. The deployment decides who gets in there, and asks the
+paths above as that person.
+
 ## A person's thread started in repositories
 
 The platform can start a thread for a person it signed in, in one or more repositories, as New task would start one: a new worktree in the first repository, where the session opens, one on the same branch in each other, and the person's first message. Every repository is otherwise equal: each one's own rules go into the session ([a workplace of repositories](THREAD_PROFILES.md#a-workplace-of-repositories)).
@@ -1357,9 +1439,33 @@ POST /embed/v1/thread-starts
 - `repositories` names 1 to 8 repositories as `owner/name` or a git URL, the one the thread works in first. Each is cloned as `projects.clone` clones it, or taken as it is when it is already there; a server that runs no work itself files it as an origin that the machine clones.
 - The thread is placed as one the person started: on their own machine where machines are started for one person. With none of theirs running, it is refused with `409` and why.
 - `branch` defaults to `thread/<the thread id's first 8 characters>`; `title` to one made from the message; `model` to the saved default; `mode` to the saved default permission mode. `mode` is one New task offers: `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions`.
+- `branch` may be `{ "existing": "fix/totals" }`: a branch the first repository's `origin` has, to go on with from its commit there. Another repository goes on with its own of that name, or gets a new one. It is refused with `409` where it is a repository's default branch, isn't at the first one's `origin`, or has commits here that `origin` lacks.
 - `key` names the start. Sent again, it answers the thread it made, with `created: false`, and makes nothing. Sent again while the first is still starting, it waits for that one's answer. A start goes on when its caller stops waiting.
 - `attachments` are the first message's files, as [a message](#a-persons-message-for-a-thread) carries them. The answer says how many the thread has in `attached`. Without it the thread was started without them, as by a server that predates them: send them as a message.
 - The thread is recorded as made by the person (`thread.create`). A repository that can't give it a worktree makes nothing: `409` with why. `400` for a body that isn't one.
+
+## A thread branched, or taken back, at a message
+
+The platform can branch a thread for a person, or take it back, at any of its messages. An agent's message is the last one kept. A person's message is left out with everything after it. The very first message is a point too: nothing is kept.
+
+```
+POST /embed/v1/thread-branches
+{ "person": { "id": "user-7", "name": "Ada" }, "key": "b-1", "threadId": "...", "messageId": "...",
+  "text": "Try it with a queue instead.", "typed": true, "title": "With a queue",
+  "model": { "agent": "claude", "model": "opus" }, "mode": "acceptEdits" }
+→ 200 { "threadId": "...", "created": true, "branch": "thread/1a2b3c4d", "conversation": "kept", "files": "point" }
+
+POST /embed/v1/thread-rewinds
+{ "person": { "id": "user-7", "name": "Ada" }, "threadId": "...", "messageId": "...", "files": true }
+→ 200 { "rewound": true, "conversation": "kept", "files": "point" }
+```
+
+- `conversation` is `kept` where the agent's own session goes on from that point, and `retold` where a new one is told the turns up to it: the message has no id of the agent's, is from before a new session, or another agent was asked for. Nothing after the point is told. A kept session that turns out to be gone when it is opened is retold too.
+- A branch needs only that the person may read the thread and use its machine. It is a thread of their own on the same machine, with a worktree on one new branch in each of the thread's repositories, and as private as the thread is. Without `messageId` it takes the whole conversation; while the thread is at work, up to the running turn. `text`, `typed` and `attachments` are its first message, as [a message](#a-persons-message-for-a-thread) carries them; without `text` it waits. `model` and `mode` default to the thread's. `key` works as [a start's](#a-persons-thread-started-in-repositories) does.
+- A branch's `files` are `point` where every repository's files were saved at that turn's start or end, and otherwise `latest`: the last commit of the thread's branch. It is `latest` too for a point inside a turn (the person wrote while the agent worked), and where the saved files leave out a repository inside the folder that has no commit yet.
+- A rewind needs that the person may write in the thread. With `files` true every repository's files go back too (`point`), or it is refused before anything changes: where they weren't saved, for a point inside a turn, where another open thread uses the folder or it is the repository's main one, where a file git ignores would be lost, and where a repository inside the folder is at another commit. With false they are `untouched`. Commits stay as they are, and files that git ignores are left alone. Messages that waited to be sent, and a wait for a usage limit, go with the rewind. The messages after the point are gone from the thread, and the [event sink](DOCKER.md#event-sink) names them in `messages.removed`.
+- Files are saved around each turn by the machine the thread runs on, whose host names `checkpoints`; an older one saves none. A turn waits at most three seconds for it to begin, and never at its end; where saving takes longer, the turn has none. A thread's newest 200 turns are kept, until it closes.
+- `409` says why in words: an orchestrator's thread, an agent's run, one that was moved away or is closing, a message the thread is still at work on, and for a rewind a thread that is at work, archived or waiting on an answer, or that went on meanwhile. `404` for a thread the person may not read, `400` for a body that isn't one. Both are recorded as the person's (`thread.branch` with `thread.create`, and `thread.rewind`).
 
 ## A person's workspace started in repositories
 
@@ -1369,12 +1475,16 @@ The platform can start a workspace for a person it signed in, as New workspace w
 POST /embed/v1/workspace-starts
 { "person": { "id": "user-7", "name": "Ada" }, "key": "p-1",
   "repositories": ["acme/api", "https://github.com/acme/web"], "text": "Plan the new endpoint.",
-  "name": "Payments", "autonomy": "supervised", "model": { "agent": "claude", "model": "opus" } }
+  "name": "Payments", "autonomy": "supervised", "model": { "agent": "claude", "model": "opus" },
+  "workerModel": { "agent": "claude", "model": "sonnet" }, "discover": true }
 → 200 { "workspaceId": "...", "threadId": "...", "name": "Payments", "autonomy": "supervised", "created": true }
 ```
 
 - `repositories` are named and found as [a thread's start](#a-persons-thread-started-in-repositories) finds them; the first is the home project.
 - `name` defaults to the home repository's; one that is taken is numbered. `autonomy` (`supervised`, `publish` or `full`) and `model`, the orchestrator's, default to a new workspace's, as does every other setting. The answer says what the name and autonomy are.
+- `workerModel` is what its workers run on unless the orchestrator is told otherwise, beside the ones a new workspace may use.
+- `environment` gives the workspace a machine of its own in that environment. While it isn't online the answer is `409` with `machine` (`workspace`, `name`) to start, and nothing is made: send the same start again once it is. Send these to `POST /embed/v1/workspace-environment-starts`, which takes the same body and answers the same: a server too old to know `environment` answers it with `404`, where `workspace-starts` would leave the environment out.
+- `discover` also asks the orchestrator to survey the repositories, as New workspace's "Read the repositories first" does, once. When that alone may not have reached it, the answer says why in `undiscovered`.
 - `attachments` are the message's files, as for a thread's start, with the same `attached` in the answer. They need a `text`.
 - `key` names the start. Sent again, it answers the workspace it made, with `created: false`, and sends no message twice. Sent again while the first is still starting, it waits for that one's answer. A start goes on when its caller stops waiting.
 - The start is recorded as the person's (`workspace.start`). A workspace whose orchestrator can't open is taken away again: `409` with why. When only the message failed, or may or may not have arrived, the answer is `200` with why in `unsent`: read the thread, then send it as [a message](#a-persons-message-for-a-thread), since the start sent again answers the same. `400` for a body that isn't one.
@@ -1458,6 +1568,17 @@ POST /embed/v1/thread-writers
 - `400` for a body that isn't one. A server that predates it answers `404`: take that, and no answer, as `true`.
 - It is this server's word, not proof. Use it to hold an agent back, never as the only thing that lets it do something.
 
+## What a card asks
+
+A card waits as an ask: `ask.opened` `{id, kind, title, shown, …}`, answered with `POST /asks/answer`. A receiver can show one and take its answer away from the thread, with nothing guessed:
+
+- **An approval** has `toolName` and `input`, everything the call would be made with. `input` comes whole or not at all: `inputLeftOut: "too_long"` says it was over 50,000 characters, or that `warning`, or the words of a connector's own prompt, are cut. With neither, the server doesn't know what the call would do. A shell command is also in `command`, with the agent's own words in `description`, why it asks in `reason`, and what Gram warns of in `warning`. `allowWithheld` says why nobody can allow it from a card; a no is still taken. Hidden characters are shown as their codes. Offer a yes only to what you showed whole.
+- **A question** has `questions`, every one asked at once, and `formMessage`, what the form says above them. The answer names each by its text. One too large to send whole comes without them.
+- **A plan** has `plan`, and `planTruncated` when it is cut.
+- `answerWithheld` says why this route takes no answer at all.
+
+A question, a plan and an approval that only holds one call are kept across a restart of a server with its event sink on: `sink.started` lists them in `openAsks` under the same `shown`. Their agent is gone, so the answer is kept, and told to the thread's next session, which it starts. A yes lets that exact call through once, within 24 hours. When the thread starts another turn before the answer, the cards are withdrawn. A card whose answer means nothing once its agent is gone, or that stands for one call as it was that moment (a form a page is about to send), is withdrawn at the restart. The same holds when a turn that waits for an answer loses its machine, or its machine is stopped: a thread whose open cards would all be kept rests with them, and the answer starts it again.
+
 ## An approval on a person's own computer
 
 An approval that only a person's own computer can allow is raised while that computer asks them: `POST /asks/answer` takes that person's no and refuses a yes. Its `ask.opened` names them in `assignees`, and has `device`: `{requestId, place, machine, name?, target?, folder?}`. `name` is what that computer calls itself, for a person with several. `place` says that the computer's app draws the ask itself where your page keeps a place for it (`DeviceAskPlace`, [Embedded web app](EMBEDDED_WEB_APP.md)). `target` is the command, path or apps as this server has them. They are not in `command`, so a receiver that doesn't know `device` never offers a yes to them.
@@ -1524,6 +1645,8 @@ An item of Waiting on you ends one of three ways, recorded on the item as `endin
 - **dismissed**, by the user's Dismiss: `thread.resolveWait` with `dismiss: true` and an optional `note`, for an item that no longer makes sense and wasn't done;
 - **withdrawn**, by the thread that added it (`resolve_wait` with `ending: "withdrawn"`) or by its workspace's orchestrator, which passes the item's `threadId` and is named in `resolverThread`.
 
+An agent's `review` or `action` that links to a pull request on github.com also ends with it, without anyone's Done (`resolvedBy: "gram"`): `done` once it is merged, `withdrawn` once it is closed. Only one that was seen open while the item waited ends it, `keepAfterMerge` on the item keeps it, and one a person opens again afterwards stays theirs. A plain thread is told at once, an orchestrator in its next digest, a worker with its next message.
+
 The `data-wait` chip keeps `state: "done"` for all three and adds `ending` for the other two, so a client that knows only `done` still draws it as resolved. The thread that added the item hears which with its next message, as it hears of Done. A person's Done or Dismiss (by `thread.resolveWait` or `asks/answer`) of an item the thread raised doesn't wait for that message: once `WAIT_RESOLVE_UNDO_MS` has passed with no Undo, Gram sends the thread a message of its own, which carries the news as its note and waits behind a running turn, a card, a limit wait or a paused workspace. Whether it goes is decided when the thread can take it: if an Undo, another message that carried the note, `list_waits` or an archive has ended the news by then, nothing is sent. An orchestrator, a thread whose last turn someone stopped (until a later turn starts, across a restart too), an item the user added themselves, what a thread or its orchestrator resolves, and news more than a day overdue get none; the thread hears of those with its next message. An orchestrator's digest lists what the user dismissed, and what a worker withdrew itself, apart from what they marked done. `list_waits` answers a resolved item's `state` as its ending.
 
 `resolve_wait` with `ending: "deleted"` takes an item off every list: it is resolved as withdrawn if it was open, so its chip reads withdrawn, and kept only as the record of what it was, with `deletedAt` and a `deleted` entry in its `history`. `thread.listWaits`, the tray, the counts and the digest leave it out; `list_waits` with `state: "deleted"` reads it. Nothing is removed from `wait_items`.
@@ -1550,7 +1673,7 @@ goes: never the thread's messages.
   `withdrawn`), and `how` is the same, except `answered` for a person's Done given through
   `asks/answer`, which carries who (`answeredBy`) and the request's `proof` as any answer does.
 - `sink.started`'s `openAsks` lists every item still open, with its `shown`, followed by its
-  `ask.opened`: a restart keeps items, unlike cards.
+  `ask.opened`: a restart keeps items.
 - `POST /asks/answer` with `{threadId, requestId: "wt:…", shown, answer: {kind: "wait", ending:
   "done"}}` marks the item done as the signed-in person's own Done, as the tray's would. `shown`
   is required, and an item revised since is refused (409), as is one no longer open. A Done to any

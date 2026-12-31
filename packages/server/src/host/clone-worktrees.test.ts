@@ -1,11 +1,12 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
-import type { ProcShape, Worktrees } from "@gram/git";
+import { Proc, ProcLive, type ProcShape, Worktrees, WorktreesLive } from "@gram/git";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { tempDir, removeDir } from "../git/test-repo.ts";
+import * as Layer from "effect/Layer";
+import { makeRepo, removeDir, run, tempDir } from "../git/test-repo.ts";
 import { cloneWorktrees } from "./clone-worktrees.ts";
 import { cloneFolderOf, reposOn } from "./repos.ts";
 
@@ -124,5 +125,33 @@ describe("joined clone base creation", () => {
       expect(error.message).not.toContain("invented-password");
       expect(error.message).not.toContain("Push the branch");
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("takes up a branch origin has at origin's commit, or makes nothing", () =>
+    Effect.gen(function* () {
+      const root = tempDir();
+      yield* Effect.addFinalizer(() => Effect.sync(() => removeDir(root)));
+      const theirs = makeRepo(root);
+      const origin = join(root, "origin.git");
+      run(root, "clone", "-q", "--bare", theirs, origin);
+      const clone = join(root, "clone");
+      run(root, "clone", "-q", origin, clone);
+      run(clone, "branch", "fix/a");
+      const tip = run(theirs, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Newer").trim();
+      run(theirs, "push", "-q", origin, `${tip}:refs/heads/fix/a`);
+      const host = cloneWorktrees(yield* Proc, yield* Worktrees, { GIT_ALLOW_PROTOCOL: "file" });
+      const create = (branch: string) =>
+        host.create({
+          repoPath: clone,
+          branch,
+          base: `origin/${branch}`,
+          fromOrigin: true,
+          openCheckouts: [],
+        });
+      const made = yield* create("fix/a");
+      expect(made.checkout).toMatchObject({ kind: "worktree", base: "origin/fix/a" });
+      expect(run(made.checkout.path, "rev-parse", "HEAD").trim()).toBe(tip);
+      expect((yield* Effect.flip(create("main"))).message).toContain("is the default branch");
+    }).pipe(Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive))), Effect.scoped),
   );
 });

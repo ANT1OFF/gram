@@ -96,11 +96,11 @@ describe("a workspace's settings page", () => {
     await renderInRouter(<WorkspaceSettingsPage workspaceId={state.workspace.id} />, { api });
     const autonomy = await screen.findByTestId("autonomy");
     expect(autonomy.getAttribute("data-value")).toBe("full");
-    fireEvent.click(within(autonomy).getByRole("radio", { name: "Supervised" }));
+    fireEvent.click(within(autonomy).getByRole("radio", { name: "Ask first" }));
     await waitFor(async () => expect((await stored()).charter.autonomy).toBe("supervised"));
     await waitFor(() =>
       expect(useUndoToasts.getState().toasts.map((t) => t.title)).toEqual([
-        "Autonomy set to Supervised",
+        "Pushes and merges set to Ask first",
       ]),
     );
     await undoLast();
@@ -271,7 +271,7 @@ describe("the workspace list", () => {
     await renderInRouter(<WorkspacesSettings />, { api });
     const row = await screen.findByRole("listitem", { name: "Workspace platform" });
     expect(within(row).getByTestId("workspace-projects").textContent).toBe("web, api");
-    expect(within(row).getByTestId("workspace-autonomy").textContent).toBe("Full");
+    expect(within(row).getByTestId("workspace-autonomy").textContent).toBe("Allow");
     expect(within(row).getByTestId("workspace-working").textContent).toContain("0 working");
     expect(within(row).getByTestId("workspace-link")).toBeDefined();
     // Global options are in Defaults, the roster new workspaces start with among them: with none

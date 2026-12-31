@@ -169,6 +169,7 @@ export const mountGram: MountGram = async (options) => {
       environments: shell.environments,
       settings: shell.settings ?? {},
       voice: shell.voice,
+      approvals: shell.approvals,
       workspaceAction: shell.workspaceAction,
       chrome: options.chrome === "pane" ? "pane" : "window",
       frame: shell.frame,

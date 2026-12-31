@@ -1,4 +1,4 @@
-import { parseQuestions, QUESTIONS_FILE } from "@gram/contracts";
+import { parseQuestions, QUESTIONS_FILE, ThreadId } from "@gram/contracts";
 import { storedQuestionList } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import type { OrchestrationMemoryShape } from "../orchestration/memory.ts";
@@ -11,15 +11,35 @@ import { storeWaits } from "./wait-ask-tracker.ts";
 
 /**
  * What a sink reads of the server's own store for the asks it opens with and keeps: the open
- * cards, Waiting on you, worker questions and orchestrators' questions.
+ * cards, queues, Waiting on you, worker questions and orchestrators' questions.
  */
 export const storeSinkReaders = (
   store: ThreadStoreShape,
   memory: Pick<OrchestrationMemoryShape, "read">,
 ): Required<
-  Pick<EventSinkOptions, "openAsks" | "waits" | "workerQuestions" | "orchestrators">
+  Pick<
+    EventSinkOptions,
+    "openAsks" | "keptAsks" | "queued" | "waits" | "workerQuestions" | "orchestrators"
+  >
 > => ({
   openAsks: openAsksOf(store),
+  keptAsks: openAsksOf(store, true),
+  queued: Effect.gen(function* () {
+    const holding = [...(yield* store.summaryItems)].filter(([, items]) => Boolean(items.queued));
+    const counts = yield* Effect.forEach(
+      holding,
+      ([id]) =>
+        store
+          .listQueue(ThreadId.make(id))
+          .pipe(
+            Effect.map(
+              (items) => [id, items.filter((i) => i.turnId === undefined).length] as const,
+            ),
+          ),
+      { concurrency: 4 },
+    );
+    return new Map(counts.filter(([, count]) => count > 0));
+  }),
   waits: storeWaits(store),
   workerQuestions: (workspaceId) =>
     Effect.gen(function* () {

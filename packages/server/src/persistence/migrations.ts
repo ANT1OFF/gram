@@ -1,4 +1,5 @@
 import { sideAnswers, sideChats } from "./side-chats.ts";
+import { messageProgress } from "./message-progress.ts";
 import { ownStages } from "./own-stages.ts";
 import { threadWords } from "./thread-words.ts";
 import { wordsSources } from "./words-sources.ts";
@@ -12,8 +13,8 @@ import * as Effect from "effect/Effect";
 import { SqlClient } from "../platform/unstable.ts";
 import { moveGraduatedSettings } from "./graduated-settings.ts";
 import { prMergeDecisions, prMergeRequests } from "./pr-merge-decisions.ts";
-import { searchSchema } from "../search/schema.ts";
-import { usageEveryAgent, usageSchema } from "../usage/schema.ts";
+import { searchSchema } from "./search-schema.ts";
+import { usageEveryAgent, usageSchema } from "./usage-schema.ts";
 
 /** The table that records which migrations a database has run. */
 export const MIGRATIONS_TABLE = "schema_migrations";
@@ -570,6 +571,11 @@ const sharedLogCause = Effect.gen(function* () {
   yield* sql`ALTER TABLE shared_log ADD COLUMN cause TEXT`;
 });
 
+const openTurns = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE INDEX turns_open ON turns(thread_id) WHERE ended_at IS NULL`;
+});
+
 export const migrations = {
   "0001_baseline": baseline,
   "0002_merge_freezes": mergeFreezes,
@@ -607,6 +613,8 @@ export const migrations = {
   "0034_thread_words": threadWords,
   "0035_words_sources": wordsSources,
   "0036_own_stages": ownStages,
+  "0037_open_turns": openTurns,
+  "0038_message_progress": messageProgress,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

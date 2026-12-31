@@ -45,6 +45,11 @@ import { FakeAgentAdapter, FakeAgentControl, type FakeSession } from "../runtime
 import { machineMovedText } from "../runtime/machine-restart.ts";
 import { TEST_CONFIG } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import {
+  LOST_MACHINE_SAVED_CONTINUATION,
+  makeLostContinuation,
+} from "../thread-profiles/continue-lost.ts";
+import { makeMovedContinuation } from "../thread-profiles/continue-moved.ts";
 import { makeAdmission } from "./admission.ts";
 import { makeMachineJobs } from "./machine-jobs.ts";
 import { attachmentsOnHost, fileReadsOn } from "./file-reads.ts";
@@ -57,6 +62,7 @@ import { HOST_FEATURES, HOST_SERVES, type HostService, serveHost } from "./proto
 import { RemoteHosts } from "./remote-hosts.ts";
 import { reposOn } from "./repos.ts";
 import { sessionsOnHost } from "./sessions.ts";
+import type { StopResumeDeps } from "./stop-resume.ts";
 import { stopOn } from "./stop.ts";
 import { terminalsOnHost } from "./terminals.ts";
 import { streamPair } from "./test-stream.ts";
@@ -108,7 +114,7 @@ let pids = 4000;
  * files and the stop calls, runs its sessions on the fake agent, and dials this Gram. `end` is the
  * machine taken away: the process and everything in it gone, the disk as it was.
  */
-const startHost = (volume: Volume) =>
+const startHost = (volume: Volume, diskId?: string) =>
   Effect.gen(function* () {
     const remote = yield* RemoteHosts;
     const fake = yield* AgentHosts;
@@ -151,6 +157,7 @@ const startHost = (volume: Volume) =>
           features: HOST_FEATURES,
           platform: "linux",
           pid,
+          ...(diskId === undefined ? {} : { diskId }),
         },
         files: filesOn(proc),
         reads: fileReadsOn(proc),
@@ -241,7 +248,7 @@ const statusIs = (threadId: ThreadId, status: ThreadStatus) =>
 const JOBS = Effect.runSync(Scope.provide(Scope.makeUnsafe())(makeMachineJobs()));
 
 /** One POST to a stop route from the local app, answered as the server answers it. */
-const post = (path: string, body: unknown) =>
+const post = (path: string, body: unknown, more: Pick<StopResumeDeps, "carryOn"> = {}) =>
   Effect.gen(function* () {
     expect(HOST_STOP_PATHS.has(path)).toBe(true);
     const store = yield* ThreadStore;
@@ -252,6 +259,7 @@ const post = (path: string, body: unknown) =>
         runtimes: yield* ThreadRuntimes,
         settings: store,
         jobs: JOBS,
+        ...more,
       },
       path,
     ).pipe(
@@ -646,6 +654,66 @@ describe.skipIf(!hasGit)("stopping a machine and resuming on a new host", () => 
         yield* statusIs(thread.id, "idle");
         const store = yield* ThreadStore;
         expect((yield* store.getThread(thread.id)).lastError).toBeUndefined();
+        yield* hostB.end;
+      }).pipe(Effect.scoped, Effect.provide(testLayer())),
+    60_000,
+  );
+
+  it.live(
+    "a forced stop's cut turn goes on by itself on a new disk, once the machine is resumed",
+    () =>
+      Effect.gen(function* () {
+        const volume = makeVolume();
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            removeDir(volume.dir);
+            removeDir(volume.origin);
+          }),
+        );
+        yield* hostedFeatures(true);
+        const hostId = yield* joinMachine(volume);
+        const hostA = yield* startHost(volume, "disk-aaaaaaaa");
+        const { thread, first, sessionId } = yield* workedThread(volume, hostId);
+        const runtimes = yield* ThreadRuntimes;
+        const store = yield* ThreadStore;
+        yield* runtimes.send(thread.id, { text: "a long job" });
+        yield* eventually(
+          "the second send",
+          Effect.sync(() => first.sent.length === 2),
+        );
+        yield* first.emit({ type: "status", status: "running" });
+        yield* statusIs(thread.id, "running");
+        yield* eventually(
+          "the host seeing its agent start the turn",
+          Effect.sync(() => hostA.turns() === 1),
+        );
+        const forced = yield* post(MACHINES_STOP_PREPARE_PATH, { id: hostId, force: true });
+        expect(forced.body).toMatchObject({ working: [thread.id], kept: [{ pushed: true }] });
+        yield* hostA.end;
+
+        const hostB = yield* startHost(volume, "disk-bbbbbbbb");
+        yield* eventually(
+          "the lost machine",
+          Effect.map(store.getThread(thread.id), (t) => t.machineIncident?.state === "lost"),
+        );
+        const carryOn = yield* makeMovedContinuation({
+          store,
+          lostTurn: makeLostContinuation({ continueCutTurns: true }, store, runtimes, undefined),
+        });
+        yield* post(MACHINES_STOP_RESUME_PATH, { id: hostId }, { carryOn });
+        const second = yield* nthSession(thread.id, 2);
+        expect(second.options.resumeId).toBe(sessionId);
+        yield* second.emit({ type: "status", status: "idle" });
+        yield* eventually(
+          "the continuation",
+          Effect.sync(() => second.sent.length === 1),
+        );
+        expect(second.sent[0]).toMatchObject({ text: LOST_MACHINE_SAVED_CONTINUATION });
+        yield* second.completeTurn("finished after the move");
+        yield* statusIs(thread.id, "idle");
+        const after = yield* store.getThread(thread.id);
+        expect(after.machineIncident).toBeUndefined();
+        expect(after.lastError).toBeUndefined();
         yield* hostB.end;
       }).pipe(Effect.scoped, Effect.provide(testLayer())),
     60_000,

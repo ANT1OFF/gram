@@ -75,7 +75,7 @@ test("⌘N starts a task: a repo with no workspace sets one up in New workspace,
   const approval = authority.getByRole("radiogroup", {
     name: "Merge approval for api, a workspace setting",
   });
-  await expect(approval.getByRole("radio", { name: "Automatic" })).toBeChecked();
+  await expect(approval.getByRole("radio", { name: "Allow" })).toBeChecked();
   // Change beside Start opens the workspace's menu in one click, and ⌘⇧L does from the keyboard.
   await authority.getByRole("button", { name: /^Change where it runs/ }).click();
   const targets = page.getByTestId("task-target-menu");
@@ -87,23 +87,30 @@ test("⌘N starts a task: a repo with no workspace sets one up in New workspace,
   await expect(targets).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(targets).toBeHidden();
-  // The workspace's autonomy, under Control and approvals.
+  // The workspace's pushes and merges, under Control and approvals.
   await page.getByRole("button", { name: "Control and approvals" }).click();
   const autonomy = page.getByTestId("workspace-autonomy");
-  await expect(autonomy.getByTestId("workspace-autonomy-trigger")).toHaveText(/full/);
-  // Ask, beside Start: the workspace steps down to Publish, which still opens pull requests.
+  await expect(autonomy.getByTestId("workspace-autonomy-trigger")).toHaveText(
+    "Pushes and merges: Allow",
+  );
+  // Ask, beside Start: the workspace steps down to Ask before merging, which still opens pull
+  // requests.
   await approval.getByRole("radio", { name: "Ask" }).click();
   await expect(approval.getByRole("radio", { name: "Ask" })).toBeChecked();
-  await expect(autonomy.getByTestId("workspace-autonomy-trigger")).toHaveText(/publish/);
+  await expect(autonomy.getByTestId("workspace-autonomy-trigger")).toHaveText(
+    "Pushes and merges: Ask before merging",
+  );
   await expect(page.getByTestId("undo-toast")).toBeVisible();
   // Back to Automatic asks first, since nothing asks after it.
-  await approval.getByRole("radio", { name: "Automatic" }).click();
+  await approval.getByRole("radio", { name: "Allow" }).click();
   const confirm = page.getByTestId("merge-approval-confirm");
   await expect(approval.getByRole("radio", { name: "Ask" })).toBeChecked();
   await confirm.getByRole("button", { name: "Merge automatically" }).click();
   await expect(confirm).toBeHidden();
-  await expect(approval.getByRole("radio", { name: "Automatic" })).toBeChecked();
-  await expect(autonomy.getByTestId("workspace-autonomy-trigger")).toHaveText(/full/);
+  await expect(approval.getByRole("radio", { name: "Allow" })).toBeChecked();
+  await expect(autonomy.getByTestId("workspace-autonomy-trigger")).toHaveText(
+    "Pushes and merges: Allow",
+  );
 
   // The next task goes to the same orchestrator, which decides how to run it.
   await page.getByLabel("What needs doing").fill("Fix the retry test on Windows. It times out.");

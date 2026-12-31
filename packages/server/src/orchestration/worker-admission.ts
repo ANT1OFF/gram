@@ -155,7 +155,9 @@ export const makeWorkerAdmission = ({
           seatHolds.release(machine.name, seat);
           return yield* fail(
             answered.kind === "refused"
-              ? seatRefusedWords(machine.name, answered.code, answered.message)
+              ? answered.code === "pausing"
+                ? `${machine.name} is being put to rest, so no worker was placed on it. ${tool === "move_worker" ? "Move it" : "Spawn"} again in a minute.`
+                : seatRefusedWords(machine.name, answered.code, answered.message)
               : `Whether ${machine.name} has room for this worker couldn't be confirmed (${answered.message}), so it wasn't placed there. ${tool === "move_worker" ? "Move it" : "Spawn"} again in a moment.`,
           );
         }

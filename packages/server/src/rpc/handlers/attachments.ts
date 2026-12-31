@@ -99,13 +99,8 @@ export const attachmentHandlers = Effect.gen(function* () {
       }).pipe(
         Effect.tap((attachment) =>
           Effect.gen(function* () {
-            const key =
-              request.threadId === undefined || request.capture === true
-                ? undefined
-                : attachmentKey(config.dataDir, request.threadId, attachment.path);
-            if (key === undefined) return;
-            const real = yield* Effect.promise(() => tryRealPath(attachment.path));
-            if (real !== undefined) yield* objects.put(key, real);
+            if (request.threadId !== undefined && request.capture !== true)
+              yield* objects.keep(attachment.path);
           }),
         ),
       ),

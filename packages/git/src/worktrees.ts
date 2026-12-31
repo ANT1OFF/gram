@@ -410,6 +410,8 @@ export interface CreateWorktreeRequest {
   readonly branch?: string | undefined;
   /** Start point for a NEW branch; unresolvable values fall back silently. */
   readonly base?: string | undefined;
+  /** `branch` is one `origin` has: whoever creates it takes that one up first (`takeUpOriginBranch`). */
+  readonly fromOrigin?: true | "ifThere" | undefined;
   /**
    * Someone else's branch, such as a fork's PR head: nothing of the main checkout's is copied or
    * seeded in, and the checkout says so (`Checkout.untrusted`). A reused worktree marked so stays so.
@@ -504,6 +506,8 @@ export interface RestoreWorktreeRequest {
   readonly branch: string;
   /** The PR whose head recreates the branch when neither the repo nor `origin` has it. */
   readonly fromPr?: number | undefined;
+  /** With the branch gone everywhere: make it anew from the default branch, with none of its work. */
+  readonly afresh?: boolean | undefined;
   /** The checkout was someone else's (`Checkout.untrusted`): restored the same way, and marked again. */
   readonly untrusted?: boolean | undefined;
   readonly openCheckouts: ReadonlyArray<string>;
@@ -514,6 +518,8 @@ export type RestoredWorktree =
   | {
       readonly kind: "restored";
       readonly source: "local" | "origin" | "pr";
+      /** The branch was made anew from `origin`'s default branch: the earlier work isn't in it. */
+      readonly afresh?: boolean;
       readonly worktreeSetup?: NonNullable<Checkout["worktreeSetup"]>;
     }
   | { readonly kind: "branchGone" };
@@ -521,7 +527,8 @@ export type RestoredWorktree =
 /**
  * Recreates a worktree deleted outside git (`rm -rf`) or by `git worktree remove`, at `worktreeDir`
  * on `branch`: its stale registration pruned, then the local branch checked out, else `origin`'s
- * fetched, else (`fromPr`) the PR's head fetched as the branch. Then `.worktreeinclude` and the
+ * fetched, else (`fromPr`) the PR's head fetched as the branch, else (`afresh`) the branch made anew
+ * from the default branch, never over one that is still there. Then `.worktreeinclude` and the
  * permission seeding a new worktree gets. A folder already at `worktreeDir`, or the branch checked
  * out elsewhere, refuses.
  */
@@ -555,6 +562,7 @@ export const restoreWorktree = (request: RestoreWorktreeRequest) =>
         }
       });
     let source: "local" | "origin" | "pr";
+    let afresh = false;
     if (yield* branchExists(repoTop, `refs/heads/${branch}`)) {
       yield* add([request.worktreeDir, branch]);
       source = "local";
@@ -594,6 +602,16 @@ export const restoreWorktree = (request: RestoreWorktreeRequest) =>
           Effect.ensuring(Effect.ignore(git(repoTop, ["update-ref", "-d", ref]))),
         );
         source = "pr";
+      } else if (request.afresh === true) {
+        const base = yield* originBaseRef(repoTop);
+        if (base === undefined) {
+          return yield* Effect.fail(
+            invalid("This repository's default branch couldn't be found, so nothing was made."),
+          );
+        }
+        yield* add(["--no-track", "-b", branch, request.worktreeDir, base]);
+        source = "origin";
+        afresh = true;
       } else {
         return { kind: "branchGone" } satisfies RestoredWorktree;
       }
@@ -611,7 +629,11 @@ export const restoreWorktree = (request: RestoreWorktreeRequest) =>
     if (roots !== undefined) {
       yield* Effect.try(() => excludeWorktreesFolder(roots.common)).pipe(Effect.ignore);
     }
-    return { kind: "restored", source } satisfies RestoredWorktree;
+    return {
+      kind: "restored",
+      source,
+      ...(afresh ? { afresh } : {}),
+    } satisfies RestoredWorktree;
   });
 
 export type WorktreeCleanliness = "clean" | "dirty" | "unknown";

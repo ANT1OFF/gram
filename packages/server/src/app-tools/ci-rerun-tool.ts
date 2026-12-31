@@ -253,7 +253,7 @@ export const makeCiRerunTool = Effect.gen(function* () {
       const { worker, pr, head, cwd } = target;
       if (carded === false && !(yield* delegated(caller, worker)))
         return yield* refuse(
-          "Full autonomy no longer covers this rerun (the workspace was paused or its level changed); call again.",
+          "Pushes and merges are no longer set to Allow for this rerun (the workspace was paused or its setting changed); call again.",
         );
       if ((yield* headOf(cwd, pr)) !== head)
         return yield* refuse(`${prText(pr)} has a new head since; call again for it.`);

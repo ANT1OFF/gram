@@ -39,6 +39,7 @@ import {
   reviewRequestsAwaitChecks,
   reviewRequestsHideBots,
   reviewRequestsMaxAgeDays,
+  trimsOldOutputs,
   worktreeSweepOf,
   usageHistoryEnabled,
 } from "./settings.ts";
@@ -325,6 +326,17 @@ describe("workspaces.docsArchive", () => {
     expect(() =>
       Schema.decodeUnknownSync(SettingsPatch)({ workspaces: { docsArchivePrDays: 0 } }),
     ).toThrow();
+  });
+});
+
+describe("workspaces.trimOldOutputs", () => {
+  it("is off until turned on", () => {
+    expect(trimsOldOutputs(DEFAULT_SETTINGS)).toBe(false);
+    const on = applySettingsPatch(DEFAULT_SETTINGS, { workspaces: { trimOldOutputs: true } });
+    expectRoundTrip(Settings, on);
+    expect(trimsOldOutputs(on)).toBe(true);
+    const off = applySettingsPatch(on, { workspaces: { trimOldOutputs: false } });
+    expect(trimsOldOutputs(off)).toBe(false);
   });
 });
 

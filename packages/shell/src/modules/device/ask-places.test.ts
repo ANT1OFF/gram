@@ -11,7 +11,7 @@ import type { AskRequest } from "./gate.ts";
 const fake = vi.hoisted(() => ({ height: 200, views: [] as unknown[], windows: [] as unknown[] }));
 vi.mock("electron", async () => (await import("./ask-electron.testing.ts")).fakeElectron(fake));
 
-const { BrowserWindow: FakeWindow } = await import("electron");
+const { app, BrowserWindow: FakeWindow } = await import("electron");
 const { makeAskPlaces, PLACE_HOLDS_MS } = await import("./ask-places.ts");
 
 interface View {
@@ -324,5 +324,32 @@ describe("the place a page keeps for an ask", () => {
     await vi.advanceTimersByTimeAsync(ASK_ARM_MS);
     w.press(apart, "allow");
     expect(await answer).toMatchObject({ allowed: true });
+  });
+
+  it("opens no such window while the app quits, and does again once the quit is called off", async () => {
+    const w = world();
+    app.emit("before-quit");
+    const { answer } = w.asks("r1");
+    w.places.openApart();
+    expect(await settled(answer)).toBe("waits");
+    expect(fake.windows).toEqual([w.host]);
+    expect(await w.places.place("r1", BOX)).toBe(200);
+
+    w.places.stayed();
+    w.places.openApart();
+    expect(await settled(answer)).toBe("waits");
+    const apart = { webContents: (fake.windows as View[]).at(-1)!.webContents } as View;
+    await vi.advanceTimersByTimeAsync(ASK_ARM_MS);
+    w.press(apart, "allow");
+    expect(await answer).toMatchObject({ allowed: true });
+
+    app.emit("before-quit");
+    const again = w.asks("r2");
+    (fake.windows as BrowserWindow[]).at(-1)!.destroy();
+    w.places.openApart();
+    expect(await settled(again.answer)).toBe("waits");
+    expect(fake.windows).toHaveLength(2);
+    w.places.close();
+    expect(await again.answer).toEqual({ allowed: false });
   });
 });

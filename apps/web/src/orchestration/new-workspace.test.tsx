@@ -225,7 +225,7 @@ describe("NewWorkspaceSheet", { timeout: 20_000 }, () => {
     await screen.findByRole("form", { name: "New workspace" });
     const autonomy = screen.getByTestId("autonomy");
     expect(autonomy.textContent).not.toMatch(/merges pull requests|auto-merge/);
-    expect(within(autonomy).getByRole("radio", { name: /Full/ }).textContent).toContain(
+    expect(within(autonomy).getByRole("radio", { name: /Allow/ }).textContent).toContain(
       "You merge.",
     );
   });
@@ -352,7 +352,7 @@ describe("NewWorkspaceSheet", { timeout: 20_000 }, () => {
     await screen.findByRole("form", { name: "New workspace" });
     fireEvent.click(
       within(screen.getByTestId("autonomy")).getByRole("radio", {
-        name: /Publish/,
+        name: /Ask before merging/,
       }),
     );
     fireEvent.click(screen.getByTestId("new-workspace-start"));
@@ -387,8 +387,8 @@ describe("NewWorkspaceSheet", { timeout: 20_000 }, () => {
     expect(within(autonomy).getAllByTestId("segment-slab")).toHaveLength(1);
     expect(within(autonomy).getAllByTestId("choice-check")).toHaveLength(1);
 
-    fireEvent.click(within(autonomy).getByRole("radio", { name: "Publish" }));
-    await waitFor(() => expect(marked().map(({ name }) => name)).toEqual(["Publish"]));
+    fireEvent.click(within(autonomy).getByRole("radio", { name: "Ask before merging" }));
+    await waitFor(() => expect(marked().map(({ name }) => name)).toEqual(["Ask before merging"]));
     expect(marked()[0]!.slab).toContain("choice-selected");
     expect(marked()[0]!.check).toBe(true);
   });

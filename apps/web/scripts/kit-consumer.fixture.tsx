@@ -135,7 +135,7 @@ export function KitPage({ pick }: { pick: (level: Level) => void }) {
       <Skeleton className="h-7 w-40" />
       <Shimmer>Loading members…</Shimmer>
       <Badge variant="success">Passing</Badge>
-      <Badge variant="warning">Bypass</Badge>
+      <Badge variant="warning">Allow all</Badge>
       <Alert variant="warning">
         <AlertTitle>Writes go live</AlertTitle>
       </Alert>

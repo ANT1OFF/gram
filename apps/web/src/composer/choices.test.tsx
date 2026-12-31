@@ -51,7 +51,6 @@ const sections = ({
     shortcut: { id: "composer.effort", keys: "mod+shift+e" },
   }),
   modeSection({
-    agent,
     value: mode,
     onChange: on.mode ?? (() => {}),
     shortcut: { id: "composer.mode", keys: "mod+shift+a" },
@@ -94,7 +93,7 @@ describe("the choices chip", () => {
     expect(chip().querySelector('[data-testid="speed-glyph"]')?.getAttribute("data-speed")).toBe(
       "fast",
     );
-    expect(chip().getAttribute("aria-label")).toMatch(/ · Mode: Bypass \(.+A\) · Speed: Fast$/);
+    expect(chip().getAttribute("aria-label")).toMatch(/ · Mode: Allow all \(.+A\) · Speed: Fast$/);
   });
 
   it("names its agent and every value in its tooltip, one line each", async () => {
@@ -106,15 +105,15 @@ describe("the choices chip", () => {
         agentLabel="Claude"
       />,
     );
-    expect(chip().getAttribute("aria-description")).toMatch(/^Claude\. Bypass permissions/);
+    expect(chip().getAttribute("aria-description")).toMatch(/^Claude\. Allow all/);
     await user.hover(chip());
     const tip = await screen.findByText(/^Claude · Claude Opus/);
     expect(tip.textContent?.split("\n")).toEqual([
       expect.stringMatching(/^Claude · Claude Opus \(.+\)$/),
       expect.stringMatching(/^Effort: Extra high \(.+\)$/),
-      expect.stringMatching(/^Mode: Bypass \(.+\)$/),
+      expect.stringMatching(/^Mode: Allow all \(.+\)$/),
       "Speed: CLI default",
-      "Bypass permissions: tools run without asking for approval.",
+      "Allow all: tools run without asking for approval.",
     ]);
     expect(chip().getAttribute("data-warning")).toBe("true");
   });

@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { SqlClient } from "../platform/unstable.ts";
 import { MergeVetoNotes, type VetoNotes } from "./merge-default.ts";
 import { armDefaultDecision, writePrMergeDecision } from "./pr-merge-decisions.ts";
+import { clonedTestStore } from "./test-database.ts";
 import { ThreadStore } from "./thread-store.ts";
 
 // Invented repositories and threads only: no real pull request, account or database. Nothing in
@@ -82,8 +83,6 @@ const gram = Effect.gen(function* () {
   return { store, sql, binding, armDefault, intentOf, fence };
 });
 
-const inMemory = ThreadStore.layerSqlite(":memory:");
-
 describe("arming a merge by default", () => {
   it.effect(
     "the store barrier and a missing or invalid cutoff block even the conditional insert",
@@ -100,7 +99,7 @@ describe("arming a merge by default", () => {
         expect(yield* store.prMergeDecision(pr)).toBeUndefined();
         yield* sql`UPDATE pr_merge_decision_marks SET at=1`;
         expect(yield* arm()).toEqual(expect.any(String));
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect(
@@ -122,7 +121,7 @@ describe("arming a merge by default", () => {
         expect(yield* arm()).toBeUndefined();
         yield* sql`DELETE FROM threads WHERE id='unknown'`;
         expect((yield* arm())?.id).toBe(owner);
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect("the grant and its main intent commit together or both roll back", () =>
@@ -154,7 +153,7 @@ describe("arming a merge by default", () => {
         authorization: token,
       });
       expect(yield* arm()).toBeUndefined();
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect("only where the pull request has no decision at all, and no open card", () =>
@@ -215,7 +214,7 @@ describe("arming a merge by default", () => {
         1,
       ).pipe(Effect.exit);
       expect(died._tag).toBe("Failure");
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect("stands on the thread's main binding under its own decision only", () =>
@@ -236,7 +235,7 @@ describe("arming a merge by default", () => {
         boundPr: bound({ ...manual, defaultAuthorization: "forged" }),
       }));
       expect(yield* intentOf(owner)).toBeUndefined();
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 });
 
@@ -250,7 +249,7 @@ describe("revoking a default merge", () => {
         yield* store.recordPrMergeDecision({ ...pr, kind, actor: "someone-else" });
         expect(yield* intentOf(owner)).toBeUndefined();
         expect(yield* store.prMergeDecision(pr)).toMatchObject({ kind, actor: "someone-else" });
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(clonedTestStore)),
     );
 
   it.effect("the owner's own stop takes it off in the edit it makes", () =>
@@ -266,7 +265,7 @@ describe("revoking a default merge", () => {
       const after = yield* store.getThread(owner);
       expect(after.title).toBe("stopped it");
       expect(after.boundPr?.mergeWhenReady).toBeUndefined();
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect("a stop never takes a manual intent", () =>
@@ -276,7 +275,7 @@ describe("revoking a default merge", () => {
       yield* store.updateThread(person, (t) => ({ ...t, boundPr: bound(manual) }));
       yield* store.recordPrMergeDecision({ ...pr, kind: "stopped", actor: "someone-else" });
       expect(yield* intentOf(person)).toEqual(manual);
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect("a weak decision alone leaves it standing", () =>
@@ -286,7 +285,7 @@ describe("revoking a default merge", () => {
       const authorization = yield* armDefault(owner);
       yield* store.recordPrMergeDecision({ ...pr, kind: "uncertain", actor: "runtime" });
       expect(yield* intentOf(owner)).toMatchObject({ defaultAuthorization: authorization });
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   for (const kind of ["armed", "held", "dispatched"] as const)
@@ -301,7 +300,7 @@ describe("revoking a default merge", () => {
         yield* store.recordPrMergeDecision({ ...pr, kind: "stopped", actor: "someone" });
         expect(yield* intentOf(owner)).toBeUndefined();
         expect(yield* fence(owner, authorization)).toBe("stale");
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(clonedTestStore)),
     );
 
   it.effect("a merge card raised on it revokes it, and its withdrawal brings nothing back", () =>
@@ -325,7 +324,7 @@ describe("revoking a default merge", () => {
       // Nor can a fresh default take its place: the card's reservation left uncertainty behind.
       expect(yield* armDefaultDecision(sql, pr, owner, 3)).toBeUndefined();
       expect(yield* store.prMergeDecision(pr)).toMatchObject({ kind: "uncertain" });
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 });
 
@@ -346,7 +345,7 @@ describe("taking a default's binding away", () => {
         boundPr: bound({ ...manual, defaultAuthorization: authorization }),
       }));
       expect(yield* intentOf(owner)).toBeUndefined();
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect("a move to an extra binding takes it off and invalidates it", () =>
@@ -367,7 +366,7 @@ describe("taking a default's binding away", () => {
         extraPrs: [],
       }));
       expect((yield* store.getThread(owner)).boundPr?.mergeWhenReady).toBeUndefined();
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect("closing its thread invalidates it, so a reopen comes back without it", () =>
@@ -383,7 +382,7 @@ describe("taking a default's binding away", () => {
       });
       yield* store.insertThread(copy);
       expect((yield* store.getThread(owner)).boundPr?.mergeWhenReady).toBeUndefined();
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 });
 
@@ -452,7 +451,7 @@ describe("the launch fence's last check", () => {
       expect(yield* store.prMergeDecision({ ...pr, number: 53 })).toMatchObject({
         kind: "uncertain",
       });
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect("goes under its own standing token", () =>
@@ -462,7 +461,7 @@ describe("the launch fence's last check", () => {
       const authorization = yield* armDefault(owner);
       expect(yield* fence(owner, authorization)).toBe(true);
       expect((yield* store.listMergeFences)[0]?.pending).toMatchObject({ authorization });
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect(
@@ -482,7 +481,7 @@ describe("the launch fence's last check", () => {
         expect(yield* intentOf(owner)).toEqual(manual);
         // Its own launch, manual, goes.
         expect(yield* fence(owner)).toBe(true);
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect("ends one while a merge card waits on the pull request", () =>
@@ -496,14 +495,14 @@ describe("the launch fence's last check", () => {
       expect(yield* fence(owner, authorization)).toBe("stale");
       expect(yield* intentOf(owner)).toBeUndefined();
       expect(yield* store.prMergeDecision(pr)).toMatchObject({ kind: "uncertain", actor: "stale" });
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect("ends one whose intent is gone", () =>
     Effect.gen(function* () {
       const { binding, fence } = yield* gram;
       expect(yield* fence(yield* binding("owner"), "never-armed")).toBe("stale");
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 });
 
@@ -532,7 +531,7 @@ describe("a stop or decline after a merge launched", () => {
       expect(notes.inFlight).toBeUndefined();
       yield* stop(12);
       expect(notes.inFlight).toContain("acme/app#12 had already been launched");
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 });
 
@@ -561,7 +560,7 @@ describe("a thread coming into the store", () => {
       });
       expect(yield* store.prMergeDecision({ ...pr, number: 30 })).toBeUndefined();
       expect(yield* store.prMergeDecision({ ...pr, number: 31 })).toBeUndefined();
-    }).pipe(Effect.provide(inMemory)),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect(
@@ -586,6 +585,6 @@ describe("a thread coming into the store", () => {
         yield* store.updateThread(holder, ({ extraPrs: _, ...t }) => t);
         const restored = yield* store.insertThread(copy);
         expect(restored.boundPr?.mergeWhenReady?.defaultAuthorization).toBeUndefined();
-      }).pipe(Effect.provide(inMemory)),
+      }).pipe(Effect.provide(clonedTestStore)),
   );
 });

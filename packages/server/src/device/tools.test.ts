@@ -22,7 +22,7 @@ import { ActingPerson } from "../embedding/person.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { waitReal } from "../orchestration/test-harness.ts";
-import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { PersonsAnswer } from "../runtime/persons-answer.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ThreadWaits } from "../waits/service.ts";

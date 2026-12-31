@@ -1,4 +1,10 @@
-import type { FsSearchLimit, FsSearchMatch, FsSearchRange, ThreadId } from "@gram/contracts";
+import type {
+  FsSearchLimit,
+  FsSearchMatch,
+  FsSearchRange,
+  FsSearchResult,
+  ThreadId,
+} from "@gram/contracts";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { SquareArrowUpRightExit } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
@@ -9,6 +15,8 @@ import { formatCount } from "@/lib/format";
 import { useOpenInEditor, useOpensLocally } from "@/editor/use-open-in-editor";
 import { useDebounced } from "@/lib/timers";
 
+import { useFilesAlone } from "./alone";
+import type { TreeRoot } from "./file-tree";
 import { filesProblem } from "./files-problem";
 import type { FilesSearch } from "./files-store";
 
@@ -20,6 +28,46 @@ const LIMIT_TEXT: Record<FsSearchLimit, string> = {
   matches: "The search stopped at 2,000 results. Narrow it down to see the rest.",
   bytes: "The search stopped at its output limit. Narrow it down to see the rest.",
   time: "The search took too long and stopped. Narrow it down and try again.",
+};
+
+interface SearchFrom {
+  readonly at: number;
+  readonly offset: number;
+}
+
+const FROM_THE_START: SearchFrom = { at: 0, offset: 0 };
+
+const searchedIn = async (
+  roots: readonly (TreeRoot | undefined)[],
+  from: SearchFrom,
+  search: (root: string | undefined, offset: number) => Promise<FsSearchResult>,
+): Promise<{
+  readonly matches: readonly FsSearchMatch[];
+  readonly next?: SearchFrom;
+  readonly limitedBy?: FsSearchLimit;
+}> => {
+  const matches: FsSearchMatch[] = [];
+  let limitedBy: FsSearchLimit | undefined;
+  for (let at = from.at; at < roots.length; at += 1) {
+    const root = roots[at];
+    const page = await search(root?.path, at === from.at ? from.offset : 0);
+    for (const match of page.matches)
+      matches.push(
+        root === undefined
+          ? match
+          : { ...match, relativePath: `${root.name}/${match.relativePath}` },
+      );
+    limitedBy ??= page.limitedBy;
+    const next =
+      page.nextOffset !== undefined
+        ? { at, offset: page.nextOffset }
+        : matches.length >= PAGE && at + 1 < roots.length
+          ? { at: at + 1, offset: 0 }
+          : undefined;
+    if (next !== undefined)
+      return { matches, next, ...(limitedBy === undefined ? {} : { limitedBy }) };
+  }
+  return { matches, ...(limitedBy === undefined ? {} : { limitedBy }) };
 };
 
 const count = (n: number, noun: string) => `${formatCount(n)} ${noun}${n === 1 ? "" : "s"}`;
@@ -40,16 +88,19 @@ export function searchStatus(
 }
 
 /**
- * "Search in files": content matches in the checkout as a list of results. Arrow keys move between
- * results; Enter previews one at its line; Shift+Enter opens it in the editor.
+ * "Search in files": content matches in the checkout as a list of results, or in each of several
+ * `roots` in turn, named before the path. Arrow keys move between results; Enter previews one at
+ * its line; Shift+Enter opens it in the editor.
  */
 export function FilesSearchResults({
   threadId,
+  roots,
   search,
   onOpen,
   onExit,
 }: {
   threadId: ThreadId;
+  roots?: readonly TreeRoot[] | undefined;
   search: FilesSearch;
   onOpen: (match: FsSearchMatch) => void;
   /** Called on ArrowUp from the first result, to hand focus back to the search field. */
@@ -58,17 +109,28 @@ export function FilesSearchResults({
   const api = useApi();
   const debounced = useDebounced(search, DEBOUNCE_MS);
   const enabled = debounced.query.trim().length >= MIN_SEARCH_LENGTH;
+  const several = roots !== undefined && roots.length > 1 ? roots : undefined;
   const results = useInfiniteQuery({
-    queryKey: ["fs.search", threadId, debounced.query, debounced.regex, debounced.caseSensitive],
+    queryKey: [
+      "fs.search",
+      threadId,
+      debounced.query,
+      debounced.regex,
+      debounced.caseSensitive,
+      several?.map(({ path }) => path),
+    ],
     queryFn: ({ pageParam }) =>
-      api.fsSearch(threadId, debounced.query, {
-        regex: debounced.regex,
-        caseSensitive: debounced.caseSensitive,
-        offset: pageParam,
-        limit: PAGE,
-      }),
-    initialPageParam: 0,
-    getNextPageParam: (last) => last.nextOffset,
+      searchedIn(several ?? [undefined], pageParam, (root, offset) =>
+        api.fsSearch(threadId, debounced.query, {
+          ...(root === undefined ? {} : { root }),
+          regex: debounced.regex,
+          caseSensitive: debounced.caseSensitive,
+          offset,
+          limit: PAGE,
+        }),
+      ),
+    initialPageParam: FROM_THE_START,
+    getNextPageParam: (last) => last.next,
     enabled,
     retry: false,
     staleTime: 10_000,
@@ -86,7 +148,7 @@ export function FilesSearchResults({
   return (
     <div data-testid="files-search" className="flex flex-col text-meta">
       <p role="status" aria-live="polite" className="px-2 py-1.5 text-muted-foreground">
-        {searchStatus(state, matches, last?.nextOffset !== undefined)}
+        {searchStatus(state, matches, last?.next !== undefined)}
       </p>
       {results.status === "error" && (
         <p role="alert" className="px-2 pb-2 text-destructive">
@@ -105,7 +167,7 @@ export function FilesSearchResults({
           onExit={onExit}
         />
       )}
-      {enabled && last?.nextOffset !== undefined && (
+      {enabled && last?.next !== undefined && (
         <Button
           type="button"
           size="xs"
@@ -134,7 +196,8 @@ function ResultList({
   onExit: () => void;
 }) {
   const openInEditor = useOpenInEditor();
-  const local = useOpensLocally();
+  const alone = useFilesAlone() !== undefined;
+  const local = useOpensLocally() && !alone;
   const [active, setActive] = useState(0);
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
 

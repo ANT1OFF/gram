@@ -38,14 +38,11 @@ import { EventHub } from "../events/event-hub.ts";
 import { expandHome } from "../fs/folders.ts";
 import type { HostFileReads } from "../host/file-reads.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
+import { ServerRecords } from "../persistence/server-records.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
-import { SqlClient, type SqlError } from "../platform/unstable.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import type { ObservedOutput } from "./observed.ts";
 import * as Schema from "effect/Schema";
-
-const run = <A>(effect: Effect.Effect<A, SqlError>) =>
-  effect.pipe(Effect.catch((error) => Effect.die(error)));
 
 interface OutputsQuery {
   readonly kind?: OutputKind | undefined;
@@ -102,7 +99,8 @@ const parseCursor = (cursor: string): { at: number; seq: number } | undefined =>
   return match === null ? undefined : { at: Number(match[1]), seq: Number(match[2]) };
 };
 
-interface Row {
+/** A recorded file with what its thread is, as the list reads it. */
+export interface OutputRow {
   readonly seq: number;
   readonly thread_id: string;
   readonly path: string;
@@ -116,13 +114,41 @@ interface Row {
   readonly feature: string | null;
 }
 
+/** What the store keeps of a file a thread produced; `kind` and `source` as they were written. */
+export interface StoredOutput {
+  readonly path: string;
+  readonly kind: string;
+  readonly source: string;
+  readonly mediaType: string;
+  readonly size: number;
+  readonly mtime: number;
+}
+
+export interface OutputRows {
+  readonly find: (
+    threadId: ThreadId,
+    path: string,
+  ) => Effect.Effect<Omit<StoredOutput, "path" | "mediaType"> | undefined>;
+  /** Records a file at `at`, in the place of what was recorded of its path. */
+  readonly put: (threadId: ThreadId, output: StoredOutput, at: number) => Effect.Effect<void>;
+  /** A workspace's files, latest first, from after `after` on; none of its dream threads'. */
+  readonly page: (
+    workspaceId: WorkspaceId,
+    query: {
+      readonly kind: OutputKind | undefined;
+      readonly after: { readonly at: number; readonly seq: number } | undefined;
+      readonly limit: number;
+    },
+  ) => Effect.Effect<ReadonlyArray<OutputRow>>;
+}
+
 const isKind = Schema.is(OutputKind);
 const isSource = Schema.is(OutputSource);
 
-const toOutput = (row: Row): ReadonlyArray<WorkspaceOutput> =>
+const toOutput = (row: OutputRow): ReadonlyArray<WorkspaceOutput> =>
   isKind(row.kind) && isSource(row.source) ? [outputOf(row, row.kind, row.source)] : [];
 
-const outputOf = (row: Row, kind: OutputKind, source: OutputSource): WorkspaceOutput => ({
+const outputOf = (row: OutputRow, kind: OutputKind, source: OutputSource): WorkspaceOutput => ({
   id: String(row.seq),
   threadId: ThreadId.make(row.thread_id),
   threadTitle: row.title ?? "",
@@ -174,7 +200,7 @@ export class WorkspaceOutputs extends Context.Service<WorkspaceOutputs, Workspac
   static readonly layer: Layer.Layer<
     WorkspaceOutputs,
     never,
-    EventHub | ThreadStore | ThreadRuntimes | ServerConfig | SqlClient.SqlClient
+    EventHub | ThreadStore | ThreadRuntimes | ServerConfig | ServerRecords
   > = Layer.effect(
     WorkspaceOutputs,
     Effect.gen(function* () {
@@ -182,7 +208,7 @@ export class WorkspaceOutputs extends Context.Service<WorkspaceOutputs, Workspac
       const store = yield* ThreadStore;
       const runtimes = yield* ThreadRuntimes;
       const config = yield* ServerConfig;
-      const sql = yield* SqlClient.SqlClient;
+      const { outputs: stored } = yield* ServerRecords;
       const attachments = attachmentsDir(config.dataDir);
       const objects = yield* ObjectStore;
       const hosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
@@ -227,11 +253,7 @@ export class WorkspaceOutputs extends Context.Service<WorkspaceOutputs, Workspac
           const threadId = thread.id;
           const kind = outputKindOf(checked.path, source);
           const mediaType = outputMediaType(checked.path);
-          const known = yield* run(
-            sql<{ kind: string; source: string; size: number; mtime: number }>`SELECT kind, source,
-                size, mtime FROM thread_outputs WHERE thread_id = ${threadId} AND path = ${checked.path}`,
-          );
-          const same = known[0];
+          const same = yield* stored.find(threadId, checked.path);
           if (
             same !== undefined &&
             same.kind === kind &&
@@ -241,15 +263,8 @@ export class WorkspaceOutputs extends Context.Service<WorkspaceOutputs, Workspac
           )
             return false;
           const at = yield* Clock.currentTimeMillis;
-          yield* run(
-            sql`INSERT INTO thread_outputs
-                (thread_id, path, kind, source, media_type, size, mtime, at)
-              VALUES (${threadId}, ${checked.path}, ${kind}, ${source}, ${mediaType},
-                ${checked.size}, ${checked.mtime}, ${at})
-              ON CONFLICT(thread_id, path) DO UPDATE SET kind = excluded.kind,
-                source = excluded.source, media_type = excluded.media_type,
-                size = excluded.size, mtime = excluded.mtime, at = excluded.at`,
-          );
+          const { path, size, mtime } = checked;
+          yield* stored.put(threadId, { path, kind, source, mediaType, size, mtime }, at);
           return true;
         });
 
@@ -340,24 +355,11 @@ export class WorkspaceOutputs extends Context.Service<WorkspaceOutputs, Workspac
             return yield* new InvalidState({ message: "That isn't a page of this list" });
           }
           const limit = Math.min(query.limit ?? OUTPUTS_PAGE, OUTPUTS_PAGE_MAX);
-          const kind = query.kind ?? null;
-          const afterAt = after?.at ?? null;
-          const afterSeq = after?.seq ?? null;
-          const rows = yield* run(
-            sql<Row>`SELECT o.seq, o.thread_id, o.path, o.kind, o.source, o.media_type, o.size, o.at,
-                json_extract(t.thread_json, '$.title') AS title,
-                json_extract(t.thread_json, '$.role') AS role,
-                json_extract(t.thread_json, '$.spawnedBy.feature') AS feature
-              FROM thread_outputs o JOIN threads t ON t.id = o.thread_id
-              WHERE json_valid(t.thread_json)
-                AND json_extract(t.thread_json, '$.workspaceId') = ${workspaceId}
-                AND coalesce(json_extract(t.thread_json, '$.role'), '') <> 'dream'
-                AND (${kind} IS NULL OR o.kind = ${kind})
-                AND (${afterAt} IS NULL OR o.at < ${afterAt}
-                  OR (o.at = ${afterAt} AND o.seq < ${afterSeq}))
-              ORDER BY o.at DESC, o.seq DESC
-              LIMIT ${limit + 1}`,
-          );
+          const rows = yield* stored.page(workspaceId, {
+            kind: query.kind,
+            after,
+            limit: limit + 1,
+          });
           const page = rows.slice(0, limit);
           const last = page.at(-1);
           return {

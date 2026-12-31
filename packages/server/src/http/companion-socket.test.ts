@@ -308,7 +308,6 @@ describe("the companion's sign-in", () => {
             }),
           ),
         ).toBe("not refused");
-        expect(yield* outcome(rpc["computerView.stop"]({ threadId: SOLO }))).toBe("refused");
         // No desktop app started this server, so there is no hosted companion, and it says so.
         expect(yield* rpc["hostedCompanion.targets"]()).toEqual([]);
         expect(

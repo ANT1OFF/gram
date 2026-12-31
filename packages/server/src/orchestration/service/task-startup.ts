@@ -29,7 +29,7 @@ import {
   workerModelLabel,
 } from "../rules.ts";
 import { type OrchestrationKit, underKeysOf, projectKey, startupKeysOf } from "./kit.ts";
-import { admitWorkspaceReader, projectWorkspaceOf } from "./reader-workspaces.ts";
+import { projectWorkspaceOf, targetWorkspaceOf } from "./reader-workspaces.ts";
 import type { OrchestrationShape } from "./shape.ts";
 
 /** Planning and starting a user's task, and the model a thread opens on. */
@@ -94,7 +94,7 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
           : `The orchestrator's ${own.missing === undefined ? "default " : ""}model can't run here: ${missing}. It opens on ${workerModelLabel(model)} instead.`;
       if (fullOnlyOrchestrator(model.agent) && own.model === undefined)
         return yield* new InvalidState({
-          message: `Select ${kindName(model.agent)} explicitly for a Full autonomy workspace, or choose Claude Code or Codex.`,
+          message: `Select ${kindName(model.agent)} explicitly for a workspace that allows pushes and merges, or choose Claude Code or Codex.`,
         });
       if (!admittedForRole(model.agent, "orchestrator"))
         return yield* new InvalidState({
@@ -130,15 +130,7 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
     Effect.gen(function* () {
       const settings = yield* store.getSettings;
       const { target } = input;
-      const state =
-        "workspaceId" in target
-          ? yield* store.getWorkspace(target.workspaceId)
-          : yield* projectWorkspaceOf(
-              yield* store.listWorkspaces,
-              target.projectId,
-              yield* store.listProjects,
-            );
-      if (state !== undefined) yield* admitWorkspaceReader(state);
+      const state = yield* targetWorkspaceOf(store, target);
       const projectIds =
         state?.workspace.projectIds ?? ("projectId" in target ? [target.projectId] : []);
       yield* projectsOf(projectIds);

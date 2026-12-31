@@ -1,9 +1,17 @@
-import { hostOf, InvalidState, type Thread, type ThreadId, ThreadNotFound } from "@gram/contracts";
+import {
+  hostOf,
+  InvalidState,
+  type RequestAnswer,
+  type ThreadId,
+  ThreadNotFound,
+  workerModeWithin,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import {
   admitThread,
   keepsOwner,
   answerAdmission,
+  currentCaller,
   asAMembersAnswer,
   mayPlaceAwaited,
   mayReachThread,
@@ -12,18 +20,56 @@ import {
   NOT_YOUR_MACHINE,
   type OwnerOf,
 } from "../host/ownership.ts";
+import {
+  mayActOnThread,
+  NOT_YOUR_WORKSPACE,
+  type ThreadsAndWorkspaces,
+} from "../host/workspace-owner.ts";
+import { ActingPerson } from "../embedding/person.ts";
 import type { ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
+
+const orAbsent = (threadId: ThreadId) => (ok: boolean) =>
+  ok ? Effect.void : Effect.fail(new ThreadNotFound({ threadId }));
 
 export const ownedRuntimes = (
   runtimes: ThreadRuntimesShape,
-  getThread: (threadId: ThreadId) => Effect.Effect<Thread, unknown>,
+  store: ThreadsAndWorkspaces,
   ownerOf: OwnerOf,
 ): ThreadRuntimesShape => {
-  const admit = (threadId: ThreadId) => admitThread(getThread, ownerOf, threadId);
-  const admitOrAbsent = (threadId: ThreadId) =>
-    Effect.flatMap(mayReachThread(getThread, ownerOf, threadId), (ok) =>
-      ok ? Effect.void : Effect.fail(new ThreadNotFound({ threadId })),
+  const { getThread } = store;
+  const mayAct = (threadId: ThreadId) => mayActOnThread(store, threadId);
+  const admit = (threadId: ThreadId) =>
+    Effect.andThen(
+      admitThread(getThread, ownerOf, threadId),
+      Effect.flatMap(mayAct(threadId), (ok) =>
+        ok ? Effect.void : Effect.fail(new InvalidState({ message: NOT_YOUR_WORKSPACE, threadId })),
+      ),
     );
+  const stoppable = (threadId: ThreadId) =>
+    Effect.flatMap(mayReachThread(getThread, ownerOf, threadId), orAbsent(threadId));
+  const admitOrAbsent = (threadId: ThreadId) =>
+    Effect.andThen(stoppable(threadId), Effect.flatMap(mayAct(threadId), orAbsent(threadId)));
+  const admission = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const how = yield* answerAdmission(getThread, ownerOf, threadId);
+      if (how !== "owner" || (yield* mayAct(threadId))) return how;
+      return (yield* ActingPerson) === undefined ? undefined : "member";
+    });
+  const sharedOfWorker = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const thread = yield* getThread(threadId);
+      if (thread.spawnedBy === undefined || thread.workspaceId === undefined) return undefined;
+      return (yield* store.getWorkspace(thread.workspaceId)).shared;
+    }).pipe(Effect.orElseSucceed(() => undefined));
+  const asTaken = (threadId: ThreadId, how: "owner" | "member", given: RequestAnswer) =>
+    Effect.gen(function* () {
+      const answer = how === "member" ? asAMembersAnswer(given) : given;
+      if (answer.kind !== "plan" || answer.decision !== "approve") return answer;
+      const limit = (yield* sharedOfWorker(threadId))?.limits.workerMode;
+      return limit === undefined
+        ? answer
+        : { ...answer, mode: workerModeWithin(answer.mode ?? "acceptEdits", limit) };
+    });
   return {
     ...runtimes,
     sideChats: {
@@ -69,6 +115,14 @@ export const ownedRuntimes = (
           ),
         });
       }),
+    branchPoint: (threadId, ...rest) =>
+      Effect.andThen(admit(threadId), runtimes.branchPoint(threadId, ...rest)),
+    branch: (point, options) =>
+      Effect.andThen(admit(point.thread.id), runtimes.branch(point, options)),
+    rewindPoint: (threadId, messageId) =>
+      Effect.andThen(admit(threadId), runtimes.rewindPoint(threadId, messageId)),
+    rewindTo: (point, files) =>
+      Effect.andThen(admit(point.thread.id), runtimes.rewindTo(point, files)),
     updateThread: (threadId, ...rest) =>
       Effect.andThen(admitOrAbsent(threadId), runtimes.updateThread(threadId, ...rest)),
     addDirectories: (threadId, ...rest) =>
@@ -86,18 +140,15 @@ export const ownedRuntimes = (
     markCompleted: (threadId, ...rest) =>
       Effect.andThen(admitOrAbsent(threadId), runtimes.markCompleted(threadId, ...rest)),
     interrupt: (threadId, options) =>
-      Effect.andThen(admitOrAbsent(threadId), runtimes.interrupt(threadId, options)),
+      Effect.andThen(stoppable(threadId), runtimes.interrupt(threadId, options)),
     stopAtToolBoundary: (threadId) =>
       Effect.andThen(admitOrAbsent(threadId), runtimes.stopAtToolBoundary(threadId)),
     respond: (threadId, requestId, answer, shown) =>
-      Effect.flatMap(answerAdmission(getThread, ownerOf, threadId), (how) =>
+      Effect.flatMap(admission(threadId), (how) =>
         how === undefined
           ? Effect.fail(new InvalidState({ message: NOT_YOUR_MACHINE, threadId }))
-          : runtimes.respond(
-              threadId,
-              requestId,
-              how === "member" ? asAMembersAnswer(answer) : answer,
-              shown,
+          : Effect.flatMap(asTaken(threadId, how, answer), (taken) =>
+              runtimes.respond(threadId, requestId, taken, shown),
             ),
       ),
     respondMany: (answers) =>
@@ -105,12 +156,10 @@ export const ownedRuntimes = (
         const reachable: Array<boolean> = [];
         const taken: Array<(typeof answers)[number]> = [];
         for (const each of answers) {
-          const how = yield* answerAdmission(getThread, ownerOf, each.threadId);
+          const how = yield* admission(each.threadId);
           reachable.push(how !== undefined);
           if (how !== undefined)
-            taken.push(
-              how === "member" ? { ...each, answer: asAMembersAnswer(each.answer) } : each,
-            );
+            taken.push({ ...each, answer: yield* asTaken(each.threadId, how, each.answer) });
         }
         const given = taken.length === 0 ? [] : yield* runtimes.respondMany(taken);
         let next = 0;
@@ -127,8 +176,18 @@ export const ownedRuntimes = (
       }),
     stopTask: (threadId, ...rest) =>
       Effect.andThen(admit(threadId), runtimes.stopTask(threadId, ...rest)),
-    setMode: (threadId, ...rest) =>
-      Effect.andThen(admit(threadId), runtimes.setMode(threadId, ...rest)),
+    setMode: (threadId, mode) =>
+      Effect.gen(function* () {
+        yield* admit(threadId);
+        const shared =
+          (yield* currentCaller) === undefined ? undefined : yield* sharedOfWorker(threadId);
+        if (shared !== undefined && workerModeWithin(mode, shared.limits.workerMode) !== mode)
+          return yield* new InvalidState({
+            message: `The shared project “${shared.name}” limits the mode workers run in here, and that one goes past it.`,
+            threadId,
+          });
+        return yield* runtimes.setMode(threadId, mode);
+      }),
     setModel: (threadId, ...rest) =>
       Effect.andThen(admit(threadId), runtimes.setModel(threadId, ...rest)),
     close: (threadId, ...rest) =>

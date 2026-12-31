@@ -43,10 +43,20 @@ export interface FilesApi {
   fsSearch(
     threadId: ThreadId,
     query: string,
-    options?: { regex?: boolean; caseSensitive?: boolean; offset?: number; limit?: number },
+    options?: {
+      /** Another of the thread's checkouts; its own when left out. */
+      root?: string;
+      regex?: boolean;
+      caseSensitive?: boolean;
+      offset?: number;
+      limit?: number;
+    },
   ): Promise<FsSearchResult>;
-  /** Every file and folder for `@` mentions: a thread's checkout, or an absolute folder. */
-  fsFiles(target: { threadId: ThreadId } | { path: string }): Promise<FsFilesResult>;
+  /**
+   * Every file and folder for `@` mentions: a thread's checkout (`path`: another of its own, or a
+   * folder in one), or an absolute folder.
+   */
+  fsFiles(target: { threadId: ThreadId; path?: string } | { path: string }): Promise<FsFilesResult>;
   /** The names in a thread's checkout that dictation spells its way (`fs.vocabulary`). */
   projectVocabulary(threadId: ThreadId): Promise<ProjectVocabulary>;
   /**

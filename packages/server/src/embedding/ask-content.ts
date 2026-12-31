@@ -1,5 +1,8 @@
 import {
+  approvalSubject,
   commandSettings,
+  revealValue,
+  type ApprovalRequest,
   type PendingRequest,
   revealHidden,
   shellCommandOf,
@@ -18,15 +21,57 @@ export const ASK_PLAN_MAX_CHARS = 50_000;
 /** The most of an approval's command, and of its description or reason, `ask.opened` carries. */
 export const ASK_COMMAND_MAX_CHARS = 10_000;
 export const ASK_WORDS_MAX_CHARS = 1000;
+/** The most of a call's input, as JSON, that `ask.opened` carries: a longer one is left out whole. */
+export const ASK_INPUT_MAX_CHARS = 50_000;
 const WARNING_CUT = "… This warning is cut. Read the rest in the thread.";
+
+/** An ask in a line: what is to be approved, the first question, or that it is a plan. */
+export const askTitle = (request: PendingRequest): string => {
+  if (request.kind === "approval") {
+    return `${request.displayName}: ${approvalSubject(request)}`.slice(0, 300);
+  }
+  if (request.kind === "question") return request.questions[0]?.question ?? "Question";
+  return "Plan";
+};
 
 const said = (words: string | undefined, max: number): string | undefined => {
   const trimmed = words?.trim();
-  return trimmed === undefined || trimmed === "" ? undefined : revealHidden(trimmed).slice(0, max);
+  return trimmed === undefined || trimmed === ""
+    ? undefined
+    : revealHidden(trimmed).slice(0, max).toWellFormed();
 };
 
+const revealed = (input: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> =>
+  Object.fromEntries(
+    Object.entries(input).map(([key, value]) => [revealHidden(key), revealValue(value)]),
+  );
+
+/** Whether it is a connector's own prompt, which its words tell apart. */
+export const isElicitation = ({ toolName }: Pick<ApprovalRequest, "toolName">) =>
+  /^mcp__.+__elicitation$/.test(toolName);
+
+/**
+ * Whether the card holds what its call would do: not a call or an edit the agent told nothing of,
+ * nor a connector's prompt without its words.
+ */
+export const saysItsCall = (
+  request: Pick<ApprovalRequest, "toolName" | "input" | "description">,
+): boolean => {
+  const { changes } = request.input;
+  if (Array.isArray(changes) && changes.length === 0) return false;
+  if (!request.toolName.startsWith("mcp__") && Object.keys(request.input).length === 0)
+    return false;
+  return !isElicitation(request) || (request.description ?? "").trim() !== "";
+};
+
+const INPUT_LEVELS = 60;
+const nestsWithin = (value: unknown, levels: number): boolean =>
+  typeof value !== "object" ||
+  value === null ||
+  (levels > 0 && Object.values(value).every((each) => nestsWithin(each, levels - 1)));
+
 const textOf = (value: unknown, max: number) =>
-  typeof value === "string" ? revealHidden(value).slice(0, max) : undefined;
+  typeof value === "string" ? revealHidden(value).slice(0, max).toWellFormed() : undefined;
 
 /**
  * What a receiver shows of an approval that only the person's own computer can allow
@@ -58,7 +103,9 @@ export const deviceContent = (request: PendingRequest) => {
  * exact command where the call runs one, the model's own words for why it makes the call, and why
  * the call asks at all (the permission rule or mode that held it), and what the agent's runtime or
  * Gram warns of about it, which no model wrote: why no Allow is taken, the host or path it asks to
- * reach, and its warnings. Hidden characters are shown.
+ * reach, and its warnings. `input` is all the call would be made with, whole or not at all
+ * (`inputLeftOut`, also when the words that say what it is for are cut), and `allowWithheld` why
+ * nobody can allow it. Hidden characters are shown.
  */
 export const approvalContent = (
   request: Extract<PendingRequest, { kind: "approval" }>,
@@ -67,7 +114,12 @@ export const approvalContent = (
   readonly description?: string;
   readonly reason?: string;
   readonly warning?: string;
+  readonly input?: Readonly<Record<string, unknown>>;
+  readonly inputLeftOut?: "too_long";
+  readonly allowWithheld?: string;
 } => {
+  const input = nestsWithin(request.input, INPUT_LEVELS) ? revealed(request.input) : undefined;
+  const fits = input !== undefined && JSON.stringify(input).length <= ASK_INPUT_MAX_CHARS;
   const command =
     request.allowWithheld === undefined
       ? said(shellCommandOf(request), ASK_COMMAND_MAX_CHARS)
@@ -89,6 +141,10 @@ export const approvalContent = (
     ].join(" "),
     Infinity,
   );
+  const wordsCut =
+    (warned?.length ?? 0) > ASK_WORDS_MAX_CHARS ||
+    (isElicitation(request) &&
+      revealHidden((request.description ?? "").trim()).length > ASK_WORDS_MAX_CHARS);
   const warning =
     warned !== undefined && warned.length > ASK_WORDS_MAX_CHARS
       ? `${warned.slice(0, ASK_WORDS_MAX_CHARS - WARNING_CUT.length)}${WARNING_CUT}`
@@ -98,6 +154,14 @@ export const approvalContent = (
     ...(description === undefined ? {} : { description }),
     ...(reason === undefined ? {} : { reason }),
     ...(warning === undefined ? {} : { warning }),
+    ...(request.onDevice !== undefined || !saysItsCall(request)
+      ? {}
+      : fits && !wordsCut
+        ? { input }
+        : { inputLeftOut: "too_long" }),
+    ...(request.allowWithheld === undefined
+      ? {}
+      : { allowWithheld: revealHidden(request.allowWithheld).slice(0, ASK_WORDS_MAX_CHARS) }),
   };
 };
 
@@ -105,7 +169,8 @@ export const approvalContent = (
  * What a receiver needs to show a question or a plan and answer it through `asks/answer`: the
  * questions with their choices, or the plan. An answer is keyed by each question's text and names
  * choices by their labels, so neither is ever cut: a question ask that doesn't fit whole is sent
- * without its questions, and a receiver sends the person to the thread. An approval carries what is decided (`approvalContent`).
+ * without its questions, and a receiver sends the person to the thread. An approval carries what is
+ * decided (`approvalContent`).
  */
 export const askContent = (
   request: PendingRequest,
@@ -117,6 +182,7 @@ export const askContent = (
   readonly description?: string;
   readonly reason?: string;
   readonly warning?: string;
+  readonly formMessage?: string;
 } => {
   if (request.kind === "approval") return approvalContent(request);
   if (request.kind === "plan") {
@@ -138,8 +204,10 @@ export const askContent = (
           (option) => option.label.length > 0 && option.label.length <= ASK_OPTION_LABEL_MAX_CHARS,
         ),
     );
-  if (!fits) return {};
+  if (!fits || (request.formMessage?.length ?? 0) > ASK_COMMAND_MAX_CHARS) return {};
+  const formMessage = said(request.formMessage, Infinity);
   return {
+    ...(formMessage === undefined ? {} : { formMessage }),
     questions: questions.map((each) => ({
       question: each.question,
       ...(each.header === "" ? {} : { header: each.header.slice(0, 200) }),

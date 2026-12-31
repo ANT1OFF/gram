@@ -76,6 +76,40 @@ export const themedSvg = (svg: string, theme: Partial<WidgetTheme>): string => {
   return `${svg.slice(0, at)}<style>:root{${declarations}}</style>${svg.slice(at)}`;
 };
 
+const TALLEST = 384;
+const NARROWEST = 320;
+
+const attribute = (tag: string, name: string): string | undefined => {
+  const found = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(tag);
+  return found?.[1] ?? found?.[2];
+};
+
+const pixels = (value: string | undefined): number | undefined =>
+  value !== undefined && /^\s*\d*\.?\d+(?:px)?\s*$/i.test(value) && Number.parseFloat(value) > 0
+    ? Number.parseFloat(value)
+    : undefined;
+
+/**
+ * The size to show `svg` at in a transcript, in pixels: its own width and height, or its viewBox's.
+ * An image of an SVG that says no width has none, and takes no room where its box fits its content.
+ */
+export const widgetSize = (svg: string): { readonly width: number; readonly height: number } => {
+  const start = rootStart(svg);
+  const end = tagEnd(svg, start);
+  const tag = end === -1 ? "" : svg.slice(start, end);
+  const box = (attribute(tag, "viewBox") ?? "").trim().split(/[\s,]+/);
+  const [boxWidth, boxHeight] = [pixels(box[2]), pixels(box[3])];
+  const [ownWidth, ownHeight] = [pixels(attribute(tag, "width")), pixels(attribute(tag, "height"))];
+  const [width, height] =
+    ownWidth !== undefined && ownHeight !== undefined
+      ? [ownWidth, ownHeight]
+      : boxWidth !== undefined && boxHeight !== undefined
+        ? [boxWidth, boxHeight]
+        : [300, 150];
+  const scale = Math.min(Math.max(1, NARROWEST / width), TALLEST / height);
+  return { width: Math.round(width * scale), height: Math.round(height * scale) };
+};
+
 /** An SVG document as an `<img>` source. */
 export const svgDataUrl = (svg: string): string =>
   `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;

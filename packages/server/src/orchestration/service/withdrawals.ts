@@ -1,9 +1,8 @@
-import type { ThreadId, WorkspaceId } from "@gram/contracts";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import { EventHub } from "../../events/event-hub.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
-import { SqlClient } from "../../platform/unstable.ts";
+import { ServerRecords } from "../../persistence/server-records.ts";
 import * as Effect from "effect/Effect";
 import { Withdrawals, type Withdrawn } from "../../persistence/default-period.ts";
 import type { OrchestrationKit } from "./kit.ts";
@@ -40,15 +39,12 @@ export const publishWithdrawals =
  */
 export const WithdrawalRefreshLive = Layer.effectDiscard(
   Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
+    const { withdrawals } = yield* ServerRecords;
     const store = yield* ThreadStore;
     const hub = yield* EventHub;
-    const [start] = yield* sql<{ rev: number }>`SELECT rev FROM feed_revision WHERE id=0`;
-    let since = start!.rev;
+    let since = yield* withdrawals.revision;
     const refresh = Effect.gen(function* () {
-      const rows = yield* sql<{ worker: ThreadId; workspace: WorkspaceId; revision: number }>`
-        SELECT worker, workspace, withdrawn_revision AS revision FROM pr_creations
-        WHERE withdrawn_revision > ${since} ORDER BY withdrawn_revision`;
+      const rows = yield* withdrawals.since(since);
       if (!rows.length) return;
       yield* hub.publish({ type: "workspaces.changed" });
       for (const { worker, workspace, revision } of rows) {

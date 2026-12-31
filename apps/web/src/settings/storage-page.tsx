@@ -1,5 +1,6 @@
 import {
   CLEANUP_INACTIVE_DAYS,
+  trimsOldOutputs,
   worktreeSweepOf,
   type ConfirmedRemoval,
   type CleanUpResult,
@@ -146,6 +147,7 @@ export function StoragePage() {
       <div className={SETTINGS_CARD}>
         <CleanUpInactive onReview={setPlanning} />
         <AutomaticCleanup />
+        <OldToolOutputs />
       </div>
       <DocsStorage />
       {status !== undefined && (
@@ -505,6 +507,34 @@ function AutomaticCleanup() {
           </div>
         )
       }
+    />
+  );
+}
+
+function OldToolOutputs() {
+  const settings = useServerSettings((s) => s.settings);
+  const save = useSaveSettings();
+  const [error, setError] = useState<string>();
+  if (settings === undefined) return null;
+  return (
+    <Toggle
+      label="Cut old tool outputs"
+      description="Labs: shorten what tools answered in idle threads, for good."
+      learnMore={
+        <p>
+          Long outputs keep their last 300 characters, after 2 idle days in threads another thread
+          started and 30 in others. Messages, tool inputs and exit codes stay. Search finds only the
+          start of old tool inputs. Gram shrinks its database once no thread has been used for an
+          hour, and saving can wait a few minutes while it does.
+        </p>
+      }
+      keywords={["labs", "disk", "space", "database", "history", "trim", "transcripts"]}
+      checked={trimsOldOutputs(settings)}
+      error={error}
+      onChange={(trimOldOutputs) => {
+        setError(undefined);
+        save({ workspaces: { trimOldOutputs } }).catch((e: unknown) => setError(errorMessage(e)));
+      }}
     />
   );
 }

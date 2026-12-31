@@ -17,27 +17,14 @@ import {
   replyOf,
   restsAfterExit,
 } from "./runtime-state.ts";
-import {
-  MACHINE_RESTART_KEY,
-  machineRestartText,
-  machineRestartToolText,
-  restartMarkerOf,
-} from "./machine-restart.ts";
-import {
-  conversationLostNotice,
-  type ConversationLost,
-  makeSessionArrival,
-  takeSessionMarks,
-} from "./session-arrival.ts";
+import { MACHINE_RESTART_KEY, machineRestartText, restartMarkerOf } from "./machine-restart.ts";
+import { type ConversationLost, makeSessionArrival, takeSessionMarks } from "./session-arrival.ts";
 import { makeSessionContinuations } from "./session-continuations.ts";
 import { queueContinuation, resumeAfterLateReconnect } from "./late-session-recovery.ts";
+import { cutToolText } from "./cut-tool-text.ts";
+import { lostNoteOf } from "./lost-note.ts";
 import { endMachineMove } from "./machine-move.ts";
-import {
-  commandDuring,
-  computeLossReason,
-  computeRecoveryNote,
-  machineLostToolText,
-} from "./machine-lost.ts";
+import { computeLossReason, computeRecoveryNote } from "./machine-lost.ts";
 import { missingThreadFolder } from "../fs/folders.ts";
 import {
   type AgentEvent,
@@ -49,15 +36,23 @@ import {
   sessionHostOf,
   LOCAL_HOST_ID,
   sendsReplies,
+  type UserInput,
 } from "@gram/contracts";
 import { UNKNOWN_FAILURE } from "./thread-error.ts";
 import { accountOf, machineAccountScope } from "./limit-wait.ts";
 import { makeFreshModelPinner, type FreshModelPinner } from "./model-slots.ts";
-import { lostSessionContextOf } from "./recent-turns.ts";
+import {
+  behindSessionContextOf,
+  lostSessionContextOf,
+  retoldContextOf,
+  seedStoppedLaunch,
+} from "./recent-turns.ts";
 
 import { dreamSupportFor, sequenceEvents, type AppToolRegistryPort } from "@gram/agents";
+import { makeOpenAnew } from "./session-anew.ts";
 import type { ResumeOptions, ResumePlans } from "./history-plans.ts";
 import { dreamRolePromptFor } from "../orchestration/dream-prompt.ts";
+import type { KeptCards } from "./kept-cards.ts";
 import type { KeptSessionsShape } from "./kept-sessions.ts";
 import { SETTLED, countCost, giveUpUntaken, handling } from "./take-up-kept.ts";
 import type { AgentHosts } from "./agent-hosts.ts";
@@ -78,10 +73,11 @@ import type { SessionRestarts } from "./session-restarts.ts";
 import type { AgentEvents } from "./agent-events.ts";
 import type { ServerApprovals } from "./server-approvals.ts";
 import type { UsageLimitReadingsShape } from "../usage/limit-readings.ts";
-import { sharedFolderNote, type SharedNoteStatus } from "../shared/note.ts";
-import { withNamedSharedFiles } from "./named-shared.ts";
+import { sharedFolderNote } from "../shared/note.ts";
+import { withNamedFiles } from "./named-shared.ts";
 import type { WorkerHostsShape } from "../host/worker-host.ts";
 import { attachedRulesFor } from "./attached-rules.ts";
+import { branchFoldersFor } from "./branch-place.ts";
 import { sessionWorktreeActivation, type makeWorktreeActivations } from "./worktree-activations.ts";
 import { scopedKeepingFailure } from "./session-scope.ts";
 import { noteEventsHandled } from "./steer-landed.ts";
@@ -92,7 +88,7 @@ const AGENT_KILLED_KEY = "agent-killed";
 
 /** What opening and ending a session read and change beside a thread's `Runtime`. */
 export interface SessionLifecycleDeps {
-  readonly kept: Pick<KeptSessionsShape, "costAt" | "noteCost" | "giveUp">;
+  readonly kept: Pick<KeptSessionsShape, "costAt" | "noteCost" | "giveUp" | "trackBackground">;
   readonly accountScopeFor: (thread: Thread) => Effect.Effect<string | undefined>;
   readonly limitReadings: Option.Option<UsageLimitReadingsShape>;
   readonly store: ThreadStoreShape;
@@ -127,6 +123,7 @@ export interface SessionLifecycleDeps {
   readonly publishUpsert: TurnLifecycle["publishUpsert"];
   readonly setRetrying: (rt: Runtime, retrying: boolean, detail?: string) => Effect.Effect<void>;
   readonly clearPendingRequests: ServerApprovals["clearPendingRequests"];
+  readonly holdCards: KeptCards["hold"];
   readonly policyFor: SessionPolicies["policyFor"];
   /**
    * The policy a session for a thread opens with, and whether the decision hook gates it
@@ -152,19 +149,14 @@ export interface SessionLifecycleDeps {
   readonly currentAppTools: () => AppToolRegistryPort | undefined;
   /** Where a session of a thread on this machine keeps its outward log (`OutwardTurns.logFor`). */
   readonly outwardLogFor: (threadId: ThreadId) => string | undefined;
-  /**
-   * The workspace's shared folder on the thread's machine, for its session, and the state of that
-   * copy for its note; none without one.
-   */
+  /** The workspace's shared folder on the thread's machine, for its session; none without one. */
   readonly sharedFolder: (
     thread: Thread,
-  ) => Effect.Effect<
-    { readonly path: string; readonly status: SharedNoteStatus | undefined } | undefined
-  >;
-  /** Brings the shared-folder files `text` names to the thread's machine before it is delivered. */
-  readonly namedShared?: (thread: Thread, text: string, steer: boolean) => Effect.Effect<void>;
-  /** The machines a thread's attached repos are on, to read their rules for its session. */
-  readonly workerHosts: Pick<WorkerHostsShape, "get">;
+  ) => Effect.Effect<Parameters<typeof sharedFolderNote>[0] | undefined>;
+  /** Brings the files `input` names to where its delivery reads them (`withNamedFiles`). */
+  readonly bringNamed: (thread: Thread, input: UserInput, steer: boolean) => Effect.Effect<void>;
+  /** The machine a session opens on, and those its attached repos are on, to read their rules. */
+  readonly workerHosts: Pick<WorkerHostsShape, "get" | "sessionReady">;
 }
 
 /** The sessions `ThreadRuntimes` runs, one per thread, each in `sessions`. */
@@ -212,6 +204,7 @@ const sessionLifecycle = (
     publishUpsert,
     setRetrying,
     clearPendingRequests,
+    holdCards,
     policyFor,
     openingPolicy,
     stillAdmitted,
@@ -226,7 +219,7 @@ const sessionLifecycle = (
     currentAppTools,
     outwardLogFor,
     sharedFolder,
-    namedShared,
+    bringNamed,
     workerHosts,
   }: SessionLifecycleDeps & {
     readonly lateRecoveries: FiberMap.FiberMap<ThreadId, void, never>;
@@ -234,11 +227,29 @@ const sessionLifecycle = (
   pinFresh: FreshModelPinner,
 ) => {
   const attachedRules = attachedRulesFor(store, workerHosts);
+  const branchFolders = branchFoldersFor(store);
   const lostSessionContext = (rt: Runtime, agent: AgentKind, movedFrom?: string) =>
     lostSessionContextOf(store, rt, agent, movedFrom);
 
-  const arrived = makeSessionArrival({ store, publishUpsert, seed: lostSessionContext });
-  const continuations = makeSessionContinuations(store, isShuttingDown, continuationBudget);
+  const arrived = makeSessionArrival({
+    store,
+    publishUpsert,
+    seed: lostSessionContext,
+    retell: (rt, agent) => retoldContextOf(store, rt, agent),
+  });
+  const openAnew = makeOpenAnew({
+    store,
+    hub,
+    publishUpsert,
+    resumeOptions,
+    seed: lostSessionContext,
+  });
+  const continuations = makeSessionContinuations(
+    store,
+    isShuttingDown,
+    continuationBudget,
+    holdCards,
+  );
 
   const resumeAfterRestart = (
     rt: Runtime,
@@ -342,24 +353,18 @@ const sessionLifecycle = (
           rt.inFlight = undefined;
           yield* syncQueue(rt);
         }
-        const { restart, lostMachine, killed, recoveredKill, recoverLate } =
+        const { waitedFor, restart, lostMachine, killed, recoveredKill, recoverLate } =
           yield* continuations.forExit(rt, stopping, exit, turnCut);
         if (
           computeIncident !== undefined &&
           (lostMachine !== undefined || restart?.kind === "fail")
         )
           rt.endedReason = (rt.endedReason ?? "") + computeLossReason(computeIncident);
-        const carriesOn = restart?.kind === "continue" || restart?.kind === "rest" || recoveredKill;
-        const lostDuring =
-          lostMachine === undefined
-            ? undefined
-            : commandDuring(
-                [...rt.open.values()].flatMap((inFlight) =>
-                  inFlight.accumulator
-                    .unfinishedTools()
-                    .map((id) => inFlight.accumulator.toolPart(id)?.["input"]),
-                ),
-              );
+        const waits = waitedFor !== undefined;
+        const carriesOn =
+          waits || restart?.kind === "continue" || restart?.kind === "rest" || recoveredKill;
+        const lostNote = lostNoteOf(rt, lostMachine);
+        const textOf = cutToolText({ waitedFor, restart, lostMachine, killed });
         yield* setBackground(rt, []);
         yield* feedLocked(
           rt,
@@ -373,23 +378,12 @@ const sessionLifecycle = (
                   errorText: "Session ended before the process exited",
                 });
               }
-              const cut =
-                restart === undefined && lostMachine === undefined && killed === undefined
-                  ? []
-                  : inFlight.accumulator.unfinishedTools();
-              const errorText =
-                restart !== undefined
-                  ? machineRestartToolText(restart.machine, restart.moved)
-                  : lostMachine !== undefined
-                    ? machineLostToolText(lostMachine)
-                    : killed === undefined
-                      ? ""
-                      : `Interrupted: ${killed} The outcome of this call is unknown.`;
+              const cut = textOf === undefined ? [] : inFlight.accumulator.unfinishedTools();
               for (const toolCallId of cut) {
                 yield* appendChunkLocked(rt, inFlight.messageId, {
                   type: "tool-output-error",
                   toolCallId,
-                  errorText,
+                  errorText: textOf?.(toolCallId) ?? "",
                 });
               }
               if (preliminary.length > 0 || cut.length > 0)
@@ -422,18 +416,7 @@ const sessionLifecycle = (
           !isShuttingDown() &&
           Option.isNone(unavailable) &&
           (endedMidTurn || Option.isNone(kept) || lostMachine !== undefined)
-            ? yield* recordFailure(
-                rt,
-                UNKNOWN_FAILURE,
-                exitDetail,
-                turnId,
-                lostMachine === undefined
-                  ? undefined
-                  : {
-                      machine: lostMachine,
-                      ...(lostDuring === undefined ? {} : { during: lostDuring }),
-                    },
-              )
+            ? yield* recordFailure(rt, UNKNOWN_FAILURE, exitDetail, turnId, lostNote)
             : undefined;
         if (isShuttingDown()) {
           yield* closeOpenMessages(rt);
@@ -453,9 +436,18 @@ const sessionLifecycle = (
         if (exitError !== undefined && turnId !== undefined) {
           yield* publishFailure(rt, exitError, turnId, replyId);
         }
-        yield* clearPendingRequests(rt, isShuttingDown() ? "runtime-shutdown" : "session-ended");
+        yield* clearPendingRequests(
+          rt,
+          isShuttingDown() ? "runtime-shutdown" : "session-ended",
+          stopping === undefined || stopping === "evict" || stopping === "awaitAnswer"
+            ? "held"
+            : undefined,
+        );
         switch (stopping) {
+          case "interrupt":
+            return yield* setStatus(rt, "idle");
           case "evict":
+          case "awaitAnswer":
           case "folderGone":
             return yield* setStatus(rt, "cold");
           case "close":
@@ -464,7 +456,7 @@ const sessionLifecycle = (
           case "rewind":
             return;
           case undefined: {
-            if (restart?.kind === "rest" || atRest) {
+            if (waits || restart?.kind === "rest" || atRest) {
               rt.endedReason = undefined;
               return yield* setStatus(rt, "cold");
             }
@@ -589,27 +581,39 @@ const sessionLifecycle = (
           });
         const dreamMode = dreamSupport?.mode;
         const everyone = currentAppTools();
-        const sessionAppTools = sendsReplies(thread) ? (everyone?.replying ?? everyone) : everyone;
+        const answering = sendsReplies(thread) ? (everyone?.replying ?? everyone) : everyone;
+        const held = policy.commands === "none";
+        const sessionAppTools = held ? answering?.held : answering;
         const mcp = sessionAppTools === undefined ? Option.none() : yield* mcpEndpoint(rt.threadId);
         const proxied = yield* sharedThroughProxyFor(rt.threadId, policy.sharedMcpServers);
         const givenShared = proxied.servers;
         yield* Effect.addFinalizer(() => proxied.ended);
-        const shared = thread.role === "dream" ? undefined : yield* sharedFolder(thread);
+        yield* workerHosts.sessionReady(rt.threadId).pipe(
+          Effect.mapError(
+            ({ message }) =>
+              new AgentUnavailable({
+                agent: thread.model.agent,
+                reason: "startup-failed",
+                message,
+              }),
+          ),
+        );
+        const shared = thread.role === "dream" || held ? undefined : yield* sharedFolder(thread);
         const directories =
           shared === undefined
-            ? thread.additionalDirectories
+            ? held
+              ? undefined
+              : thread.additionalDirectories
             : [...(thread.additionalDirectories ?? []), shared.path];
         const rules = thread.role === "dream" ? undefined : yield* attachedRules(thread);
-        const instructions =
-          shared === undefined && rules === undefined
-            ? policy.instructions
-            : [
-                policy.instructions,
-                rules,
-                shared === undefined ? undefined : sharedFolderNote(shared.path, shared.status),
-              ]
-                .filter((part) => part !== undefined && part !== "")
-                .join("\n\n");
+        const branched = held ? undefined : yield* branchFolders(thread);
+        const parts = [
+          policy.instructions,
+          rules,
+          branched,
+          shared === undefined ? undefined : sharedFolderNote(shared),
+        ].filter((part) => part !== undefined && part !== "");
+        const instructions = parts.length === 0 ? undefined : parts.join("\n\n");
         const outwardLog =
           sessionHostOf(thread) === LOCAL_HOST_ID ? outwardLogFor(rt.threadId) : undefined;
         const open = (options: ResumeOptions) =>
@@ -635,6 +639,7 @@ const sessionLifecycle = (
                   },
                 }),
             onMachineWait: locked(rt, setStatus(rt, "starting", MACHINE_WAIT_DETAIL)),
+            onStartWait: (message) => locked(rt, setStatus(rt, "starting", message)),
             ...(directories === undefined ? {} : { additionalDirectories: directories }),
             ...(sessionAppTools === undefined ? {} : { appTools: sessionAppTools }),
             ...(Option.isSome(mcp) ? { mcp: mcp.value } : {}),
@@ -654,6 +659,7 @@ const sessionLifecycle = (
             ...(hooked ? hookedSessionOptions : {}),
             ...(outwardLog === undefined ? {} : { outwardLog }),
             ...(policy.confineWrites === true ? { confineWrites: true } : {}),
+            ...(policy.commands === undefined ? {} : { commands: policy.commands }),
             ...(untrustedTree ? { untrustedTree: true } : {}),
             ...(policy.pinCwd === true ? { pinCwd: true } : {}),
             ...mcpOptionsOf({ ...policy, sharedMcpServers: givenShared }),
@@ -674,46 +680,38 @@ const sessionLifecycle = (
         let conversationLost: ConversationLost | undefined;
         const scrubbing = sharedValueScrubbing(givenShared, policy.sharedKeys);
         const session = yield* open(resume).pipe(
-          Effect.catchTag("AgentUnavailable", (error) => {
-            const ownResume =
-              resume.resumeId !== undefined &&
-              resume.fork !== true &&
-              resume.resumeId === thread.agentSessionId;
-            if (error.reason !== "session-not-found" || !ownResume) return Effect.fail(error);
-            return Effect.gen(function* () {
-              const marked = yield* store
-                .updateThread(rt.threadId, (t) => ({ ...t, agentSessionUnused: true }))
-                .pipe(Effect.orDie);
-              yield* publishUpsert(marked);
-              const fresh = yield* open(yield* resumeOptions(marked, resumeAt));
-              if (yield* store.hasMessages(rt.threadId)) {
-                lost = yield* lostSessionContext(rt, thread.model.agent);
-                conversationLost = lost === undefined ? "empty" : "rebuilt";
-                yield* Effect.logWarning("an agent's conversation couldn't be resumed").pipe(
-                  Effect.annotateLogs({ threadId: rt.threadId, seeded: lost !== undefined }),
-                );
-                yield* hub.publish(
-                  conversationLostNotice(thread.model.agent, rt.threadId, conversationLost),
-                );
-              }
-              return fresh;
-            });
-          }),
+          Effect.catchTag("AgentUnavailable", (error) =>
+            openAnew(rt, thread, resume, open, error).pipe(
+              Effect.map((anew) => {
+                lost = anew.lost;
+                conversationLost = anew.conversationLost;
+                return anew.session;
+              }),
+            ),
+          ),
           Effect.mapError(scrubbing.failure),
         );
         yield* hooks.beforeAdmission(session.reattached === true);
         const arrival = yield* arrived(rt, thread, lost);
         lost = arrival.lost;
+        if (session.behind === true && lost === undefined) {
+          lost = yield* behindSessionContextOf(store, rt, thread.model.agent);
+          yield* Effect.logWarning("an agent's conversation came back older than its thread").pipe(
+            Effect.annotateLogs({ threadId: rt.threadId, seeded: lost !== undefined }),
+          );
+        }
+        lost = yield* seedStoppedLaunch(store, rt, thread.model.agent, lost, (attachments) =>
+          bringNamed(thread, { text: "", attachments }, false),
+        );
         yield* locked(
           rt,
           Effect.gen(function* () {
             yield* stillAdmitted(rt.threadId, thread.model);
             hooks.admitted(session.reattached === true);
             if (session.capabilities !== undefined) rt.capabilities = session.capabilities;
-            rt.session =
-              namedShared === undefined
-                ? session
-                : withNamedSharedFiles(session, (text, steer) => namedShared(thread, text, steer));
+            rt.session = withNamedFiles(session, (input, steer) =>
+              bringNamed(thread, input, steer),
+            );
             if (lost !== undefined) rt.lostSession = lost;
             rt.sessionBrowser = policy.browser === true && thread.role !== "dream";
             rt.reopening = false;
@@ -727,6 +725,23 @@ const sessionLifecycle = (
                 )
             ) {
               yield* setPendingRestart(rt, undefined);
+            }
+            const background = keptSessions.trackBackground?.(rt.threadId, () => {
+              if (!rt.activity.subagentsRunning && rt.background.length === 0) return undefined;
+              return {
+                tasks: rt.background.map(({ taskId, kind, startedAt, toolCallId }) => ({
+                  taskId,
+                  kind,
+                  startedAt,
+                  description: "",
+                  ...(toolCallId === undefined ? {} : { toolCallId }),
+                })),
+                subagents: rt.activity.openSubagents,
+              };
+            });
+            if (session.reattached && background) {
+              rt.background = background.tasks;
+              rt.activity.restoreSubagents(background.subagents);
             }
             countCost(keptSessions, rt, session.reattached === true);
             const opened = { ...arrival, conversationLost };

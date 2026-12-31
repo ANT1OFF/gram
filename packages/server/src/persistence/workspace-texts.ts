@@ -3,6 +3,7 @@ import {
   type FeatureStage,
   modelSlotOf,
   routineNameKey,
+  sharedFooterOf,
   type WorkspaceId,
   WorkspaceState,
 } from "@gram/contracts";
@@ -29,12 +30,16 @@ import {
 export type TextKey = string;
 
 export const FOOTER: TextKey = "footer:";
+/** The standing instructions of the shared project a workspace is part of. */
+export const SHARED_FOOTER: TextKey = "shared:footer";
 export const modelText = (slot: object): TextKey =>
   `model:${JSON.stringify(Object.entries(slot).toSorted(([a], [b]) => (a < b ? -1 : 1)))}`;
 export const routineText = (id: string): TextKey => `routine:${id}`;
 /** A feature or a group: its name, and with it its plan and note. */
 export const featureText = (slug: string): TextKey => `feature:${slug}`;
 export const groupText = (slug: string): TextKey => `group:${slug}`;
+/** A piece of work in What's next, by its title. */
+export const nextText = (title: string): TextKey => `next:${title}`;
 /** The stage, plan and note of a feature or a group (`featureText`, `groupText`). */
 export const stageOf = (key: TextKey): TextKey => `stage:${key}`;
 
@@ -70,7 +75,7 @@ const stageText = (of: string, slug: string, { note, plan, stage }: FeatureStage
 
 /** Every text a workspace keeps. One that is empty or gone isn't in it. */
 export const textsOf = (state: WorkspaceState): ReadonlyMap<TextKey, WorkspaceText> => {
-  const { charter, groups = {}, stages = {} } = state;
+  const { charter, groups = {}, next, shared, stages = {} } = state;
   const texts = new Map<TextKey, WorkspaceText>();
   const footer = briefFooterOf(charter);
   if (footer !== undefined)
@@ -79,6 +84,14 @@ export const textsOf = (state: WorkspaceState): ReadonlyMap<TextKey, WorkspaceTe
       parts: [footer],
       called: "the text added to every worker's brief",
       toldAs: footer,
+    });
+  const theirs = sharedFooterOf(shared);
+  if (theirs !== undefined)
+    texts.set(SHARED_FOOTER, {
+      says: theirs.footer,
+      parts: [theirs.footer],
+      called: `the text the shared project "${theirs.name}" adds to every worker's brief`,
+      toldAs: theirs.footer,
     });
   for (const model of charter.workerModels ?? []) {
     const note = model.useFor?.trim() ?? "";
@@ -107,6 +120,13 @@ export const textsOf = (state: WorkspaceState): ReadonlyMap<TextKey, WorkspaceTe
     texts.set(groupText(slug), { says: slug, parts: [], called, toldAs: slug });
     if (stage !== undefined) texts.set(stageOf(groupText(slug)), stageText("group", slug, stage));
   }
+  for (const item of next?.items ?? [])
+    texts.set(nextText(item.title), {
+      says: JSON.stringify(item),
+      parts: [item.why, item.clashes, item.needs].filter((part) => part !== undefined),
+      called: `"${item.title}" in What's next`,
+      toldAs: item.title,
+    });
   return texts;
 };
 

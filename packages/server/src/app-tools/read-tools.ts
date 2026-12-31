@@ -29,10 +29,8 @@ import { turnDiff } from "../git/turn-diff.ts";
 import { endCheckpointId } from "../git/turn-hooks.ts";
 import { redactText } from "../logging/redact.ts";
 import { findUserMessages, ThreadStore } from "../persistence/thread-store.ts";
-import { SqlClient } from "../platform/unstable.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { captureReadWorker, withReadWorker } from "../persistence/read-worker.ts";
-import { searchThreads } from "../search/search.ts";
+import { ServerRecords } from "../persistence/server-records.ts";
 import { defineAppTool } from "./definition.ts";
 import { AppToolRegistry } from "./registry.ts";
 
@@ -150,8 +148,7 @@ export const ReadAppToolsLive = Layer.effectDiscard(
     const publisher = yield* GitStatePublisher;
     const checkpoints = yield* Checkpoints;
     const proc = yield* Proc;
-    const sql = yield* SqlClient.SqlClient;
-    const reads = withReadWorker(yield* captureReadWorker);
+    const { search } = yield* ServerRecords;
     const provideGit = <A, E>(effect: Effect.Effect<A, E, Proc | Checkpoints>) =>
       effect.pipe(
         Effect.provideService(Proc, proc),
@@ -570,10 +567,7 @@ export const ReadAppToolsLive = Layer.effectDiscard(
       }),
       handle: (_threadId, { query, limit = 20 }) =>
         Effect.flatMap(hiddenThreads, (hidden) =>
-          searchThreads({ query, limit: clamp(limit, 1, 50), hidden }).pipe(
-            Effect.provideService(SqlClient.SqlClient, sql),
-            reads,
-          ),
+          search.threads({ query, limit: clamp(limit, 1, 50), hidden }),
         ).pipe(
           Effect.map((result) => ({
             hits: result.hits.map((hit) => ({

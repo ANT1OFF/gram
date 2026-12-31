@@ -5,6 +5,10 @@ import * as Schema from "effect/Schema";
  * optional: a control plane uses it only on a host that names it, and a host without it loses only
  * that. On the wire these are plain strings, so a control plane reads a hello naming one it
  * doesn't know yet, and ignores it.
+ *
+ * `no-command-sessions`: it holds a session to `HostSessionOpen.commands`. `runs-no-commands`: it was
+ * started with `GRAM_HOST_COMMANDS=none`, so it refuses every other session but a side chat, and
+ * terminals, jobs, checks, worktrees and tunnels.
  */
 export const HostFeature = /* @__PURE__ */ Schema.Literals([
   "thread-places",
@@ -41,5 +45,10 @@ export const HostFeature = /* @__PURE__ */ Schema.Literals([
   "worker-waits",
   "job-tails",
   "read-only-sessions",
+  "start-waits",
+  "server-epoch",
+  "checkpoints",
+  "no-command-sessions",
+  "runs-no-commands",
 ]);
 export type HostFeature = typeof HostFeature.Type;

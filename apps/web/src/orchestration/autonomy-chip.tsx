@@ -30,7 +30,7 @@ export function AutonomyChip({
     <span
       data-testid={testId}
       data-autonomy={autonomy}
-      title={`${level.label} autonomy. ${level.description}`}
+      title={`Pushes and merges: ${level.label}. ${level.description}`}
       className={cn(
         "inline-flex shrink-0 items-center gap-1 rounded-sm border px-1 text-meta font-normal transition-colors duration-(--dur-base)",
         level.warn ? "border-warning/50 text-warning" : "border-border text-muted-foreground",

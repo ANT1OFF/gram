@@ -22,23 +22,26 @@ import { SessionMcpServer } from "../session-mcp.ts";
 import { HostUserInput } from "./host-input.ts";
 import { FsFilesResult, FsResolveResult } from "../fs-files.ts";
 import { FsSearchResult } from "../fs-search.ts";
-import { AgentKind, Checkout, ModelRef, PermissionMode, RequestAnswer } from "../domain.ts";
+import {
+  AgentKind,
+  Checkout,
+  ModelRef,
+  PermissionMode,
+  ProfileCommands,
+  RequestAnswer,
+} from "../domain.ts";
 import { FolderListing, FsFile, FsListing, HostFolderChecked } from "../fs.ts";
 import { GitState } from "../git.ts";
 import { ClaudeSignIn } from "../launch-checks.ts";
 import { HostId, RequestId, TerminalId, ThreadId } from "../ids.ts";
 import { hostSessionCarryRpcs } from "./host-session-carry.ts";
 import { hostThreadPlacesRpcs } from "./host-thread-places.ts";
+import { hostCheckpointRpcs } from "./host-checkpoints.ts";
 import { hostSharedRpcs } from "./host-shared.ts";
+import { hostWorktreeHookRpcs } from "./host-worktree-hooks.ts";
 import { TerminalEvent, TerminalInfo, TerminalOpened } from "../terminal.ts";
 import { FileImage } from "../thread-ui.ts";
 import { WorktreeList } from "../worktrees.ts";
-import {
-  WorktreeHookInspection,
-  WorktreeHookOutcome,
-  WorktreeHookRequest,
-  WorktreeHookRun,
-} from "../worktree-hooks.ts";
 import { PositiveInt } from "./shared.ts";
 import {
   HostBusy,
@@ -95,6 +98,8 @@ export const HOST_REQUIRED_CAPABILITIES: ReadonlyArray<HostCapability> = [
 import { HostFeature } from "./host-features.ts";
 import { HostAgentReload } from "./host-reload.ts";
 export { HostAgentReload, HostFeature };
+import { HOST_FILE_PART_BYTES, HostFetchedFile, HostFilePart } from "./host-file-parts.ts";
+export { HOST_FILE_PART_BYTES, HostFetchedFile, HostFilePart };
 
 /** `HostHello.diskId` and `bootId`: a random id, as a host writes it. */
 export const HostDiskId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{8,64}$/));
@@ -348,6 +353,7 @@ export const HostRestoredWorktree = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("restored"),
     source: Schema.Literals(["local", "origin", "pr"]),
+    afresh: Schema.optionalKey(Schema.Boolean),
     worktreeSetup: Checkout.fields.worktreeSetup,
   }),
   Schema.Struct({ kind: Schema.Literal("branchGone") }),
@@ -404,6 +410,11 @@ export const HostSessionOpen = Schema.Struct({
   resumeId: Schema.optionalKey(Schema.String),
   fork: Schema.optionalKey(Schema.Boolean),
   resumeAt: Schema.optionalKey(Schema.String),
+  /**
+   * What the thread last heard from the session it resumes (`OpenSessionOptions.lastHeard`). A host
+   * built before it drops it, and never says the session is behind.
+   */
+  lastHeard: Schema.optionalKey(Schema.Array(Schema.String)),
   sessionId: Schema.optionalKey(Schema.String),
   model: Schema.optionalKey(ModelRef),
   permissionMode: Schema.optionalKey(PermissionMode),
@@ -486,6 +497,12 @@ export const HostSessionOpen = Schema.Struct({
    * that names `read-only-sessions`.
    */
   readOnly: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The session runs no commands (`OpenSessionOptions.commands`). A host built before it would drop
+   * the field and open a session with a shell, so it is sent only to one that names
+   * `no-command-sessions`.
+   */
+  commands: Schema.optionalKey(ProfileCommands),
   /** The thread it is a side chat of (`OpenSessionOptions.sideOf`); `threadId` is the side chat's. */
   sideOf: Schema.optionalKey(ThreadId),
   /**
@@ -515,6 +532,8 @@ export const HostSessionOpened = Schema.Struct({
   ),
   capabilities: Schema.optionalKey(AgentCapabilities),
   steerInterrupt: Schema.optionalKey(Schema.Boolean),
+  /** `AgentSession.behind`. */
+  behind: Schema.optionalKey(Schema.Literal(true)),
 });
 export type HostSessionOpened = typeof HostSessionOpened.Type;
 
@@ -561,30 +580,7 @@ export const HostVocabulary = Schema.Struct({
   branches: Schema.Array(Schema.String),
 });
 
-/** A file `send_file` takes from the host: its path there, its size and its bytes as base64. */
-export const HostFetchedFile = Schema.Struct({
-  path: Schema.String,
-  size: Schema.Int,
-  data: Schema.String,
-});
-export type HostFetchedFile = typeof HostFetchedFile.Type;
 const readErrors = Schema.Union([InvalidState, HostFailed]);
-
-/** The most bytes one `host.files.part` carries. */
-export const HOST_FILE_PART_BYTES = 4 * 2 ** 20;
-
-/**
- * A part of a file on the host: the file's path there, its size and modification time (epoch ms,
- * whole) as they were when the part was read, and the part's bytes as base64. A reader that sees
- * the size or the time change between parts has read a file that changed under it.
- */
-export const HostFilePart = Schema.Struct({
-  path: Schema.String,
-  size: Schema.Int,
-  mtime: Schema.Int,
-  data: Schema.String,
-});
-export type HostFilePart = typeof HostFilePart.Type;
 
 /**
  * What a control plane asks of a worker host. The caller has already decided a path is one it may
@@ -593,6 +589,7 @@ export type HostFilePart = typeof HostFilePart.Type;
  */
 export const HostRpcs = RpcGroup.make(
   Rpc.make("host.hello", { success: HostHello }),
+  Rpc.make("host.epoch", { payload: { epoch: PositiveInt }, error: HostFailed }),
   Rpc.make("host.files.list", {
     payload: { path: Schema.String, showHidden: Schema.Boolean, limit: PositiveInt },
     success: FsListing,
@@ -685,6 +682,8 @@ export const HostRpcs = RpcGroup.make(
   ...hostSessionCarryRpcs(readErrors),
   ...hostSharedRpcs(readErrors),
   ...hostThreadPlacesRpcs(readErrors),
+  ...hostCheckpointRpcs(HostFailed),
+  ...hostWorktreeHookRpcs(HostFailed),
   Rpc.make("host.ports.scan", { success: HostPortScan, error: HostFailed }),
   Rpc.make("host.ports.open", {
     payload: {
@@ -803,21 +802,12 @@ export const HostRpcs = RpcGroup.make(
       repoPath: Schema.String,
       branch: Schema.optionalKey(Schema.String),
       base: Schema.optionalKey(Schema.String),
+      fromOrigin: Schema.optionalKey(Schema.Literals([true, "ifThere"])),
       untrusted: Schema.optionalKey(Schema.Boolean),
       openCheckouts,
     },
     success: HostCreatedWorktree,
     error: worktreeErrors,
-  }),
-  Rpc.make("host.worktreeHooks.inspect", {
-    payload: WorktreeHookRequest.fields,
-    success: WorktreeHookInspection,
-    error: HostFailed,
-  }),
-  Rpc.make("host.worktreeHooks.run", {
-    payload: WorktreeHookRun.fields,
-    success: WorktreeHookOutcome,
-    error: HostFailed,
   }),
   Rpc.make("host.worktrees.remove", {
     payload: {
@@ -835,6 +825,8 @@ export const HostRpcs = RpcGroup.make(
       worktreeDir: Schema.String,
       branch: Schema.String,
       fromPr: Schema.optionalKey(Schema.Int),
+      /** A host from before this ignores it, and answers `branchGone`. */
+      afresh: Schema.optionalKey(Schema.Boolean),
       untrusted: Schema.optionalKey(Schema.Boolean),
       openCheckouts,
     },

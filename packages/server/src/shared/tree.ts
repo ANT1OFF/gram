@@ -53,7 +53,8 @@ import { bytesUnder, sharedRoom } from "./room.ts";
 /** Where a copy's uploads arrive, unlinked once the folder is first opened after a start. */
 export const SHARED_INCOMING = `${SHARED_RESERVED_PREFIX}incoming`;
 const INCOMING = SHARED_INCOMING;
-const MIRROR_MARKER = `${SHARED_RESERVED_PREFIX}mirror`;
+/** Names a copy of the folder: a machine's agreement with it holds only while the name does. */
+export const SHARED_MIRROR_MARKER = `${SHARED_RESERVED_PREFIX}mirror`;
 const MIRROR_ID = /^[0-9a-f-]{16,64}$/;
 /** A copy's trash, where held bins and removed files go. */
 export const SHARED_TRASH = `${SHARED_RESERVED_PREFIX}trash`;
@@ -65,7 +66,8 @@ const MAX_DEPTH = 32;
 /** What a write refused for want of room starts with, as a host of any release words it. */
 export const SHARED_FOLDER_FULL = "The shared folder is full";
 const MAX_HELD = SHARED_FILES_MAX;
-const isMarkerOrHashes = (name: string) => name === MIRROR_MARKER || name.startsWith(KNOWN_HASHES);
+const isMarkerOrHashes = (name: string) =>
+  name === SHARED_MIRROR_MARKER || name.startsWith(KNOWN_HASHES);
 
 export interface SharedWrite {
   readonly path: string;
@@ -288,10 +290,12 @@ export const sharedTree = (
   };
 
   const readMirror = async (): Promise<string | undefined> => {
-    const text = await readFile(join(base, MIRROR_MARKER), "utf8").catch((error: unknown) => {
-      if (codeOf(error) === "ENOENT" || codeOf(error) === "EISDIR") return undefined;
-      throw error;
-    });
+    const text = await readFile(join(base, SHARED_MIRROR_MARKER), "utf8").catch(
+      (error: unknown) => {
+        if (codeOf(error) === "ENOENT" || codeOf(error) === "EISDIR") return undefined;
+        throw error;
+      },
+    );
     const id = text?.trim();
     return id !== undefined && MIRROR_ID.test(id) ? id : undefined;
   };
@@ -300,7 +304,7 @@ export const sharedTree = (
     const found = await readMirror();
     if (found !== undefined) return found;
     await mkdir(base, { recursive: true, mode: 0o700 });
-    const marker = join(base, MIRROR_MARKER);
+    const marker = join(base, SHARED_MIRROR_MARKER);
     const notAMarker = await lstat(marker).then(
       () => true,
       () => false,

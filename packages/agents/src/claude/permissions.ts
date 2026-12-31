@@ -67,7 +67,11 @@ export const toPendingRequest = (
   options: Omit<CanUseToolOptions, "signal">,
   suppressAlways = false,
 ): PendingRequest => {
-  const common = { id: RequestId.make(options.requestId), toolUseId: options.toolUseID };
+  const common = {
+    id: RequestId.make(options.requestId),
+    toolUseId: options.toolUseID,
+    ...(options.agentID === undefined ? {} : { helper: true as const }),
+  };
   if (toolName === "AskUserQuestion") {
     return { kind: "question", ...common, questions: decodeQuestions(input) };
   }

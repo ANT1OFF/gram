@@ -3,6 +3,7 @@ import {
   type CheckoutRequest,
   type HostId,
   InvalidState,
+  type Project,
   type ThreadId,
 } from "@gram/contracts";
 import type { ProfileRepository } from "@gram/contracts/server";
@@ -12,7 +13,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { withCloneLock } from "../host/clone-lock.ts";
-import { cloneFolderOf, cloneIdentityOf, reposOn } from "../host/repos.ts";
+import { cloneFolderOf, cloneIdentityOf, cloneUrlOf, reposOn } from "../host/repos.ts";
 import { excludeLaid } from "./lay.ts";
 
 /** Where the clones a profile's repositories are worked from are kept, under the data folder. */
@@ -138,6 +139,37 @@ export const fileOrigin = (proc: ProcShape, dataDir: string, url: string) =>
     proc,
     join(dataDir, PROFILE_ORIGINS_DIR),
   )(url).pipe(Effect.map(({ path }) => ({ path, name: originName(path) })));
+
+/**
+ * Files again each project's repository that was taken as an origin alone and isn't on this disk: a
+ * server whose state is kept elsewhere starts on an empty folder.
+ */
+export const fileOriginsAgain = (
+  proc: ProcShape,
+  dataDir: string,
+  projects: ReadonlyArray<Project>,
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const under = join(realPathSync(dataDir), PROFILE_ORIGINS_DIR) + sep;
+    const gone = projects.filter(({ root }) => root.startsWith(under) && !existsSync(root));
+    yield* Effect.forEach(
+      gone,
+      ({ id, root, originIdentity }) =>
+        Effect.gen(function* () {
+          const url = originIdentity === undefined ? undefined : cloneUrlOf(originIdentity);
+          if (url === undefined) return yield* refuse("its address isn't known");
+          const { path } = yield* fileOrigin(proc, dataDir, url);
+          if (path !== root) return yield* refuse("its address names another folder");
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("a repository couldn't be filed again").pipe(
+              Effect.annotateLogs({ projectId: id, error: error.message }),
+            ),
+          ),
+        ),
+      { concurrency: 8, discard: true },
+    );
+  });
 
 /** The project name of a clone or origin kept at a `<host>/<owner>/<name>+<identity>` folder. */
 export const originName = (path: string): string => basename(path).split("+")[0] || path;

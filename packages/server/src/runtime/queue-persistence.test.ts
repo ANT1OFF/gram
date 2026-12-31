@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { stopNote } from "@gram/agents";
 import {
   fenceThreadMessage,
   hostOf,
@@ -9,16 +10,16 @@ import {
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { copyFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ServerConfig } from "../config.ts";
 import { EventHub } from "../events/event-hub.ts";
+import { clonedTestDatabase } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentAdapter, FakeAgentControl } from "./fake-agent.ts";
 import { CheckoutService, TurnHooks } from "./hooks.ts";
-import { TEST_CONFIG, waitFor } from "./test-harness.ts";
+import { TEST_CONFIG, runtimeTestDir, waitFor } from "./test-harness.ts";
 import { MODEL_ERROR_REST_MS } from "./thread-error.ts";
 import { ThreadRuntimes, type JoinQueued } from "./thread-runtimes.ts";
 
@@ -75,9 +76,7 @@ const failed = (at: number, retryable = false): ThreadError => ({
 describe("queue persistence", () => {
   it.effect("records no turn failure when a restart interrupts a running session", () =>
     Effect.gen(function* () {
-      const dir = mkdtempSync(join(tmpdir(), "gram-queue-"));
-      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
-      const file = join(dir, "gram.db");
+      const file = yield* clonedTestDatabase;
 
       const threadId = yield* Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
@@ -105,9 +104,7 @@ describe("queue persistence", () => {
 
   it.effect("keeps queued inputs across a server restart and sends them once idle", () =>
     Effect.gen(function* () {
-      const dir = mkdtempSync(join(tmpdir(), "gram-queue-"));
-      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
-      const file = join(dir, "gram.db");
+      const file = yield* clonedTestDatabase;
 
       const threadId = yield* Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
@@ -153,9 +150,7 @@ describe("queue persistence", () => {
 
   it.effect("sends at boot what a restart left queued, but not an archived thread's", () =>
     Effect.gen(function* () {
-      const dir = mkdtempSync(join(tmpdir(), "gram-queue-"));
-      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
-      const file = join(dir, "gram.db");
+      const file = yield* clonedTestDatabase;
 
       const [cut, archived] = yield* Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
@@ -201,9 +196,7 @@ describe("queue persistence", () => {
     "leaves at boot, for a day, the queue of a thread whose agent can't run its model",
     () =>
       Effect.gen(function* () {
-        const dir = mkdtempSync(join(tmpdir(), "gram-queue-"));
-        yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
-        const file = join(dir, "gram.db");
+        const file = yield* clonedTestDatabase;
 
         const ids = yield* Effect.gen(function* () {
           const runtimes = yield* ThreadRuntimes;
@@ -258,9 +251,7 @@ describe("queue persistence", () => {
 
   it.effect.each(["message", "notice"] as const)("delivers a durable %s on reconnect", (kind) =>
     Effect.gen(function* () {
-      const dir = mkdtempSync(join(tmpdir(), "gram-queue-"));
-      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
-      const file = join(dir, "gram.db");
+      const file = yield* clonedTestDatabase;
 
       const threadId = yield* Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
@@ -313,9 +304,7 @@ describe("queue persistence", () => {
 
   it.effect("sends a queued item at once when it is steered with nothing running", () =>
     Effect.gen(function* () {
-      const dir = mkdtempSync(join(tmpdir(), "gram-queue-"));
-      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
-      const file = join(dir, "gram.db");
+      const file = yield* clonedTestDatabase;
 
       const threadId = yield* Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
@@ -352,11 +341,50 @@ describe("queue persistence", () => {
     }),
   );
 
+  it.effect("keeps a launch stopped before opening in the feed across a restart", () =>
+    Effect.gen(function* () {
+      const file = join(yield* runtimeTestDir("gram-queue-"), "gram.db");
+      const id = yield* Effect.gen(function* () {
+        const runtimes = yield* ThreadRuntimes;
+        yield* (yield* FakeAgentControl).setOpenDelay("1 hour");
+        const thread = yield* runtimes.create({
+          projectRoot: "/work/repo",
+          checkout: { kind: "main", path: "/work/repo" },
+          input: { text: "one" },
+        });
+        yield* runtimes.interrupt(thread.id, { by: { kind: "user" } });
+        return thread.id;
+      }).pipe(Effect.provide(layerAt(file)));
+
+      yield* Effect.gen(function* () {
+        const runtimes = yield* ThreadRuntimes;
+        const store = yield* ThreadStore;
+        yield* runtimes.sendQueuedAtBoot;
+        expect(yield* store.listQueue(id)).toEqual([]);
+        expect(yield* runtimes.openSessions).toBe(0);
+        expect((yield* FakeAgentControl).sessions).toEqual([]);
+        expect(yield* store.listMessages(id)).toMatchObject([
+          {
+            role: "user",
+            parts: [{ text: "one" }],
+            metadata: { turnEnd: { reason: "interrupted" }, agentMessageIds: [] },
+          },
+        ]);
+        yield* runtimes.send(id, { text: "two" });
+        const fake = yield* FakeAgentControl;
+        const session = yield* waitFor(
+          "the first send after restart",
+          fake.latest(id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
+        );
+        expect(session.sent[0]!.text).toContain("one");
+        expect(session.sent[0]!.text.endsWith(`${stopNote({ kind: "user" })}\ntwo`)).toBe(true);
+      }).pipe(Effect.provide(layerAt(file)));
+    }),
+  );
+
   it.effect("sends at boot a send whose session a restart cut off, as one message", () =>
     Effect.gen(function* () {
-      const dir = mkdtempSync(join(tmpdir(), "gram-queue-"));
-      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
-      const file = join(dir, "gram.db");
+      const file = yield* clonedTestDatabase;
 
       const threadId = yield* Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
@@ -394,10 +422,8 @@ describe("queue persistence", () => {
 
   it.effect("a crash before the agent takes the queue's next message replays it, once", () =>
     Effect.gen(function* () {
-      const dir = mkdtempSync(join(tmpdir(), "gram-queue-"));
-      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
-      const file = join(dir, "gram.db");
-      const crashed = join(dir, "crashed.db");
+      const file = yield* clonedTestDatabase;
+      const crashed = join(dirname(file), "crashed.db");
 
       const threadId = yield* Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
@@ -453,10 +479,8 @@ describe("queue persistence", () => {
 
   it.effect("a crash before the agent takes a launch replays it, once", () =>
     Effect.gen(function* () {
-      const dir = mkdtempSync(join(tmpdir(), "gram-queue-"));
-      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
-      const file = join(dir, "gram.db");
-      const crashed = join(dir, "crashed.db");
+      const file = yield* clonedTestDatabase;
+      const crashed = join(dirname(file), "crashed.db");
 
       const threadId = yield* Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;

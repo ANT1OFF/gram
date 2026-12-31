@@ -21,7 +21,7 @@ import { SqlClient } from "../platform/unstable.ts";
 import { MIGRATIONS_TABLE, migrationLoader, migrations, migratorOptions } from "./migrations.ts";
 import { LOCAL_PERSON, personKey } from "../embedding/person.ts";
 import { ThreadStore } from "./thread-store.ts";
-import { sharedLog } from "../shared/shared-log.ts";
+import { sharedLog } from "./shared-log-rows.ts";
 
 const tableNames = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -99,6 +99,8 @@ describe("migration ordering gate", () => {
         [34, "thread_words"],
         [35, "words_sources"],
         [36, "own_stages"],
+        [37, "open_turns"],
+        [38, "message_progress"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -183,6 +185,7 @@ describe("the baseline", () => {
         "index message_parts_thread_type",
         "index message_receipts_pending",
         "index message_receipts_responses",
+        "index messages_progress",
         "index messages_search_pending",
         "index messages_thread_rev",
         "index messages_thread_seq",
@@ -199,6 +202,7 @@ describe("the baseline", () => {
         "index thread_outputs_at",
         "index thread_wakes_thread",
         "index threads_host",
+        "index turns_open",
         "index turns_started",
         "index turns_thread",
         "index turns_thread_usage",
@@ -229,6 +233,7 @@ describe("the baseline", () => {
         "table merge_fences",
         "table merge_freezes",
         "table message_parts",
+        "table message_progress",
         "table message_receipts",
         "table message_search",
         "table messages",
@@ -280,6 +285,7 @@ describe("the baseline", () => {
         "trigger messages_parts_delete",
         "trigger messages_parts_insert",
         "trigger messages_parts_update",
+        "trigger messages_progress_over",
         "trigger messages_search_delete",
         "trigger messages_search_insert",
         "trigger messages_search_update",
@@ -297,6 +303,7 @@ describe("the baseline", () => {
         "trigger threads_version_update",
         "trigger workspace_merge_off",
         "trigger workspace_merge_period",
+        "view thread_messages",
       ]);
       expect((yield* applied).map((row) => [row.migration_id, row.name])).toEqual(everyMigration);
       const sql = yield* SqlClient.SqlClient;

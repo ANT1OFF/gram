@@ -1,6 +1,6 @@
 import { bindingRows } from "@/keyboard/bindings";
 import { useBindingsStore } from "@/keyboard/bindings-store";
-import { listedShortcuts, SHORTCUT_CATALOG } from "@/keyboard/catalog";
+import { listedShortcuts, shortcutCatalog } from "@/keyboard/catalog";
 import { formatKeys } from "@/keyboard/registry";
 import { useServerSettings } from "@/settings-sync/store";
 
@@ -15,7 +15,7 @@ export function ShortcutList({ query = "" }: { query?: string }) {
   const overrides = useBindingsStore((s) => s.overrides);
   const settings = useServerSettings((s) => s.settings);
   const sections = filterShortcuts(
-    groupShortcuts(bindingRows(listedShortcuts(SHORTCUT_CATALOG, settings), overrides)),
+    groupShortcuts(bindingRows(listedShortcuts(shortcutCatalog(), settings), overrides)),
     query,
     (keys) => formatKeys(keys),
   );

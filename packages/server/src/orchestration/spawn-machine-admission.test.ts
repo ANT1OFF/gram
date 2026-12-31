@@ -1,5 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import { DEFAULT_CHARTER, HostId, type ModelRef, ProfileId } from "@gram/contracts";
+import {
+  DEFAULT_CHARTER,
+  HostId,
+  HostUnavailable,
+  type ModelRef,
+  ProfileId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { existsSync } from "node:fs";
@@ -36,6 +42,8 @@ const agents = Layer.effect(
 /** No machine's link is registered, so a call for this machine's own paths looks nothing up. */
 const NO_LINKS = {
   machines: { list: () => [], known: () => [] },
+  connection: (hostId: HostId) =>
+    Effect.fail(new HostUnavailable({ hostId, message: "That machine isn't connected." })),
   // A send asks whether the machine's resume holds the thread off: nothing is owed here.
   stops: makeStopMarks(),
   // Told of nothing: these tests change no machine while they run.

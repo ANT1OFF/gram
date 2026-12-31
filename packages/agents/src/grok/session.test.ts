@@ -982,6 +982,80 @@ describe("Grok Build host", () => {
       { agent: "grok", agentSessionId: "new-session", model: "grok-4.8" },
     ]);
   });
+
+  it("keeps a helper's card up past the turn, and opens a turn when it reports back", async () => {
+    const agent = fakeAgent();
+    const events: Array<AgentEvent> = [];
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* hostWith(agent);
+          const session = yield* host.open({ threadId: ThreadId.make("t"), cwd: "/work" });
+          yield* Stream.runForEach(session.events, (event) =>
+            Effect.sync(() => void events.push(event)),
+          ).pipe(Effect.forkScoped);
+          const { handlers } = agent.started[0]!;
+          const sessionId = "new-session";
+          const said = (update: Json) =>
+            handlers.notification("_x.ai/session_notification", { sessionId, update });
+          const running = (runningPromptId: string) =>
+            handlers.notification("_x.ai/queue/changed", { sessionId, runningPromptId });
+          const last = (type: AgentEvent["type"]) => events.findLast((each) => each.type === type);
+          const settle = Effect.sleep("20 millis");
+          const allowed = { kind: "approval", decision: "allow", scope: "once" } as const;
+
+          yield* session.send({ text: "go" });
+          yield* settle;
+          running("0b1f7f0e-1c55-4f0c-9d1c-6a1f4e1c2d3e");
+          said({ sessionUpdate: "subagent_spawned", subagent_id: "kid", description: "tests" });
+          const asked = handlers.request("session/request_permission", {
+            sessionId,
+            toolCall: { ...runs("npm test"), _meta: { "x.ai/requestingSessionId": "kid" } },
+            options: [{ optionId: "allow-once", kind: "allow_once" }],
+          });
+          yield* settle;
+          const [own, helpers] = events.flatMap((e) =>
+            e.type === "request" ? [e.request.id] : [],
+          );
+          yield* session.respond(own!, allowed);
+          yield* settle;
+          expect(last("turnEnd")).toBeDefined();
+          expect(last("backgroundTasks")).toMatchObject({
+            tasks: [{ taskId: "kid", kind: "subagent", description: "tests" }],
+          });
+          expect(last("status")).toMatchObject({ status: "awaitingApproval" });
+          yield* session.respond(helpers!, allowed);
+          expect(yield* Effect.promise(() => asked)).toMatchObject({
+            outcome: { optionId: "allow-once" },
+          });
+          yield* settle;
+          expect(last("status")).toMatchObject({ status: "idle" });
+
+          said({ sessionUpdate: "subagent_finished", subagent_id: "kid", will_wake: true });
+          running("subagent-completed-kid");
+          handlers.notification("session/update", {
+            sessionId,
+            update: { sessionUpdate: "agent_message_chunk", content: { text: "All pass." } },
+          });
+          said({
+            sessionUpdate: "turn_completed",
+            prompt_id: "subagent-completed-kid",
+            stop_reason: "end_turn",
+          });
+          yield* settle;
+          expect(last("backgroundTasks")).toEqual({ type: "backgroundTasks", tasks: [] });
+        }),
+      ),
+    );
+    const starts = events.flatMap((event) =>
+      event.type === "chunk" && event.chunk.type === "start"
+        ? [event.chunk.messageMetadata?.initiator]
+        : [],
+    );
+    expect(starts).toEqual([undefined, "agent"]);
+    expect(events.filter((event) => event.type === "turnEnd")).toHaveLength(2);
+    expect(JSON.stringify(events)).toContain("All pass.");
+  });
 });
 
 const recording = () => {

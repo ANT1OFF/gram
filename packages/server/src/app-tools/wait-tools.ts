@@ -35,6 +35,7 @@ const waitOnUserFields = {
   body: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(WAIT_BODY_MAX))),
   copy: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(WAIT_COPY_MAX))),
   link: Schema.optionalKey(Schema.String),
+  keepAfterMerge: Schema.optionalKey(Schema.Boolean),
   id: Schema.optionalKey(WaitId),
 };
 
@@ -171,7 +172,7 @@ export const waitAppTools = (
       descriptor: {
         name: "wait_on_user",
         class: "self",
-        description: `Use \`content\` for the body (\`body\`, \`text\` and \`message\` are aliases). Add to the user's Waiting on you list what they must act on outside this conversation: a \`draft\` to send elsewhere (Teams, mail, a PR), a \`review\` of a link,${orchestrator ? "" : " a `decision` you can't make,"} an \`action\` only they can take. Not for status. Write a draft in your reply too; \`copy\` is the exact text Copy copies, else the reply's quoted or fenced block. \`link\` is an http(s) URL to open. Pass an open item's \`id\` to update it rather than add another${orchestrator ? ", with a `threadId` to edit another thread's" : ""}. \`resolve_wait\` takes it off. At most ${MAX_OPEN_WAITS} open at once.`,
+        description: `Ask the user for what only they can do outside this conversation, on their Waiting on you list: a \`draft\` to send elsewhere (Teams, mail, a PR), a \`review\` of a link,${orchestrator ? "" : " a `decision` you can't make,"} an \`action\`. Not for status. \`title\` starts with the verb ("Review the new inbox"); \`content\` (or \`body\`, \`text\`, \`message\`) says briefly what they need to know and what waits behind it. \`link\` is the http(s) page to open. Always give a pull request's: the item then ends by itself once that is merged or closed, unless \`keepAfterMerge\` says the step is still theirs. Write a draft in your reply too; \`copy\` is the exact text Copy copies, else the reply's quoted or fenced block. One item per thing: pass an open item's \`id\` to change it${orchestrator ? ", with a `threadId` for another thread's" : ""}. \`resolve_wait\` takes it off. At most ${MAX_OPEN_WAITS} open at once.`,
       },
       audience: orchestrator ? ["orchestrator"] : ["plain", "worker"],
       input: orchestrator
@@ -217,6 +218,9 @@ export const waitAppTools = (
                 ...(body === undefined || body === "" ? {} : { body }),
                 ...(copy === undefined || copy.trim() === "" ? {} : { copy }),
                 ...(link === undefined ? {} : { link }),
+                ...(input.keepAfterMerge === undefined
+                  ? {}
+                  : { keepAfterMerge: input.keepAfterMerge }),
                 ...(input.id === undefined ? {} : { id: input.id }),
               },
               "agent",
@@ -247,6 +251,9 @@ export const waitAppTools = (
             id: put.item.id,
             ...(editor === undefined ? {} : { threadId }),
             open: put.open,
+            ...(input.id === undefined && put.previous !== undefined
+              ? { updated: "this pull request was on the list already, so that item now says this" }
+              : {}),
           };
         }).pipe(
           Effect.mapError((e) => (e instanceof AppToolError ? e : failed("wait_on_user")(e))),
@@ -257,7 +264,7 @@ export const waitAppTools = (
         name: "resolve_wait",
         class: "self",
         description:
-          "Take an item off the user's Waiting on you, with an optional `note` on why. `ending`: " +
+          "Take an item off the user's Waiting on you once it no longer waits on them, with an optional `note` on why. `ending`: " +
           '"done" (default), "withdrawn" once it no longer makes sense, or "deleted", off every list.' +
           (orchestrator
             ? " Pass a `threadId` for any thread's item in your workspace; that defaults to withdrawn."

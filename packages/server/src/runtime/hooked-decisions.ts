@@ -20,29 +20,18 @@ import {
 } from "../embedding/hooked-requests.ts";
 import type { EventHubShape } from "../events/event-hub.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import { canonical } from "./canonical.ts";
 import { locked, type Runtime } from "./runtime-state.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
-import * as Predicate from "effect/Predicate";
-
-const canonical = (value: unknown): unknown =>
-  Array.isArray(value)
-    ? value.map(canonical)
-    : Predicate.isObject(value)
-      ? Object.fromEntries(
-          Object.keys(value)
-            .toSorted()
-            .map((key) => [key, canonical(value[key])]),
-        )
-      : value;
 
 const sameAsk = (card: PendingRequest, request: PendingRequest): boolean => {
   if (card.shown === undefined) return false;
-  const { shown: _shown, ...asked } = card;
-  const { shown: _given, ...again } = request;
+  const { shown: _shown, outlives: _outlives, ...asked } = card;
+  const { shown: _given, outlives: _again, ...again } = request;
   const { decisionReason: _reason, ...shownCard } = asked as typeof asked & {
     readonly decisionReason?: string;
   };
-  const { decisionReason: _again, ...plain } = again as typeof again & {
+  const { decisionReason: _why, ...plain } = again as typeof again & {
     readonly decisionReason?: string;
   };
   return JSON.stringify(canonical(shownCard)) === JSON.stringify(canonical(plain));
@@ -150,6 +139,7 @@ export const makeHookedDecisions = ({
           const again = answers.filter((each) => each.decided.decision === "ask");
           hooked.asked.set(hookedKey(rt.threadId, request.id), {
             threadId: rt.threadId,
+            ...(request.kind === "approval" && request.helper ? { helper: true } : {}),
             actions:
               asked !== undefined && refused === undefined && again.length > 0
                 ? again.map(({ decided, ...each }) => ({ ...each, decisionId: decided.id }))

@@ -10,7 +10,6 @@ import {
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { ComputerScreens } from "../../computer/screens.ts";
 import { ActingPerson, personKey } from "../../embedding/person.ts";
 import { EventHub } from "../../events/event-hub.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
@@ -51,7 +50,6 @@ export const settingsHandlers = Effect.gen(function* () {
   const store = yield* ThreadStore;
   const writer = yield* makeSettingsWriter;
   const hub = Option.getOrUndefined(yield* Effect.serviceOption(EventHub));
-  const screens = Option.getOrUndefined(yield* Effect.serviceOption(ComputerScreens));
 
   const setFor = (patch: SettingsPatch) =>
     Effect.gen(function* () {
@@ -89,10 +87,7 @@ export const settingsHandlers = Effect.gen(function* () {
         const supplied = yield* suppliedPathChangedBy(store, patch);
         if (supplied !== undefined)
           return yield* new InvalidState({ message: suppliedRefusal(supplied) });
-        const settings = yield* setFor(patch);
-        if (patch.agents?.privateScreen === false && screens !== undefined)
-          yield* Effect.promise(() => screens.stop().catch(() => false));
-        return sentSettings(withHostingMirror(settings));
+        return sentSettings(withHostingMirror(yield* setFor(patch)));
       }),
 
     "palettes.list": () => store.listPalettes,

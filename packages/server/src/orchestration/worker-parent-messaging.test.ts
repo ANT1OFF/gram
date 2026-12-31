@@ -2,7 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { DEFAULT_CHARTER, fenceThreadMessage, type Thread } from "@gram/contracts";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
-import { AppToolRegistry, approvalFor, bindAppTools } from "../app-tools/registry.ts";
+import { AppToolRegistry, bindAppTools } from "../app-tools/registry.ts";
+import { approvalFor } from "../app-tools/approval-rule.ts";
 import { hasGit } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -251,7 +252,7 @@ describe.skipIf(!hasGit)("Full Auto worker parent messaging", () => {
   );
 
   it.effect.each(["supervised", "publish"] as const)(
-    "sameparent %s sends to the parent without a card in Bypass",
+    "sameparent %s sends to the parent without a card in Allow all",
     (autonomy) =>
       inServer((world) =>
         Effect.gen(function* () {

@@ -16,6 +16,7 @@ import {
   type WorkerPlacement,
 } from "@gram/contracts";
 import { hostServes } from "@gram/contracts/host";
+import { unservedReason } from "./commands-none.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type { ThreadStore } from "../persistence/thread-store.ts";
@@ -439,7 +440,10 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
       const target = reached.forThread?.(thread) ?? reached;
       if (target.stop.restore === undefined || !hostServes(target.hello, "wip-restore-ref"))
         return yield* refuse(
-          `${toName} runs an older Gram that can't take a thread's work from another machine. Update it, then move it again.`,
+          unservedReason(
+            target.hello,
+            `${toName} runs an older Gram that can't take a thread's work from another machine. Update it, then move it again.`,
+          ),
           threadId,
         );
       const there = yield* endOf(from).pipe(Effect.option);

@@ -18,7 +18,7 @@ import { MergeApprovalSegments, mergeApprovalOf, type MergeApproval } from "./me
 const MERGE_APPROVAL: Readonly<Record<Autonomy, string>> = {
   supervised: "Ask",
   publish: "Ask",
-  full: "Automatic",
+  full: "Allow",
 };
 
 const PLAN_MERGE: Readonly<Record<Autonomy, string>> = {

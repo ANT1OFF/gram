@@ -4,6 +4,7 @@ import type { MachineIncident, Thread, ThreadError } from "@gram/contracts";
 export interface MachineLostNote {
   readonly machine: string;
   readonly during?: string;
+  readonly background?: true;
 }
 
 /**
@@ -33,7 +34,12 @@ export const incidentAfter = (
   const state = lost !== undefined || kept?.state === "lost" ? "lost" : "away";
   if (kept !== undefined && kept.machine === machine) {
     const during = kept.during ?? lost?.during;
-    return { ...kept, state, ...(during === undefined ? {} : { during }) };
+    return {
+      ...kept,
+      state,
+      ...(during === undefined ? {} : { during }),
+      ...(lost?.background === undefined ? {} : { background: lost.background }),
+    };
   }
   return {
     at,
@@ -41,6 +47,7 @@ export const incidentAfter = (
     state,
     ...(thread.savedWork === undefined ? {} : { saved: thread.savedWork.at }),
     ...(lost?.during === undefined ? {} : { during: lost.during }),
+    ...(lost?.background === undefined ? {} : { background: lost.background }),
   };
 };
 

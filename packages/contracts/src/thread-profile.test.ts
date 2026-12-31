@@ -278,6 +278,7 @@ describe("ThreadProfile", () => {
         input: "Go.",
         replies: "sent",
         unattended: true,
+        sharedFolder: "none",
       }),
     ).toEqual({
       name: "Triage",
@@ -288,6 +289,7 @@ describe("ThreadProfile", () => {
       fallbacks: [{ model: "n" }],
       replies: "sent",
       unattended: true,
+      sharedFolder: "none",
     });
   });
 
@@ -351,5 +353,33 @@ describe("ThreadProfile", () => {
     // The machine of a thread that has none is no machine's id, this one's included.
     expect(AWAITED_HOST_ID).not.toBe(LOCAL_HOST_ID);
     expect(AWAITED_HOST_ID.startsWith("m-")).toBe(false);
+  });
+
+  it("says a thread runs no commands only where that can be held", () => {
+    const held = { ...minimal, commands: "none" } as const;
+    for (const agent of ["claude", "grok"] as const) {
+      const decoded = decodeThreadProfile({ ...held, agent });
+      expect(decoded.ok && profileBindingOf(decoded.profile).commands).toBe("none");
+    }
+    expect(profileBindingOf(minimal)).not.toHaveProperty("commands");
+    expect(problemsOf({ ...held, commands: "some" })[0]).toContain("commands");
+    for (const agent of ["codex", "opencode", "antigravity", "copilot"])
+      expect(problemsOf({ ...held, agent }), agent).toEqual([
+        "Only Claude Code and Grok Build can be held to running no commands (`commands`).",
+      ]);
+    expect(
+      problemsOf({
+        ...held,
+        workplace: {
+          kind: "repositories",
+          repositories: [{ url: "https://git.example.test/team/app.git", ref: "main" }],
+        },
+      }),
+    ).toContain(
+      "A thread that runs no commands works in a folder of its own (none or scratch), not in repositories.",
+    );
+    expect(
+      problemsOf({ ...held, role: { kind: "orchestrator", workspace: { name: "w" } } }),
+    ).toContain("An orchestrator can't be held to running no commands (`commands`).");
   });
 });

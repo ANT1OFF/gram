@@ -24,6 +24,7 @@ import { listOpenPrsTool, listReviewRequestsTool } from "../app-tools/review-req
 import { EventHub } from "../events/event-hub.ts";
 import { GitServerConfig } from "../git/platform.ts";
 import { cloneIdentityOf } from "../host/repos.ts";
+import { clonedTestStore } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import {
   GhReviewRequests,
@@ -164,7 +165,7 @@ const layer = (sweeps = true, interval = Duration.minutes(5)) =>
   makeReviewRequestsPoller({ interval, throttle: Duration.seconds(60) }).pipe(
     Layer.provideMerge(FakeGh),
     Layer.provideMerge(EventHub.layer),
-    Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+    Layer.provideMerge(clonedTestStore),
     Layer.provideMerge(
       Layer.succeed(GitServerConfig, {
         ...GitServerConfig.defaults,

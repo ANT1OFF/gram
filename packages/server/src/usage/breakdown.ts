@@ -7,12 +7,9 @@ import {
   type UsageThreadRole,
   type UsageTotals,
 } from "@gram/contracts";
-import * as Effect from "effect/Effect";
-import { SqlClient } from "../platform/unstable.ts";
 import { addTotals, emptyTotals, type UsageRecord } from "./aggregate.ts";
 
 const BREAKDOWN_MODELS = 16;
-const TITLE_CHARS = 200;
 
 interface Tally {
   totals: UsageTotals;
@@ -67,6 +64,12 @@ export interface BreakdownThread {
   readonly title: string | null;
   readonly workspaceId: string | null;
   readonly role: string | null;
+}
+
+/** The stored threads and workspace names a breakdown needs, by id, open and closed alike. */
+export interface BreakdownNames {
+  readonly threads: ReadonlyMap<string, BreakdownThread>;
+  readonly workspaces: ReadonlyMap<string, string | null>;
 }
 
 const roleOf = (thread: BreakdownThread | undefined): UsageThreadRole =>
@@ -154,45 +157,3 @@ export function breakdownCollector() {
     },
   };
 }
-
-const text = (value: unknown): string | null =>
-  typeof value === "string" && value !== "" ? value : null;
-
-/** The stored threads and workspace names a breakdown needs, by id, open and closed alike. */
-export const readBreakdownNames = (threadIds: readonly string[]) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const ids = JSON.stringify(threadIds);
-    const rows = yield* sql<{
-      readonly id: string;
-      readonly title: unknown;
-      readonly workspace_id: unknown;
-      readonly role: unknown;
-    }>`
-      WITH wanted AS MATERIALIZED (SELECT value AS id FROM json_each(${ids})),
-      stored AS (
-        SELECT t.id, t.thread_json AS data, 0 AS closed FROM threads t JOIN wanted w ON w.id = t.id
-        UNION ALL
-        SELECT c.thread_id, c.data, 1 FROM closed_threads c JOIN wanted w ON w.id = c.thread_id
-      )
-      SELECT id,
-        substr(json_extract(CASE WHEN json_valid(data) THEN data ELSE '{}' END, '$.title'), 1, ${TITLE_CHARS}) AS title,
-        json_extract(CASE WHEN json_valid(data) THEN data ELSE '{}' END, '$.workspaceId') AS workspace_id,
-        json_extract(CASE WHEN json_valid(data) THEN data ELSE '{}' END, '$.role') AS role
-      FROM stored ORDER BY closed`;
-    const threads = new Map<string, BreakdownThread>();
-    for (const row of rows) {
-      if (threads.has(row.id)) continue;
-      threads.set(row.id, {
-        title: text(row.title),
-        workspaceId: text(row.workspace_id),
-        role: text(row.role),
-      });
-    }
-    const workspaceRows = yield* sql<{ readonly id: string; readonly name: unknown }>`
-      SELECT id,
-        substr(json_extract(CASE WHEN json_valid(data) THEN data ELSE '{}' END, '$.workspace.name'), 1, ${TITLE_CHARS}) AS name
-      FROM workspaces`;
-    const workspaces = new Map(workspaceRows.map((row) => [row.id, text(row.name)]));
-    return { threads, workspaces };
-  });

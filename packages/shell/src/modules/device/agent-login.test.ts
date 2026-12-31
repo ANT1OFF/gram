@@ -379,7 +379,7 @@ describe("sending an agent's login", () => {
       },
       fetch: async () => {
         const body =
-          clock >= 139_000 ? { state: "done", outcome: "connected" } : { state: "checking" };
+          clock >= 489_000 ? { state: "done", outcome: "connected" } : { state: "checking" };
         return new Response(JSON.stringify(body), { status: 202 });
       },
     });
@@ -387,7 +387,7 @@ describe("sending an agent's login", () => {
       outcome: "connected",
       email: "someone@example.com",
     });
-    expect(clock).toBeGreaterThan(139_000);
+    expect(clock).toBeGreaterThan(489_000);
   });
 
   it("keeps to one deadline across waits and retries: no request starts past it", async () => {

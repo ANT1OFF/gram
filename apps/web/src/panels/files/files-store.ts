@@ -168,11 +168,8 @@ export const useFilesStore = create<FilesState>()(
   ),
 );
 
-/**
- * Shows `path` in the Files panel: expands its folders below `root`, selects it and switches the
- * right panel to Files. For links from other panels (e.g. a diff file).
- */
-export function revealInFiles(threadId: string, root: string, path: string) {
+/** Selects `path` in the tree and opens the folders above it, below `root`. */
+export function showInTree(threadId: string, root: string, path: string) {
   const relative = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : undefined;
   if (relative === undefined) return;
   const folders = relative
@@ -194,7 +191,27 @@ export function revealInFiles(threadId: string, root: string, path: string) {
       },
     };
   });
+}
+
+/**
+ * Shows `path` in the Files panel: expands its folders below `root`, selects it and switches the
+ * right panel to Files. For links from other panels (e.g. a diff file).
+ */
+export function revealInFiles(threadId: string, root: string, path: string) {
+  if (!path.startsWith(`${root}/`)) return;
+  showInTree(threadId, root, path);
   useLayoutStore.getState().setPanelTab("files");
+}
+
+/** Opens `folder` in the tree, with the folders above it, below `root`. */
+export function openInTree(threadId: string, root: string, folder: string) {
+  const parts = folder.startsWith(`${root}/`) ? folder.slice(root.length + 1).split("/") : [];
+  const folders = parts.map((_, i) => `${root}/${parts.slice(0, i + 1).join("/")}`);
+  useFilesStore.setState((s) => {
+    const current = s.byThread[threadId] ?? EMPTY;
+    const expanded = [...new Set([...current.expanded, ...folders])];
+    return { byThread: { ...s.byThread, [threadId]: { ...current, expanded } } };
+  });
 }
 
 /**

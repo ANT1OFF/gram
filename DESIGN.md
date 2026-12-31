@@ -40,8 +40,8 @@ The theme stylesheet is the source of truth; this page explains it and the habit
   - **One alarm per failure:** the error's card in the transcript and the thread's one red dot.
     Everything else stays neutral: the plan strip, the title bar, a label's chip (named, never
     tinted).
-  - `warning` is for a caution on a setting the user chose: Bypass (amber with its lock, on
-    purpose), Full autonomy, a key clash, and the usage meter from 90% of a limit (red once
+  - `warning` is for a caution on a setting the user chose: Allow all (amber with its lock, on
+    purpose), Allow for pushes and merges, a key clash, and the usage meter from 90% of a limit (red once
     spent with no credits); and for a caution that saving would overwrite work (a file changed
     under an open edit).
 - **Radii are soft** (`radius-xs` to `radius-xl`); small marks (a key cap, a bar, a swatch) take

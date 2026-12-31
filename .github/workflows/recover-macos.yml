@@ -1,0 +1,75 @@
+name: Recover unassigned macOS checks
+on:
+  workflow_run:
+    workflows: [Application checks]
+    types: [completed]
+
+permissions: {}
+jobs:
+  retry:
+    if: >-
+      github.ref == 'refs/heads/main' && vars.GRAM_MACOS_RECOVERY != 'off' &&
+      github.run_attempt == 1 && github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.path == '.github/workflows/check.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'schedule')
+    concurrency:
+      group: macos-recovery-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 4
+    permissions:
+      actions: write
+      checks: read
+      pull-requests: read
+      contents: read
+    steps:
+      # Run only this default-branch script. No checkout, install, cache or PR artifact.
+      - name: Retry only jobs that GitHub could not assign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        shell: bash
+        run: |
+          node <<'JS'
+          const { execFileSync } = require("node:child_process");
+          const { GITHUB_REPOSITORY: repo, RUN_ID: id } = process.env;
+          const path = "actions/runs/" + id;
+          const api = (route, ...args) => execFileSync("gh", ["api", "repos/" + repo + "/" + route, ...args], {
+            encoding: "utf8", maxBuffer: 8 * 1024 * 1024, timeout: 30000,
+          });
+          const get = (route) => JSON.parse(api(route));
+          function recover() {
+            if (!/^\d+$/.test(id)) return;
+            const run = get(path);
+            if (run.run_attempt !== 1 || run.conclusion !== "failure" ||
+                run.path !== ".github/workflows/check.yml" || run.head_repository?.full_name !== repo) return;
+            const { jobs, total_count } = get(path + "/attempts/1/jobs?per_page=100");
+            if (!jobs.length || jobs.length !== total_count || jobs.some(j => j.run_attempt !== 1)) return;
+            const bad = jobs.filter(j => !["success", "skipped"].includes(j.conclusion));
+            const verdict = bad.filter(j => j.name === "qualification");
+            if (verdict.length !== 1 || verdict[0].conclusion !== "failure" || !(verdict[0].runner_id > 0) ||
+                verdict[0].steps.filter(s => !["success", "skipped"].includes(s.conclusion)).length !== 1 ||
+                !verdict[0].steps.some(s => s.name === "Run node tools/qualify-ci.mjs" && s.conclusion === "failure")) return;
+            const missed = bad.filter(j => j !== verdict[0]);
+            if (!missed.length) return;
+            for (const j of missed) {
+              if (!/^macos (package|tests \d+\/\d+)$/.test(j.name) || j.conclusion !== "cancelled" ||
+                  j.runner_name !== "" || j.runner_id !== 0 || j.steps?.length !== 0 || !Number.isSafeInteger(j.id)) return;
+              const annotations = get("check-runs/" + j.id + "/annotations?per_page=100");
+              if (!annotations.some(a => a.annotation_level === "failure" && a.message === "The job was not acquired by Runner of type hosted even after multiple attempts")) return;
+            }
+            if (run.event === "pull_request") {
+              if (run.pull_requests?.length !== 1 || !Number.isSafeInteger(run.pull_requests[0].number)) return;
+              const pr = get("pulls/" + run.pull_requests[0].number);
+              if (pr.state !== "open" || pr.head.repo?.full_name !== repo || pr.head.sha !== run.head_sha) return;
+            } else if (run.event !== "schedule" || run.head_branch !== "main" ||
+                       get("commits/main").sha !== run.head_sha) return;
+            const current = get(path);
+            if (current.run_attempt !== 1 || current.status !== "completed" || current.conclusion !== "failure") return;
+            api(path + "/rerun-failed-jobs", "--method", "POST");
+            console.log("Requested one retry for " + missed.length + " unassigned macOS jobs and their verdict.");
+          }
+          recover();
+          JS

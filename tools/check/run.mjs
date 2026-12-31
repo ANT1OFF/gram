@@ -36,6 +36,7 @@ import { fileURLToPath } from "node:url";
 
 import { affected, workspaces } from "./affected.mjs";
 import { webReferences, focusedFiles, shadowResult } from "./focus.mjs";
+import { TOOL_FIXTURES } from "./parts.mjs";
 import { failedFiles, flakyReport, shouldRerun } from "./rerun.mjs";
 import { slowFiles } from "./timings.mjs";
 import { vitestArgs } from "./vitest-args.mjs";
@@ -81,6 +82,9 @@ if (named !== undefined) {
   if (unknown.length > 0) throw new Error(`--projects names no Vitest project "${unknown[0]}"`);
   if (only !== "tests" || affectedMode) throw new Error("--projects needs --only tests");
 }
+const omitted = TOOL_FIXTURES.get(args.find((arg) => TOOL_FIXTURES.has(arg))) ?? [];
+if (omitted.length && (!named || !shard || flag("--shadow") || flag("--focus")))
+  throw new Error("Tool fixture selection needs a project shard");
 const ci = Boolean(process.env["CI"]);
 
 const noop = () => {};
@@ -125,11 +129,12 @@ const record = (since) =>
   });
 
 /** Runs one command, buffering its output unless `stream`; a failed stage prints its output. */
-function run(name, cmd, cmdArgs, { stream = false } = {}) {
+function run(name, cmd, cmdArgs, { stream = false, env } = {}) {
   const begin = Date.now();
   return new Promise((resolve) => {
     const child = spawn(cmd, cmdArgs, {
       cwd: root,
+      env,
       detached: true,
       stdio: stream ? ["ignore", "inherit", "inherit"] : ["ignore", "pipe", "pipe"],
     });
@@ -267,6 +272,12 @@ if (
   }
   const reportDir = mkdtempSync(join(tmpdir(), "gram-check-"));
   const reportFile = join(reportDir, "vitest.json");
+  // Node can reuse compiled dependencies across otherwise isolated workers.
+  // Keep the bytecode private to this check and discard it with the reports.
+  const testOptions = {
+    stream: true,
+    env: ci ? { ...process.env, NODE_COMPILE_CACHE: join(reportDir, "bytecode") } : undefined,
+  };
   say(
     `▸ Tests (${shard === undefined ? "" : `shard ${shard}, `}${workers} workers, ` +
       `${availableParallelism()} cores)`,
@@ -277,9 +288,10 @@ if (
     [
       "node_modules/vitest/vitest.mjs",
       ...vitestArgs({ workers, projects, shard, reportFile }),
+      ...omitted.flatMap((file) => ["--exclude", file]),
       ...(focus ?? []),
     ],
-    { stream: true },
+    testOptions,
   );
   free();
   free = noop;
@@ -325,7 +337,7 @@ if (
         ...vitestArgs({ workers: Math.min(workers, failed.length), reportFile: again }),
         ...failed.map(({ path }) => path),
       ],
-      { stream: true },
+      testOptions,
     );
     results.push(rerun);
     if (rerun.ok) {

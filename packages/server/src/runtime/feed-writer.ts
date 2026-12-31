@@ -1,14 +1,13 @@
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
-import * as FiberMap from "effect/FiberMap";
+import type * as FiberMap from "effect/FiberMap";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import {
+  type Turn,
   type Runtime,
   feedLocked,
   type InFlight,
-  SLOW_PERSIST_MS,
-  PERSIST_SPACING,
   openReply,
   locked,
   withDataPart,
@@ -33,6 +32,8 @@ import {
   toolOutputEvent,
 } from "@gram/contracts";
 import { chunkOutput } from "../outputs/observed.ts";
+import { logHistoryRead } from "./history-read-log.ts";
+import { liveTurnsIn } from "./live-turns.ts";
 import { MessageAccumulator } from "./message-accumulator.ts";
 import { commandThreadsOn, rememberClosedLane, rememberCommandResult } from "./command-activity.ts";
 import { randomUUID } from "node:crypto";
@@ -45,27 +46,20 @@ import {
   storedReply,
   withCard,
 } from "./restored-cards.ts";
+import { makeMessageSaves } from "./message-saves.ts";
 import { makeStoredReplies, type StoredReplies } from "./stored-replies.ts";
 import type { NotifyObservers } from "./runtime-observer.ts";
 import type { ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 
-/** How stale a streaming message's search index row may get. */
-export const SEARCH_REFRESH_MS = 5_000;
-
-/** The waits between a timed refresh's tries while another connection holds the write lock. */
-export const SEARCH_REFRESH_RETRY_MS = [100, 200, 400, 800, 1_600, 3_200] as const;
-
 /** How often a watched tool call's new output is sent. */
 export const TOOL_OUTPUT_EVERY = "100 millis";
-
-const monotonicMs = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n));
 
 /** What the feed writer reads: the stored transcript, the live feed and the runtime's observers. */
 export interface FeedWriterDeps {
   readonly store: ThreadStoreShape;
   readonly hub: EventHubShape;
   readonly notifyObservers: NotifyObservers;
-  /** The pending search refreshes, one per message (`persist`); the runtimes' scope stops them. */
+  /** Each message's pending search refresh and save (`persist`); the runtimes' scope stops them. */
   readonly searchRefreshes: FiberMap.FiberMap<string>;
 }
 
@@ -147,7 +141,6 @@ export const makeFeedWriter = ({
         const before = options?.after === undefined ? undefined : rt.open.get(options.after);
         if (before !== undefined && !before.finished && fullerCopy(rt, before) === undefined) {
           yield* persist(rt, before);
-          before.unsaved = false;
         }
       }).pipe(
         Effect.andThen(store.upsertMessage(rt.threadId, message, turnId)),
@@ -177,60 +170,12 @@ export const makeFeedWriter = ({
       }),
     );
 
-  const searchIndexedAt = new WeakMap<InFlight, number>();
-
-  const refreshLater = (rt: Runtime, inFlight: InFlight, at: number) =>
-    Effect.gen(function* () {
-      const delayMs = Math.max(0, at - (yield* monotonicMs));
-      for (const waitMs of [delayMs, ...SEARCH_REFRESH_RETRY_MS]) {
-        yield* Effect.sleep(waitMs);
-        if (yield* store.refreshSearch(rt.threadId, inFlight.messageId)) {
-          searchIndexedAt.set(inFlight, yield* monotonicMs);
-          return;
-        }
-      }
-      yield* Effect.logWarning("search: the write lock stayed held; a streaming message waits");
-    }).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("search: couldn't refresh a streaming message").pipe(
-          Effect.annotateLogs({ threadId: rt.threadId, cause: String(cause) }),
-        ),
-      ),
-    );
-
-  const persist = (rt: Runtime, inFlight: InFlight, turnOver = false) =>
-    Effect.gen(function* () {
-      const whole = inFlight.finished && inFlight.accumulator.preliminaryTools().length === 0;
-      const now = yield* monotonicMs;
-      const last = searchIndexedAt.get(inFlight);
-      const refresh = whole || last === undefined || now - last >= SEARCH_REFRESH_MS;
-      const key = `${rt.threadId} ${inFlight.messageId}`;
-      const tells = whole || (turnOver && inFlight.finished);
-      if (refresh) {
-        searchIndexedAt.set(inFlight, now);
-        yield* FiberMap.remove(searchRefreshes, key);
-      }
-      if (!tells) inFlight.settled = false;
-      const rev = yield* store.upsertMessage(
-        rt.threadId,
-        inFlight.accumulator.snapshot(),
-        inFlight.turnId,
-        { streaming: !refresh },
-      );
-      if (!refresh) {
-        yield* FiberMap.run(
-          searchRefreshes,
-          key,
-          refreshLater(rt, inFlight, (last ?? now) + SEARCH_REFRESH_MS),
-          { onlyIfMissing: true },
-        );
-      }
-      if (tells) {
-        inFlight.settled = true;
-        yield* settled(rt, inFlight.messageId);
-      }
-      return rev;
-    });
+  const { persist, persistSoon } = makeMessageSaves({
+    store,
+    refreshes: searchRefreshes,
+    settled,
+    flushUnsaved: (rt) => flushUnsaved(rt),
+  });
 
   const noteOutput = (
     rt: Runtime,
@@ -323,7 +268,8 @@ export const makeFeedWriter = ({
           nested: parentToolUseId !== undefined,
           finished: false,
           settled: false,
-          nextPersistAt: 0,
+          keptOpen: false,
+          rev: 0,
           unsaved: false,
           ...(stored === undefined ? {} : { stored: storedReply(stored) }),
         };
@@ -341,15 +287,8 @@ export const makeFeedWriter = ({
       yield* noteOutput(rt, chunk, (id) => folded.toolPart(id));
       if (fullerCopy(rt, inFlight) !== undefined) {
         inFlight.unsaved = false;
-      } else if (completed && (inFlight.finished || performance.now() >= inFlight.nextPersistAt)) {
-        const started = performance.now();
-        yield* persist(rt, inFlight);
-        const tookMs = performance.now() - started;
-        inFlight.unsaved = false;
-        inFlight.nextPersistAt =
-          tookMs < SLOW_PERSIST_MS ? 0 : performance.now() + tookMs * PERSIST_SPACING;
       } else if (completed) {
-        inFlight.unsaved = true;
+        yield* inFlight.finished ? persist(rt, inFlight) : persistSoon(rt, inFlight);
       }
       if (chunk.type === "tool-output-available" && chunk.preliminary === true)
         inFlight.retainedToolOutput = true;
@@ -436,7 +375,6 @@ export const makeFeedWriter = ({
         for (const inFlight of rt.open.values()) {
           if (!inFlight.unsaved || fullerCopy(rt, inFlight) !== undefined) continue;
           yield* persist(rt, inFlight);
-          inFlight.unsaved = false;
         }
       }),
     );
@@ -488,7 +426,6 @@ export const makeFeedWriter = ({
             rt.toolTimes.delete(inFlight.messageId);
           }
           yield* persistClosed(rt, inFlight);
-          inFlight.unsaved = false;
           if (inFlight.finished && inFlight.accumulator.preliminaryTools().length === 0) {
             yield* rememberClosedLane(rt, inFlight);
             rt.open.delete(inFlight.messageId);
@@ -499,14 +436,20 @@ export const makeFeedWriter = ({
 
   const stampTurnEnd = (
     rt: Runtime,
-    messageId: MessageId,
+    { reply, stoppedLaunch }: Pick<Turn, "reply" | "stoppedLaunch">,
     turnEnd: TurnEnd,
     usage?: UsageSummary,
   ) =>
     feedLocked(
       rt,
       Effect.gen(function* () {
-        const stamp = { turnEnd, ...(usage === undefined ? {} : { usage }) };
+        const messageId = stoppedLaunch ?? reply;
+        if (messageId === undefined) return;
+        const stamp = {
+          turnEnd,
+          ...(usage === undefined ? {} : { usage }),
+          ...(stoppedLaunch !== undefined ? { agentMessageIds: [] } : {}),
+        };
         const held = rt.open.get(messageId);
         if (held !== undefined) {
           held.accumulator.apply({ type: "message-metadata", messageMetadata: stamp });
@@ -521,11 +464,9 @@ export const makeFeedWriter = ({
             held.items[index] = { ...finish, event };
           }
         }
-        const reply = yield* store.getMessage(rt.threadId, messageId);
-        if (reply === undefined) return;
-        const message = { ...reply, metadata: { ...reply.metadata, ...stamp } };
-        const rev = yield* store.upsertMessage(rt.threadId, message);
-        yield* publishFeed(rt, { type: "message", message, rev });
+        const stamped = yield* store.stampMessage(rt.threadId, messageId, stamp);
+        if (stamped === undefined) return;
+        yield* publishFeed(rt, { type: "message", ...stamped });
         yield* settled(rt, messageId);
       }),
     );
@@ -541,7 +482,6 @@ export const makeFeedWriter = ({
             yield* appendChunkLocked(rt, inFlight.messageId, { type: "finish" });
           }
           yield* persistClosed(rt, inFlight);
-          inFlight.unsaved = false;
           yield* rememberClosedLane(rt, inFlight);
           rt.open.delete(inFlight.messageId);
         }
@@ -591,6 +531,7 @@ export const makeFeedMethods = ({
   | "updateDataPart"
   | "replay"
   | "liveMessages"
+  | "liveTurns"
   | "history"
   | "toolOutputs"
   | "watchToolOutput"
@@ -601,6 +542,7 @@ export const makeFeedMethods = ({
       const open = runtimes.get(threadId)?.open.get(messageId);
       if (open !== undefined) return (id: string) => open.accumulator.toolPart(id);
       const stored = yield* store.getMessage(threadId, messageId);
+      if (stored !== undefined) yield* logHistoryRead("toolOutputs", [stored]);
       const parts = new Map<string, Readonly<Record<string, unknown>>>();
       for (const part of stored?.parts ?? [])
         if ("toolCallId" in part) parts.set(part.toolCallId, { ...part });
@@ -694,9 +636,11 @@ export const makeFeedMethods = ({
           ? []
           : [...rt.open.values()].map((inFlight) => inFlight.accumulator.snapshot());
       }),
+    liveTurns: Effect.sync(() => liveTurnsIn(runtimes.values())),
     history: (threadId, before) =>
       getRuntime(threadId).pipe(
         Effect.andThen(store.recentMessages(threadId, FEED_WINDOW_TURNS, before)),
+        Effect.tap(({ messages }) => logHistoryRead("messages", messages)),
       ),
     toolOutputs: (threadId, calls) =>
       Effect.gen(function* () {

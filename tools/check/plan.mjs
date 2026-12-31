@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { affected, workspaces } from "./affected.mjs";
 import { webReferences, focusedFiles, prParts } from "./focus.mjs";
-import { checkParts, testSeconds } from "./parts.mjs";
+import { checkParts, fixtureFlag, testSeconds } from "./parts.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const git = (args) =>
@@ -37,8 +37,14 @@ const focus =
 process.stderr.write(
   `Affected: ${scope.all ? `everything (${scope.reason})` : scope.projects.join(", ") || "no Vitest project"}\n`,
 );
+// Only capped PRs use this selection. Full, delivery and focused runs keep
+// their original inventory. The argument distinguishes the two pass keys.
+const omit =
+  base === "HEAD^1" && limit !== undefined && !scope.all && !focus
+    ? fixtureFlag(changed, tracked)
+    : undefined;
 const parts = prParts(
-  checkParts(scope, testSeconds(tracked, graph), limit),
+  checkParts(scope, testSeconds(tracked, graph), limit, omit),
   focus,
   process.argv.includes("--focus"),
 );

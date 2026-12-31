@@ -43,6 +43,10 @@ export const setup = (
     readonly seats?: boolean;
     readonly cap?: number;
     readonly refuseSeat?: string;
+    /** The one machine being put to rest, which takes no new seat (`pausing`). */
+    readonly pausing?: string;
+    /** The source is an embedder's (`givesBack: false`), and this machine is stopped until started. */
+    readonly stopped?: string;
     /**
      * Refuses a seat on a machine that has one already, as full though under its cap, with this
      * `reason` (none: as an older provider says it); `first` refuses a machine's first seat too.
@@ -78,6 +82,7 @@ export const setup = (
     const handed: { branches: number | undefined } = { branches: undefined };
     const online = new Map<string, { id: string; name: string }>();
     const seated = new Map<string, string[]>();
+    const started = new Set<string>();
     const keeps = options.seats !== false;
     const cap = options.cap ?? 4;
     const port: WorkerMachinePortShape = {
@@ -129,6 +134,7 @@ export const setup = (
               },
             };
           if (call === "start") {
+            started.add(name);
             online.set(name, { id: `m-${name}`, name });
             return { ok: true as const, status: 202, body: { name } };
           }
@@ -152,7 +158,8 @@ export const setup = (
             const here = seated.get(name) ?? [];
             const attach = body["attach"] as { worker: string; movedFrom?: unknown } | undefined;
             const detach = (body["detach"] as string[] | undefined) ?? [];
-            const refused = options.refuseSeat ?? refuse.code;
+            const refused =
+              options.refuseSeat ?? (options.pausing === name ? "pausing" : refuse.code);
             if (attach !== undefined && refused !== undefined)
               return {
                 ok: true as const,
@@ -223,7 +230,9 @@ export const setup = (
           ...machine,
           onDemand: "worker",
           via: SERVER.origin,
-          onlineSince: 1,
+          ...(machine.name === options.stopped && !started.has(machine.name)
+            ? {}
+            : { onlineSince: 1 }),
         })),
       remove: () => false,
       machines: {
@@ -232,7 +241,15 @@ export const setup = (
         },
       },
     };
-    const source = signedInSource(SERVER, { port, hosts });
+    const signedIn = signedInSource(SERVER, { port, hosts });
+    const source =
+      options.stopped === undefined
+        ? signedIn
+        : {
+            ...signedIn,
+            givesBack: false,
+            arrive: (name: string) => Effect.sync(() => online.get(name)?.id ?? "none"),
+          };
     const threads = options.threads ?? (() => []);
     const claims = memoryMachineClaims();
     const deps = {

@@ -96,7 +96,11 @@ describe("CodexHost.open", () => {
           model: "gpt-5.5",
           tools: [],
           commands: [
-            { name: "compact", description: "Summarize the conversation to free up context" },
+            {
+              name: "compact",
+              description: "Summarize the conversation to free up context",
+              alone: true,
+            },
             { name: "ship-it", description: "Ships it" },
           ],
         },

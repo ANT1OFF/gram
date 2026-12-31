@@ -38,6 +38,7 @@ import { sessionsOnHost } from "../host/sessions.ts";
 import { watchedSocket } from "../host/socket-end.ts";
 import { terminalsOnHost } from "../host/terminals.ts";
 import { streamPair } from "../host/test-stream.ts";
+import { clonedTestStore } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "./agent-hosts.ts";
 import { FakeAgentAdapter, FakeAgentControl, type FakeSession } from "./fake-agent.ts";
@@ -259,7 +260,7 @@ const onMachine = (
       ).pipe(Context.add(FakeAgentControl, control));
     }),
   ).pipe(Layer.provide(FakeAgentAdapter));
-  return makeRuntimeTestLayer(undefined, undefined, undefined, agents).pipe(
+  return makeRuntimeTestLayer(undefined, undefined, undefined, agents, clonedTestStore).pipe(
     Layer.provideMerge(WorktreesLive.pipe(Layer.provideMerge(ProcLive))),
   );
 };

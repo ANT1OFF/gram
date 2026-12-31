@@ -6,6 +6,17 @@ export const RequestFields = {
   id: RequestId,
   toolUseId: Schema.optionalKey(Schema.String),
   shown: Schema.optionalKey(Schema.String),
+  /**
+   * The server keeps the card when it restarts and takes an answer to it then
+   * (`runtime/kept-cards.ts`), from whoever could answer it before: anyone who reaches the thread,
+   * or for `lasting` not from a window's sign-in.
+   */
+  outlives: Schema.optionalKey(Schema.Literals(["anyone", "lasting"])),
+  /**
+   * A helper agent asks it, which may work on after the thread's own turn: the card stays when that
+   * turn ends, until it is answered, its agent takes it back, the thread is stopped or its session ends.
+   */
+  helper: Schema.optionalKey(Schema.Literal(true)),
 };
 
 /** On an approval nobody can allow from its card. */

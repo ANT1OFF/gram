@@ -30,9 +30,10 @@ export function TerminalPanel({
   threadId: ThreadId;
   /**
    * Whether a terminal takes the keys as it opens. Off, one takes them only when they are in the
-   * panel already (its + or its tabs), and a click in it gives them to it.
+   * panel already (its + or its tabs), and a click in it gives them to it. A function is asked as
+   * each opens, about the panel it is given.
    */
-  focusOnOpen?: boolean;
+  focusOnOpen?: boolean | ((panel: HTMLElement) => boolean);
 }) {
   const api = useApi();
   const entry = useTerminalsStore((s) => s.byThread[threadId]);
@@ -52,7 +53,12 @@ export function TerminalPanel({
   }, [api, threadId]);
 
   const panelRef = useRef<HTMLDivElement>(null);
-  const keysInPanel = () => panelRef.current?.contains(document.activeElement) === true;
+  const takesKeys = () => {
+    const panel = panelRef.current;
+    if (panel === null) return false;
+    if (panel.contains(document.activeElement)) return true;
+    return typeof focusOnOpen === "function" ? focusOnOpen(panel) : focusOnOpen;
+  };
 
   const report = (error: unknown) => setProblem(terminalProblem(error));
   const newTerminal = () => {
@@ -167,7 +173,7 @@ export function TerminalPanel({
             script={entry.scripts?.[id]}
             onExit={(exit) => setRun(threadId, id, scriptRunState(exit))}
             onRestart={() => restartTerminal(api, threadId, id).catch(report)}
-            takesKeys={focusOnOpen ? undefined : keysInPanel}
+            takesKeys={focusOnOpen === true ? undefined : takesKeys}
           />
         ))}
       </div>

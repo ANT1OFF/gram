@@ -8,11 +8,13 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import type { SqlClient } from "../platform/unstable.ts";
 import * as TestClock from "effect/testing/TestClock";
+import { clonedTestStore } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl, type FakeSession } from "./fake-agent.ts";
 import { STEER_WAIT } from "./steer-landed.ts";
 import { makeRuntimeTestLayer, RuntimeTestLayer, waitFor } from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
+import type { ServerRecords } from "../persistence/server-records.ts";
 
 /** A running thread whose agent holds each steer until the test lets it go, in order. */
 const heldSteers = Effect.gen(function* () {
@@ -99,10 +101,11 @@ const HeldQueueStore = Layer.effect(ThreadStore)(
         ),
       ),
   })),
-).pipe(Layer.provideMerge(ThreadStore.layerSqlite(":memory:")));
+).pipe(Layer.provideMerge(clonedTestStore));
 
-const runtimesOver = (store: Layer.Layer<ThreadStore | SqlClient.SqlClient, unknown>) =>
-  makeRuntimeTestLayer(undefined, undefined, undefined, undefined, store);
+const runtimesOver = (
+  store: Layer.Layer<ThreadStore | ServerRecords | SqlClient.SqlClient, unknown>,
+) => makeRuntimeTestLayer(undefined, undefined, undefined, undefined, store);
 
 const QueueWriteHeldLayer = runtimesOver(HeldQueueStore);
 

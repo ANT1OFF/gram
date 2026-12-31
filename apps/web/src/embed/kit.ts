@@ -91,9 +91,11 @@ export { Shimmer } from "@/motion/shimmer";
 export { Field, OptionGroup, SettingRow, Toggle, type OptionGroupOption } from "@/settings/fields";
 export { WorkerMachinesRow } from "@/settings/worker-machines-row";
 export { SettingsGroup } from "@/settings/settings-group";
+export { SideResizeHandle } from "@/shell/side-resize";
 export { TitlebarPopover as Popover } from "@/shell/titlebar-popover";
 export { DialogShell as Dialog, Sheet } from "@/thread/dialog-shell";
 
+export { applyGramTheme } from "./apply-theme";
 export { Page } from "./page";
 
 /**

@@ -1,6 +1,7 @@
 export * from "../rpc/host.ts";
 export * from "../rpc/host-agents.ts";
 export * from "../rpc/host-app-tools.ts";
+export * from "../rpc/host-checkpoints.ts";
 export * from "../rpc/host-checks.ts";
 export * from "../rpc/host-features.ts";
 export * from "../rpc/host-stop.ts";

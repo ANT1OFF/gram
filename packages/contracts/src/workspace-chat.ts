@@ -90,10 +90,17 @@ export const WorkspaceProposalCard = Schema.Struct({
 });
 export type WorkspaceProposalCard = typeof WorkspaceProposalCard.Type;
 
+/** What each autonomy level is called where a person reads it: the same Allow and Ask as a tool's. */
+export const AUTONOMY_LABEL = {
+  supervised: "Ask first",
+  publish: "Ask before merging",
+  full: "Allow",
+} as const satisfies Record<Autonomy, string>;
+
 const AUTONOMY_TEXT = {
-  supervised: "Supervised: asks before anything leaves the machine",
-  publish: "Publish: pushes branches and opens PRs, asks before merging",
-  full: "Full: asks about nothing, merges on its own",
+  supervised: "Ask first: asks before anything leaves the machine",
+  publish: "Ask before merging: pushes branches and opens PRs, asks before merging",
+  full: "Allow: asks about nothing, merges on its own",
 } as const satisfies Record<Autonomy, string>;
 
 /** An autonomy level as a card shows it, with what it lets agents do. */
@@ -101,15 +108,15 @@ export const autonomyText = (autonomy: Autonomy): string => AUTONOMY_TEXT[autono
 
 const WORKER_MODE_TEXT: Partial<Record<PermissionMode, string>> = {
   auto: "Auto",
-  acceptEdits: "Accept edits",
+  acceptEdits: "Allow edits",
   default: "Ask",
-  bypassPermissions: "Bypass: workers are never asked anything",
+  bypassPermissions: "Allow all: workers are never asked anything",
 };
 
 /** A charter's worker mode as a card shows it; absent follows the default. */
 export const workerModeText = (mode: PermissionMode | undefined): string =>
   mode === undefined
-    ? "Follow the default: Auto, or Bypass on a harness with no Auto"
+    ? "Follow the default: Auto, or Allow all on a harness with no Auto"
     : (WORKER_MODE_TEXT[mode] ?? mode);
 
 /** The card's lead sentence: what happens, in a line. */

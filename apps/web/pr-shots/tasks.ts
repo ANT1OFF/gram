@@ -201,7 +201,7 @@ export const TASKS: readonly Task[] = [
     goal: "Stop and see Stopped by you",
     run: async (p, r) => {
       await r.click(p.getByRole("button", { name: "Stop", exact: true }));
-      await expect(p.getByText(/Stopped by you · \d\d:\d\d/)).toBeVisible();
+      await expect(p.getByText(/Stopped by you at \d\d:\d\d/)).toBeVisible();
       await expect(p.getByRole("button", { name: "Stop", exact: true })).toBeHidden();
     },
   },

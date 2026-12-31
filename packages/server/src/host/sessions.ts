@@ -42,6 +42,7 @@ import { join } from "node:path";
 import { withInstalledPackages } from "./installed-packages.ts";
 import { type MachineMcpServer, machineServerFor } from "./machine-mcp-server.ts";
 import { appToolsAt } from "./remote-app-tools.ts";
+import { startWaitsOf } from "./start-waits.ts";
 
 /** The agents a host runs sessions for, by kind. */
 export type HostAgents = (kind: AgentKind) => Effect.Effect<AgentHost, AgentUnavailable>;
@@ -69,6 +70,8 @@ export interface HostSessionsService {
   readonly open: (
     request: HostSessionOpen,
   ) => Effect.Effect<HostSessionOpened, AgentUnavailable | HostFailed>;
+  /** What the session waits for while it opens, ending once it is open or gone. */
+  readonly startWaits: (handle: string) => Stream.Stream<string>;
   /** `NotFound` for a session that isn't open (any more). */
   readonly events: (handle: string, afterSeq: number) => Stream.Stream<SequencedEvent, NotFound>;
   readonly ack: (handle: string, seq: number) => Effect.Effect<void>;
@@ -136,6 +139,7 @@ type Entry =
       readonly state: "opening";
       readonly scope: Scope.Closeable;
       fiber?: Fiber.Fiber<unknown, unknown>;
+      waitsFor?: string;
     }
   | {
       readonly state: "open";
@@ -152,6 +156,7 @@ type Entry =
       readonly threadId: string | undefined;
       readonly cwd: string;
       readonly worker: boolean;
+      readonly startsJobs: boolean;
       followers: number;
       unfollowedSince: number | undefined;
       readonly deliveries: Map<string, Deferred.Deferred<void>>;
@@ -202,6 +207,7 @@ const optionsFor = (
   request: HostSessionOpen,
   remoteAppTools: RemoteAppTools | undefined,
   onConnectorsSeen: (seen: ConnectorsSeen) => void,
+  onStartWait: (message: string) => Effect.Effect<void>,
   machineMcpServer: MachineMcpServer | undefined,
 ): OpenSessionOptions => {
   const { handle: _handle, agent: _agent, mcp, waitForPrevious, ...rest } = request;
@@ -223,6 +229,7 @@ const optionsFor = (
     ...(mcp === undefined ? {} : { mcp: { url: mcp.url, headers: mcp.headers } }),
     ...(remoteAppTools === undefined ? {} : { remoteAppTools }),
     onConnectorsSeen,
+    onStartWait,
   };
 };
 
@@ -321,6 +328,7 @@ const openedFrom = (session: AgentSession): HostSessionOpened => ({
   processId: session.processId !== undefined,
   ...(session.capabilities === undefined ? {} : { capabilities: session.capabilities }),
   steerInterrupt: true,
+  ...(session.behind === true ? { behind: true as const } : {}),
   ...(session.connectors === undefined
     ? {}
     : {
@@ -485,7 +493,7 @@ export const sessionsOnHost = (
             { discard: true },
           );
           const scope = yield* Scope.make();
-          const entry: Entry = { state: "opening", scope };
+          const entry: Extract<Entry, { state: "opening" }> = { state: "opening", scope };
           entries.set(handle, entry);
           activities.set(handle, { status: undefined, background: 0 });
           const changes = yield* PubSub.unbounded<ConnectorsSeen>();
@@ -534,6 +542,10 @@ export const sessionsOnHost = (
                                 seen.last = report;
                                 PubSub.publishUnsafe(changes, report);
                               },
+                              (message) =>
+                                Effect.sync(() => {
+                                  entry.waitsFor = message;
+                                }),
                               machine.mcpServer,
                             ),
                             tmpDir,
@@ -587,6 +599,7 @@ export const sessionsOnHost = (
             });
           }
           const closed = yield* Deferred.make<void>();
+          const writes = !request.confineWrites && !request.dreamFilesOnly;
           entries.set(handle, {
             state: "open",
             scope,
@@ -598,8 +611,8 @@ export const sessionsOnHost = (
             progress,
             threadId: request.threadId,
             cwd: request.cwd,
-            worker:
-              request.audience === "worker" && !request.confineWrites && !request.dreamFilesOnly,
+            worker: request.audience === "worker" && writes,
+            startsJobs: (request.audience === "worker" || request.audience === "plain") && writes,
             followers: 0,
             unfollowedSince: Date.now(),
             deliveries: new Map(),
@@ -646,6 +659,7 @@ export const sessionsOnHost = (
               ),
           ),
         ),
+      startWaits: (handle) => startWaitsOf(() => entries.get(handle)),
       ack: (handle, seq) =>
         Effect.suspend(() => {
           const entry = entries.get(handle);
@@ -686,7 +700,11 @@ export const sessionsOnHost = (
       workerJobScope: (handle, threadId, checkout, adopting) =>
         Effect.gen(function* () {
           const entry = yield* openEntry(handle);
-          if (!entry.worker || entry.threadId !== threadId || entry.cwd !== checkout)
+          if (
+            !(adopting ? entry.worker : entry.startsJobs) ||
+            entry.threadId !== threadId ||
+            entry.cwd !== checkout
+          )
             return yield* new HostFailed({ message: "No matching worker session." });
           const own = new Set<number>();
           const excluded = new Set<number>();

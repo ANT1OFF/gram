@@ -10,7 +10,7 @@ import { ChevronRight, Pencil, Trash2, X } from "lucide-react";
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { SHORTCUT_CATALOG } from "@/keyboard/catalog";
+import { shortcutCatalog } from "@/keyboard/catalog";
 import { formatKeys, keysFromEvent } from "@/keyboard/registry";
 import { cn } from "@/lib/utils";
 import { inputCls } from "@/settings/fields";
@@ -26,7 +26,7 @@ const canonical = (keys: string) => {
 
 const appShortcutOn = (keys: string): string | undefined => {
   const wanted = canonical(keys);
-  return SHORTCUT_CATALOG.find((definition) => canonical(definition.keys) === wanted)?.label;
+  return shortcutCatalog().find((definition) => canonical(definition.keys) === wanted)?.label;
 };
 
 /** Why `draft` can't be saved beside `others`, its key clashing with an app shortcut included. */

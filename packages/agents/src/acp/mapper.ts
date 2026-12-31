@@ -74,8 +74,8 @@ interface Turn {
 export interface AcpMapper {
   /** A `session/update`'s `update`. */
   update(update: Json): ReadonlyArray<AgentEvent>;
-  /** A turn Gram started with `session/prompt`. */
-  started(): ReadonlyArray<AgentEvent>;
+  /** A turn Gram started with `session/prompt`, or (`own`) one the agent began by itself. */
+  started(own?: boolean): ReadonlyArray<AgentEvent>;
   /**
    * Records usage reported by a superseded `session/prompt` during mid-turn steering so it is
    * combined with the turn's final usage when the turn ends.
@@ -91,8 +91,11 @@ export interface AcpMapper {
    * and cards are settled, with no turn end, which the session's end stands for.
    */
   exited(): ReadonlyArray<AgentEvent>;
-  /** A `session/request_permission`, shown as an approval card under `requestId`. */
-  permission(requestId: RequestId, params: Json): ReadonlyArray<AgentEvent>;
+  /**
+   * A `session/request_permission`, shown as an approval card under `requestId`; a helper agent's
+   * (`helper`) stays up when the thread's turn ends.
+   */
+  permission(requestId: RequestId, params: Json, helper?: boolean): ReadonlyArray<AgentEvent>;
   /**
    * An `elicitation/create` form, shown as a question card under `requestId` that only a person
    * answers (`QuestionRequest.personOnly`), beside the call `toolCallId` when it is the turn's,
@@ -151,6 +154,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
   let contextWindow: number | undefined;
   let model: string | undefined;
   const asked = new Set<RequestId>();
+  const helperAsked = new Set<RequestId>();
   let shownPlan: string | undefined;
   let unreadPlan: ReadonlyArray<PlanItem> | undefined;
   const planEvents = budget(ACP_LIMITS.planEvents);
@@ -163,7 +167,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     chunk: c,
   });
 
-  const ensureTurn = (out: Array<AgentEvent>): Turn => {
+  const ensureTurn = (out: Array<AgentEvent>, own = false): Turn => {
     if (turn !== undefined) return turn;
     const t: Turn = {
       messageId: options.newMessageId(),
@@ -183,6 +187,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
           agent: options.agent,
           agentSessionId: options.sessionId,
           ...(model === undefined ? {} : { model }),
+          ...(own ? { initiator: "agent" as const } : {}),
         },
       }),
     );
@@ -467,13 +472,17 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     else if (stopReason === "refusal")
       out.push({ type: "turnEnd", reason: "error", error: options.refusal });
     else out.push({ type: "turnEnd", reason: "completed" });
-    out.push({ type: "status", status: "idle" });
+    out.push({ type: "status", status: helperAsked.size > 0 ? "awaitingApproval" : "idle" });
     return out;
   };
 
-  const permission = (requestId: RequestId, params: Json): ReadonlyArray<AgentEvent> => {
+  const permission = (
+    requestId: RequestId,
+    params: Json,
+    helper = false,
+  ): ReadonlyArray<AgentEvent> => {
     const out: Array<AgentEvent> = [];
-    drainCandidate(out);
+    if (!helper) drainCandidate(out);
     const call = record(params["toolCall"]);
     const scopes = [
       ...new Set(
@@ -483,7 +492,8 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
       ),
     ];
     const toolUseId = text(call["toolCallId"]);
-    if (toolUseId !== undefined && turn?.tools.has(toolUseId) !== true) openTool(call, out);
+    if (!helper && toolUseId !== undefined && turn?.tools.has(toolUseId) !== true)
+      openTool(call, out);
     const tool = options.toolOf(call);
     const title = text(call["title"]);
     const request: ApprovalRequest = {
@@ -496,8 +506,9 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
       ...(title === undefined ? {} : { description: title }),
       suggestions: [],
       ...(scopes.length > 0 ? { scopes } : { scopes: ["once"] }),
+      ...(helper ? { helper: true } : {}),
     };
-    asked.add(requestId);
+    (helper ? helperAsked : asked).add(requestId);
     out.push({ type: "request", request });
     out.push({ type: "status", status: "awaitingApproval" });
     return out;
@@ -527,12 +538,12 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
 
   return {
     update,
-    started: () => {
+    started: (own = false) => {
       const out: Array<AgentEvent> = [];
       showUnreadPlan(out);
       planEvents.reset();
       notices.reset();
-      ensureTurn(out);
+      ensureTurn(out, own);
       return out;
     },
     recordPromptUsage: (result) => {
@@ -549,11 +560,12 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     permission,
     question,
     resolved: (requestId) => {
-      if (!asked.delete(requestId)) return [];
-      return [
-        { type: "requestResolved", requestId },
-        ...(turn === undefined ? [] : [{ type: "status", status: "running" } as const]),
-      ];
+      const helper = helperAsked.delete(requestId);
+      if (!helper && !asked.delete(requestId)) return [];
+      const out: Array<AgentEvent> = [{ type: "requestResolved", requestId }];
+      if (turn !== undefined) out.push({ type: "status", status: "running" });
+      else if (helper && helperAsked.size === 0) out.push({ type: "status", status: "idle" });
+      return out;
     },
     costUsd: () => costUsd,
     setContextWindow: (window) => {

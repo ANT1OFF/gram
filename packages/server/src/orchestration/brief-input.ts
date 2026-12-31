@@ -4,7 +4,7 @@ import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { ownWordsNow, type WordsSource, wordsSent } from "../persistence/words-sources.ts";
 import type { BriefWords } from "./outbox.ts";
 import type { OrchestrationShape } from "./service/shape.ts";
-import { attachUserWords, withBriefFooter } from "./user-words.ts";
+import { attachUserWords, withBriefFooters } from "./user-words.ts";
 
 /** Whose words a brief holds that `caller`'s agent wrote just now, and Gram put those of `copied` in. */
 export const briefWordsNow = (
@@ -14,16 +14,16 @@ export const briefWordsNow = (
 ): Effect.Effect<BriefWords> =>
   Effect.map(ownWordsNow(store, caller), ({ ownWords: [own] }) => ({ own, copied }));
 
-/** The brief `caller`'s agent wrote, with the workspace's footer and its user's latest messages. */
+/** The brief `caller`'s agent wrote, with the workspace's footers and its user's latest messages. */
 export const writtenBrief = (
   store: Pick<ThreadStoreShape, "threadWords"> & Parameters<typeof attachUserWords>[0],
   caller: ThreadId,
   text: string,
-  { footer, writers }: Effect.Success<ReturnType<OrchestrationShape["briefFooter"]>>,
+  { writers, ...footers }: Effect.Success<ReturnType<OrchestrationShape["briefFooter"]>>,
   userMessages: number | undefined,
 ) =>
   Effect.gen(function* () {
-    const whole = withBriefFooter(text, footer);
+    const whole = withBriefFooters(text, footers);
     const given = yield* attachUserWords(store, "spawn_worker", caller, whole, userMessages);
     const copied = [...writers, ...given.copied];
     return { brief: given.text, briefWords: yield* briefWordsNow(store, caller, copied) };
@@ -32,7 +32,7 @@ export const writtenBrief = (
 /**
  * A worker's brief as its orchestrator's message. One an event routine wrote also quotes what the
  * event says, which is whoever's on GitHub. `writers` are those of the workspace's texts it holds: its
- * footer, and the routine that wrote it. `words` says what the orchestrator's own agent wrote of it,
+ * footers, and the routine that wrote it. `words` says what the orchestrator's own agent wrote of it,
  * and whose words Gram put in then; without it all of it counts as whoever's words that thread holds.
  */
 export const briefInput = (

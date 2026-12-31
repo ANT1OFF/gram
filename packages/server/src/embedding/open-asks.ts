@@ -7,15 +7,19 @@ export interface OpenAsk {
   readonly shown?: string;
 }
 
-/** Every thread's open cards, each with its key, for a relay to answer naming the card. */
+/**
+ * Every thread's open cards, each with its key, for a relay to answer naming the card. `booting`:
+ * only those that outlive the restart, as the rest are about to be dropped (`closeAtBoot`).
+ */
 export const openAsksOf = (
-  store: Pick<ThreadStoreShape, "listThreads" | "listRequests">,
+  store: Pick<ThreadStoreShape, "openRequests">,
+  booting = false,
 ): Effect.Effect<ReadonlyArray<OpenAsk>> =>
-  store.listThreads.pipe(
-    Effect.flatMap(Effect.forEach((thread) => store.listRequests(thread.id), { concurrency: 8 })),
-    Effect.map((lists) =>
-      lists
+  store.openRequests.pipe(
+    Effect.map((requests) =>
+      [...requests.values()]
         .flat()
+        .filter((request) => !booting || request.outlives !== undefined)
         .map((request) =>
           request.shown === undefined
             ? { id: request.id }

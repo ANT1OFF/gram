@@ -36,7 +36,7 @@ describe("a deleted thread in the event outbox", () => {
     outbox.confirm(2);
     outbox.setCreator("gone", "person-1");
     outbox.setCreator("kept", "person-2");
-    outbox.planBackfill(["gone", "kept"]);
+    outbox.planBackfill(["gone", "kept"], 1000);
 
     outbox.forget("gone");
     outbox.forget("gone");

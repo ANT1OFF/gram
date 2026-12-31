@@ -160,7 +160,7 @@ describe("the companion's reach", () => {
       expect(companionMay("thread.create", refused)).toBe(false);
   });
 
-  it("sends what the person was in on screen, and scopes stopping the private screen by thread", () => {
+  it("sends what the person was in on screen", () => {
     expect(
       companionMay("thread.send", {
         threadId: "t",
@@ -168,7 +168,5 @@ describe("the companion's reach", () => {
         input: { text: "hi", screen: { app: "Editor" } },
       }),
     ).toBe(true);
-    expect(threadsNamed("computerView.stop", { threadId: "t" })).toEqual(["t"]);
-    expect(threadsNamed("computerView.subscribe", { frames: false })).toEqual([]);
   });
 });

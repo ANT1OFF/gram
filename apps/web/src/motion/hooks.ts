@@ -2,16 +2,11 @@ import { LOOKS, type MotionPersonality } from "@gram/themes";
 import type { Transition } from "motion/react";
 
 import { useThemeStore } from "@/theme/store";
-import { useSystemPrefs } from "@/theme/system";
-import { resolveMotion, type ResolvedMotion } from "@/theme/theme";
 
+import { useMotionLevel } from "./level";
 import { toTransition } from "./transitions";
 
-export function useMotionLevel(): ResolvedMotion {
-  const pref = useThemeStore((s) => s.motion);
-  const { prefersReducedMotion } = useSystemPrefs();
-  return resolveMotion(pref, prefersReducedMotion);
-}
+export { useMotionLevel };
 
 export function useLookMotion(): MotionPersonality {
   return LOOKS[useThemeStore((s) => s.look)].motion;

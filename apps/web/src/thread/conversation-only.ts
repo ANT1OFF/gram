@@ -1,4 +1,4 @@
-import type { GramUIMessage } from "@gram/contracts";
+import { type GramUIMessage, isAppNote } from "@gram/contracts";
 
 import { isToolPart, type MessagePart } from "./parts";
 import { previewableFiles } from "./preview-files";
@@ -40,9 +40,9 @@ const NOTICES: ReadonlySet<string> = new Set([
   "data-idle-compact",
 ]);
 
-/** Whether a person's message is one of Gram's notices, which the mode leaves out. */
+/** Whether a person's message is a notice nobody typed, which the mode leaves out. */
 export const isNotice = (message: GramUIMessage): boolean =>
-  message.parts.some((part) => NOTICES.has(part.type));
+  isAppNote(message) || message.parts.some((part) => NOTICES.has(part.type));
 
 const SILENT: ReadonlySet<string> = new Set([
   "step-start",

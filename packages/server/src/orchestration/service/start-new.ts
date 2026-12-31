@@ -1,8 +1,14 @@
-import { autonomyOf, availableWorkspaceName, type WorkspaceState } from "@gram/contracts";
+import {
+  autonomyOf,
+  availableWorkspaceName,
+  type InvalidState,
+  type WorkspaceState,
+} from "@gram/contracts";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import type { WorkspaceToStart } from "../../embedding/workspace-machines.ts";
 import { subscriptionTaskCharter } from "../task-models.ts";
 import type { Charter } from "./charter.ts";
 import type { OrchestrationKit } from "./kit.ts";
@@ -12,11 +18,19 @@ import type { OrchestrationShape } from "./shape.ts";
 export const makeStartNew =
   (
     { store, registryLock, projectsOf, findThread, workspacesChanged }: OrchestrationKit,
-    deps: Pick<OrchestrationShape, "open" | "removeWorkspace"> & Pick<Charter, "checkCharter">,
+    deps: Pick<OrchestrationShape, "open" | "removeWorkspace"> &
+      Pick<Charter, "checkCharter"> & {
+        readonly machineReady: (workspace: WorkspaceToStart) => Effect.Effect<void, InvalidState>;
+      },
   ): OrchestrationShape["startNew"] =>
-  ({ workspaceId, projects, name, autonomy, model }) =>
+  ({ workspaceId, projects, name, autonomy, model, workerModel, environment }) =>
     Effect.gen(function* () {
       const standing = yield* store.getWorkspace(workspaceId).pipe(Effect.option);
+      if (
+        environment !== undefined &&
+        (Option.isNone(standing) || standing.value.workspace.orchestratorThreadId === undefined)
+      )
+        yield* deps.machineReady({ id: workspaceId, name: name ?? "the workspace", environment });
       const resolved = Option.isSome(standing) ? undefined : yield* projects;
       const found = yield* registryLock.withPermits(1)(
         Effect.gen(function* () {
@@ -29,6 +43,7 @@ export const makeStartNew =
             (yield* store.getSettings).agents,
             autonomy,
             model,
+            workerModel,
           );
           yield* deps.checkCharter(undefined, charter);
           const taken = (yield* store.listWorkspaces).map(({ workspace }) => workspace.name);
@@ -39,6 +54,7 @@ export const makeStartNew =
               projectIds: kept,
               homeProjectId: kept[0],
               createdAt: yield* Clock.currentTimeMillis,
+              ...(environment === undefined ? {} : { environment }),
             },
             charter,
           };

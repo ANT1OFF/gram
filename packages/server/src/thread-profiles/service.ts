@@ -14,6 +14,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { makeThreadCreator } from "../runtime/create-in-checkout.ts";
 import { CheckoutService } from "../runtime/hooks.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { ObjectStore } from "../embedding/object-store.ts";
 import { makeLostContinuation } from "./continue-lost.ts";
 import { makeProfileRepositories } from "./repositories.ts";
 import { makeProfileStarter, type ProfileStarter } from "./start.ts";
@@ -36,6 +37,7 @@ export const profileStarterHere = Effect.gen(function* () {
   const sink = Option.getOrUndefined(yield* Effect.serviceOption(EventSink));
   const creator = makeThreadCreator({ store, checkouts, runtimes });
   return makeProfileStarter({
+    keep: (yield* ObjectStore).keep,
     store,
     runtimes,
     dataDir: config.dataDir,

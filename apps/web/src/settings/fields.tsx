@@ -17,7 +17,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CHOICE_CARD, SEGMENT, SEGMENT_SLAB, SEGMENT_TRACK } from "@/lib/selection";
 import { cn } from "@/lib/utils";
-import { SegmentSlab } from "@/motion";
+import { SegmentSlab } from "@/motion/segment-slab";
 
 import { FieldLayout, RowLabel, wordsOf, type FieldProps, type RichLabel } from "./field-frame";
 import { isLongError } from "./long-error";

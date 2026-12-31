@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import { resolveFolder } from "../../fs/folders.ts";
 import { mayRead, NOT_READABLE, readableOnly } from "../../embedding/readable-by.ts";
 import { mayReachThread, NOT_YOUR_MACHINE } from "../../host/ownership.ts";
+import { mayChangeWorkspaceAt, NOT_YOUR_WORKSPACE } from "../../host/workspace-owner.ts";
 import { WorkerHosts } from "../../host/worker-host.ts";
 import { Orchestration, type ReopenFields } from "../../orchestration/service.ts";
 import { type ClosedWorker, ThreadStore } from "../../persistence/thread-store.ts";
@@ -158,6 +159,12 @@ export const makeClosedReopener = (
           ))
         )
           return yield* new InvalidState({ message: NOT_YOUR_MACHINE, threadId: entry.thread.id });
+        const { workspaceId } = entry.thread;
+        if (workspaceId !== undefined && !(yield* mayChangeWorkspaceAt(store, workspaceId)))
+          return yield* new InvalidState({
+            message: NOT_YOUR_WORKSPACE,
+            threadId: entry.thread.id,
+          });
         const [closed = entry] = yield* withProblems([entry]);
         if (closed.problem === "sessionOpen") return { closed } satisfies ReopenedClosedThread;
         const { thread } = closed;

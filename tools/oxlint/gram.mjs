@@ -677,12 +677,14 @@ export default {
             const ceiling = TEST_FILE.test(file) ? testLimit : limit;
             const count = linesOfCode(context.sourceCode);
             const listed = Object.hasOwn(pending, file) ? pending[file] : undefined;
-            if (count <= (listed ?? ceiling)) return;
+            const fits = listed !== undefined && count <= ceiling;
+            if (!fits && count <= (listed ?? ceiling)) return;
             context.report({
               node,
               loc: { line: 1, column: 0 },
-              message:
-                listed === undefined
+              message: fits
+                ? `This file has ${count} lines of code and fits the limit of ${ceiling} now. Remove its entry from MAX_LINES in tools/oxlint/allowlists.mjs.`
+                : listed === undefined
                   ? `This file has ${count} lines of code, over the limit of ${ceiling}. ${SPLIT_HINT} Don't raise the limit or add the file to MAX_LINES in tools/oxlint/allowlists.mjs.`
                   : `This file has ${count} lines of code, past its ratchet of ${listed} in tools/oxlint/allowlists.mjs (the limit is ${ceiling}); listed files may only shrink. ${SPLIT_HINT} Don't raise its entry.`,
             });

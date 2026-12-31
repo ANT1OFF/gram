@@ -531,9 +531,13 @@ export const makeDreamsLive = (options: DreamsOptions = {}) =>
                 }
                 continue;
               }
-              if (!inWorkspace.has(thread.projectId) || thread.role === "dream") {
+              if (
+                !inWorkspace.has(thread.projectId) ||
+                thread.role === "dream" ||
+                (thread.workspaceId !== undefined && thread.workspaceId !== state.workspace.id)
+              ) {
                 return yield* refuse(
-                  `${thread.title} is not a thread of ${state.workspace.name}'s projects, so a memory update there doesn't read it.`,
+                  `${thread.title} is not one of ${state.workspace.name}'s threads, so a memory update there doesn't read it.`,
                 );
               }
               const one = yield* unreadOfThread(thread, undefined, state.workspace.id);

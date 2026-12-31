@@ -9,7 +9,6 @@ import {
 import {
   isSharedHeldName,
   isSharedPath,
-  isSharedWorkspaceId,
   SHARED_FILE_MAX_BYTES,
   SHARED_FILES_MAX,
   type SharedListing,
@@ -22,6 +21,7 @@ import type { SharedLogCount } from "./shared-store.ts";
 import { standingFor } from "./stand-in.ts";
 import type { SharedRound } from "./sync.ts";
 import type { SharedTree } from "./tree.ts";
+import { sharedWorkspaceOf } from "./shared-workspace.ts";
 
 /** A thread's shared folder on this machine and on the thread's own. */
 export interface SharedPlaces {
@@ -86,7 +86,7 @@ export interface SharedStatus {
 export interface SharedArrival {
   /** The file's hash in the control plane's copy; absent while it isn't there. */
   readonly sha256?: string;
-  /** For a thread on another machine, whether its mirror holds the file at that hash. */
+  /** For a thread on another machine, whether its mirror holds the file at that hash, asked now. */
   readonly there?: boolean;
   /** Why the sync never carries the file, when it doesn't. */
   readonly held?: string;
@@ -103,6 +103,10 @@ export type SharedRoundsSeen = Map<
     readonly here: ReadonlySet<string>;
     /** What the machine's own listing held back: names a round never carries from there. */
     readonly heldThere: ReadonlySet<string>;
+    /** The disk the machine's copy was on (`HostHello.diskId`), when it says. */
+    readonly disk?: string | undefined;
+    /** The machine's copy the round compared, by its listing's `mirror`. */
+    readonly mirror?: string | undefined;
   }
 >;
 
@@ -115,6 +119,15 @@ export interface SharedSideSeen {
   readonly full: boolean;
 }
 
+/**
+ * What the last round found, if the machine is still on the disk it found it on: a machine back on
+ * another one holds nothing of it, whatever the round before said.
+ */
+export const seenOn = (seen: SharedRoundsSeen, key: string, disk: string | undefined) => {
+  const last = seen.get(key);
+  return last?.disk === disk ? last : undefined;
+};
+
 /** Keeps what a round found in `seen`, for `statusOf` and `arrival`. */
 export const rememberRound = (
   seen: SharedRoundsSeen,
@@ -124,20 +137,23 @@ export const rememberRound = (
   host: SharedSideSeen,
   ended: number,
   count?: SharedLogCount,
+  disk?: string,
 ) => {
+  const before = seenOn(seen, key, disk);
+  const last = before?.mirror === done.base.host ? before : undefined;
   const listed = server.listing;
   const complete = listed?.complete === true && host.listing?.complete === true;
   const atLimit: Array<"files" | "bytes"> = [];
   if (!complete || (listed?.entries.length ?? 0) >= SHARED_FILES_MAX) atLimit.push("files");
   if (server.full || host.full) atLimit.push("bytes");
   const inStep = complete && done.left === 0 && done.deferred === 0;
-  const inStepAt = inStep ? ended : seen.get(key)?.inStepAt;
+  const inStepAt = inStep ? ended : last?.inStepAt;
   const version =
     inStep && count !== undefined
       ? count.after - count.before === count.mine
         ? count.after
         : count.before
-      : seen.get(key)?.version;
+      : last?.version;
   seen.set(key, {
     files: listed?.entries.length ?? 0,
     bytes: listed?.entries.reduce((sum, entry) => sum + entry.size, 0) ?? 0,
@@ -154,14 +170,13 @@ export const rememberRound = (
     here: new Set(done.here),
     heldThere: new Set(host.listing?.held ?? []),
     standIns: done.remote.length,
+    disk,
+    mirror: done.base.host,
   });
 };
 
-const workspaceOf = (thread: Thread) => {
-  const workspaceId = thread.workspaceId;
-  if (workspaceId === undefined || thread.role === "dream") return undefined;
-  return isSharedWorkspaceId(workspaceId) ? workspaceId : undefined;
-};
+const workspaceOf = (thread: Thread) =>
+  thread.role === "dream" ? undefined : sharedWorkspaceOf(thread);
 
 const mib = (bytes: number) => Math.round(bytes / 2 ** 20).toLocaleString("en-US");
 
@@ -169,8 +184,16 @@ const mib = (bytes: number) => Math.round(bytes / 2 ** 20).toLocaleString("en-US
 export const copyStatus = (
   treeOf: (workspaceId: WorkspaceId) => Effect.Effect<SharedTree, unknown>,
   seen: SharedRoundsSeen,
-  versionsOf: (workspaceId: WorkspaceId) => Effect.Effect<number | undefined> = () =>
-    Effect.succeed(undefined),
+  versionsOf: (workspaceId: WorkspaceId) => Effect.Effect<number | undefined>,
+  machine: {
+    readonly disk: (hostId: HostId) => string | undefined;
+    /** The hash of the file the machine has at `path` now; `undefined` when it has none or can't say. */
+    readonly holds: (
+      hostId: HostId,
+      workspaceId: WorkspaceId,
+      path: string,
+    ) => Effect.Effect<string | undefined>;
+  },
 ) => {
   const listedHere = (workspaceId: WorkspaceId) =>
     Effect.gen(function* () {
@@ -199,9 +222,17 @@ export const copyStatus = (
           ...(versions === undefined ? {} : { version: versions }),
         };
       const hostId = hostOf(checkout);
-      const last = seen.get(keyOf(hostId, workspaceId));
+      const last = seenOn(seen, keyOf(hostId, workspaceId), machine.disk(hostId));
       if (last === undefined) return { ...(yield* listedHere(workspaceId)), hostId, ...of };
-      const { agreed: _agreed, remote: _remote, here: _here, heldThere: _held, ...status } = last;
+      const {
+        agreed: _agreed,
+        remote: _remote,
+        here: _here,
+        heldThere: _held,
+        disk: _disk,
+        mirror: _mirror,
+        ...status
+      } = last;
       return {
         ...status,
         hostId,
@@ -243,13 +274,18 @@ export const copyStatus = (
           held: `it is over ${mib(SHARED_FILE_MAX_BYTES)} MiB, so it stays on the machine where it was written`,
         };
       if (!remote) return { sha256 };
-      const last = seen.get(keyOf(hostOf(checkout), workspaceId));
+      const hostId = hostOf(checkout);
+      const last = seenOn(seen, keyOf(hostId, workspaceId), machine.disk(hostId));
       if (last?.heldThere.has(path) === true)
         return {
           sha256,
           held: "the machine's copy holds this path back: something that isn't a plain file is there, or a stand-in couldn't be put back, so nothing is fetched over it",
         };
-      return { sha256, there: last?.agreed[path] === sha256 && last.here.has(path) };
+      const agreed = last?.agreed[path] === sha256 && last.here.has(path);
+      return {
+        sha256,
+        there: agreed && (yield* machine.holds(hostId, workspaceId, path)) === sha256,
+      };
     }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
 
   const filesUnder = (
@@ -305,13 +341,10 @@ export const unarrivedFiles = (
     return `${status.owedUp.toLocaleString("en-US")} ${status.owedUp === 1 ? "file" : "files"} the worker wrote to the shared folder hadn't reached the control plane yet: ${named.join(", ")}${more > 0 ? ` and ${more.toLocaleString("en-US")} more` : ""}. They follow while its machine is connected; \`shared_get\` waits for them.`;
   });
 
-/** The folder a thread's session is given, with the state of that copy for its note. */
+/** The folder a thread's session is given, for its note. */
 export const sessionFolder = (
   folders:
-    | {
-        readonly forSession: (thread: Thread) => Effect.Effect<string | undefined>;
-        readonly statusOf: (thread: Thread) => Effect.Effect<SharedStatus | undefined>;
-      }
+    | { readonly forSession: (thread: Thread) => Effect.Effect<string | undefined> }
     | undefined,
   thread: Thread,
 ) =>
@@ -320,9 +353,9 @@ export const sessionFolder = (
     : folders
         .forSession(thread)
         .pipe(
-          Effect.flatMap((path) =>
+          Effect.map((path) =>
             path === undefined
-              ? Effect.succeed(undefined)
-              : folders.statusOf(thread).pipe(Effect.map((status) => ({ path, status }))),
+              ? undefined
+              : { path, onMachine: !isLocalHost(effectiveCheckout(thread)) },
           ),
         );

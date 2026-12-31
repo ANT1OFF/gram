@@ -1,6 +1,7 @@
 import type { GramUIMessage, OwnWords, Thread, ThreadId, ThreadWords } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { namingThreads } from "./late-loading.ts";
 import { SqlClient, type SqlError } from "../platform/unstable.ts";
 
 /**
@@ -206,7 +207,7 @@ export const makeThreadWordRows = (sql: SqlClient.SqlClient) => {
         WHERE NOT EXISTS (SELECT 1 FROM closed_threads WHERE thread_id = ${threadId})
           AND NOT EXISTS (SELECT 1 FROM closed_messages WHERE thread_id = ${threadId})
           AND NOT EXISTS (SELECT 1 FROM messages WHERE thread_id = ${threadId})
-        ON CONFLICT (thread_id) DO NOTHING`.pipe(Effect.asVoid);
+        ON CONFLICT (thread_id) DO NOTHING`.pipe(Effect.asVoid, namingThreads);
     },
     /** Where its orchestrator is another now, or none, everything counts from here on, for good. */
     changes: (before: Thread, after: Thread): Effect.Effect<void, SqlError> =>

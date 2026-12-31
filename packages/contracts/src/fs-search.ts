@@ -1,9 +1,11 @@
 import * as Schema from "effect/Schema";
 import { ThreadId } from "./ids.ts";
 
-/** `fs.search`: content search in a thread's checkout, git-ignored and binary files left out. */
+/** `fs.search`: content search in one of a thread's checkouts, git-ignored and binary files left out. */
 export const FsSearchFields = {
   threadId: ThreadId,
+  /** Which of the thread's checkouts (`checkoutRoots`), as it names it; its own when left out. */
+  root: Schema.optionalKey(Schema.String),
   query: Schema.String,
   /** An extended regular expression; otherwise the query is matched literally. */
   regex: Schema.optionalKey(Schema.Boolean),

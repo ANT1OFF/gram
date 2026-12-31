@@ -7,7 +7,15 @@ import {
   type ThreadId,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -204,5 +212,59 @@ describe("send_file on a joined machine", () => {
       expect(error.message).toContain("on another machine");
       expect(chunks).toEqual([]);
     }),
+  );
+});
+
+const held = (hostId?: string) =>
+  Effect.gen(function* () {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "gram-send-held-")));
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+    );
+    const checkout = join(dir, "work");
+    const attachments = join(dir, "attachments");
+    mkdirSync(checkout);
+    writeFileSync(join(checkout, "report.md"), "# Report\n");
+    writeFileSync(join(dir, "other.txt"), "another thread's");
+    symlinkSync(join(dir, "other.txt"), join(checkout, "link.txt"));
+    symlinkSync(dir, join(checkout, "up"));
+    const reads = fileReadsOn(yield* Proc);
+    const chunks: Array<GramUIMessageChunk> = [];
+    const [tool] = bindAppTools(
+      [
+        sendFileTool(
+          { emitChunk: (_t, chunk) => Effect.sync(() => (chunks.push(chunk), "m" as never)) },
+          {
+            getThread: () =>
+              Effect.succeed({
+                id: THREAD,
+                profile: { charter: "", commands: "none" },
+                checkout: { kind: "main", path: checkout, ...(hostId ? { hostId } : {}) },
+              } as unknown as Thread),
+          },
+          { dir: attachments, readsFor: () => Effect.succeed({ name: "box", reads }) },
+        ),
+      ],
+      THREAD,
+    );
+    return { dir, checkout, attachments, chunks, tool: tool! };
+  });
+
+describe("send_file in a thread that runs no commands", () => {
+  it.effect.each([undefined, "box"])("sends a copy of its own files alone (on %s)", (hostId) =>
+    Effect.gen(function* () {
+      const { dir, checkout, attachments, chunks, tool } = yield* held(hostId);
+      for (const file of ["../other.txt", join(dir, "other.txt"), "link.txt", "up/other.txt"]) {
+        const error = yield* Effect.flip(tool.run({ files: ["report.md", file] }));
+        expect(error, file).toBeInstanceOf(AppToolError);
+      }
+      expect(chunks).toEqual([]);
+      expect(yield* tool.run({ files: ["report.md"] })).toEqual({
+        sent: [{ path: join(checkout, "report.md"), size: 9, mediaType: "text/markdown" }],
+      });
+      const shown = fileURLToPath((chunks[0] as { url: string }).url);
+      expect(shown.startsWith(join(attachments, THREAD))).toBe(true);
+      expect(readFileSync(shown, "utf8")).toBe("# Report\n");
+    }).pipe(Effect.scoped, Effect.provide(ProcLive)),
   );
 });

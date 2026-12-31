@@ -25,9 +25,10 @@ export interface Microphone {
   letGo(): void;
   /**
    * Calls `onFrame` with each 100 ms of mono audio at 16 kHz, a ready microphone's pre-roll first.
-   * Rejects with the `getUserMedia` error.
+   * Rejects with the `getUserMedia` error. `onLost` says the device went away during the capture,
+   * which hears only silence from then on and is still the caller's to stop.
    */
-  start(onFrame: (samples: Float32Array) => void): Promise<Capture>;
+  start(onFrame: (samples: Float32Array) => void, onLost?: () => void): Promise<Capture>;
 }
 
 interface Graph {
@@ -41,6 +42,9 @@ interface Open {
   readonly source: MediaStreamAudioSourceNode;
   readonly graph: Graph;
 }
+
+const isLive = (stream: MediaStream): boolean =>
+  stream.getAudioTracks().some((track) => track.readyState === "live");
 
 const tell = (node: AudioWorkletNode, message: "start" | "stop" | "flush") =>
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no origin
@@ -59,6 +63,7 @@ export function createMicrophone(): Microphone {
   let built: Promise<Graph> | undefined;
   let opened: Promise<Open> | undefined;
   let sink: ((samples: Float32Array) => void) | undefined;
+  let onLost: (() => void) | undefined;
   let preRoll: Float32Array[] = [];
   let keeping = false;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
@@ -138,6 +143,7 @@ export function createMicrophone(): Microphone {
     source.connect(node);
     tell(node, "start");
     void context.resume();
+    for (const track of stream.value.getAudioTracks()) track.addEventListener("ended", deviceGone);
     return { stream: stream.value, source, graph: audio.value };
   };
 
@@ -158,6 +164,11 @@ export function createMicrophone(): Microphone {
     void closing?.then(close, () => undefined);
   };
 
+  const deviceGone = () => {
+    if (sink === undefined) letGo();
+    else onLost?.();
+  };
+
   const acquire = (): Promise<Open> => {
     const opening = (opened ??= open());
     void opening.catch(() => {
@@ -175,7 +186,7 @@ export function createMicrophone(): Microphone {
 
   const live = async (): Promise<boolean> => {
     const stream = (await opened?.catch(() => undefined))?.stream;
-    return stream?.getAudioTracks().some((track) => track.readyState === "live") === true;
+    return stream !== undefined && isLive(stream);
   };
 
   return {
@@ -193,13 +204,14 @@ export function createMicrophone(): Microphone {
       sink = undefined;
       letGo();
     },
-    start: async (deliver) => {
+    start: async (deliver, lost) => {
       clearTimeout(holdTimer);
       if (opened !== undefined && sink === undefined && !(await live())) letGo();
       const held = preRoll;
       preRoll = [];
       for (const frame of held) deliver(frame);
       sink = deliver;
+      onLost = lost;
       let audio: Open;
       try {
         audio = await acquire();
@@ -213,7 +225,7 @@ export function createMicrophone(): Microphone {
           if (sink !== deliver) return;
           sink = undefined;
           preRoll = [];
-          if (keeping) hold();
+          if (keeping && isLive(audio.stream)) hold();
           else letGo();
         },
       };

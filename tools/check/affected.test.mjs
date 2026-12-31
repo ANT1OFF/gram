@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { affected, READS, workspaces } from "./affected.mjs";
-import { checkParts, testSeconds } from "./parts.mjs";
+import { checkParts, fixtureFlag, testSeconds, TOOL_FIXTURES } from "./parts.mjs";
 import { SHARDS } from "./shards.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -197,5 +197,59 @@ describe("the check's CI jobs", () => {
     const found = testSeconds(tracked, graph);
     for (const project of [...graph.map((ws) => ws.project), "tools"])
       expect(found.get(project), project).toBeGreaterThan(0);
+  });
+});
+
+describe("product-only PRs", () => {
+  const server = "packages/server/src/http/server.ts";
+  const docs = "docs/DOCKER.md";
+  const web = "apps/web/src/panels/overview.tsx";
+  const ordinary = [server, docs, web];
+
+  it("omits only existing tool fixtures with unambiguous project paths", () => {
+    for (const file of TOOL_FIXTURES.get("--omit-synthetic-and-stable")) {
+      expect(tracked).toContain("tools/" + file);
+    }
+    expect(fixtureFlag(ordinary, ordinary)).toBe("--omit-synthetic-and-stable");
+    expect(fixtureFlag([server], tracked)).toBe("--omit-synthetic-and-stable");
+    expect(fixtureFlag([server], [server, "packages/server/check/slots.test.mjs"])).toBeUndefined();
+    expect(fixtureFlag(ordinary, [server, docs])).toBeUndefined();
+    expect(fixtureFlag([], ordinary)).toBeUndefined();
+  });
+
+  it("prices only selected tools and gives every shard the same flag", () => {
+    const scope = { all: false, projects: ["web"] };
+    const totals = new Map([
+      ["web", 2067],
+      ["tools", 218],
+    ]);
+    expect(checkParts(scope, totals, 4)).toHaveLength(3);
+    expect(checkParts(scope, totals, 4, fixtureFlag(ordinary, ordinary))).toEqual([
+      "--only static",
+      "--only tests --shard 1/1 --projects web,tools --omit-synthetic-and-stable",
+    ]);
+  });
+
+  it.each([
+    "apps/web/src/whats-new/0.1.0/card.ts",
+    "apps/desktop/src/main/update/native-feed.ts",
+    "packages/shell/src/modules/update/native-release.ts",
+    "packages/contracts/src/untyped-fields.ts",
+    "packages/git/src/release-signature.ts",
+  ])("keeps the real release exercise for %s", (path) => {
+    const paths = [...ordinary, path];
+    expect(fixtureFlag(paths, paths)).toBe("--omit-synthetic");
+  });
+
+  it.each([
+    "tools/release-stable/stable.test.mjs",
+    "docs/orchestration/playbooks/one.md",
+    "tools/check/run.mjs",
+    "packages/server/package.json",
+    "bun.lock",
+    "unowned.ts",
+  ])("retains all fixtures when %s also changes", (path) => {
+    const paths = [...ordinary, path];
+    expect(fixtureFlag(paths, paths)).toBeUndefined();
   });
 });

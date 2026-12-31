@@ -111,8 +111,8 @@ export const tellCut = (
 /**
  * Asks each thread the restart cut off mid-turn that is no workspace's worker (those are
  * `noteRestart`'s) to go on where it left off: a thread of its own, or an orchestrator. One that
- * waited on a card goes on too, and asks again: the restart dropped the card. Not asked: one left
- * to its people (`leftToItsPeople`); one with a message queued, which opens it anyway; and one
+ * waited on a card the restart dropped goes on too, and asks again. Not asked: one whose card
+ * outlived the restart, which waits for its answer (`runtime/kept-cards.ts`); one left to its people (`leftToItsPeople`); one with a message queued, which opens it anyway; and one
  * `takeBootContinuation` refuses.
  */
 export const continueCutThreads = (
@@ -127,6 +127,7 @@ export const continueCutThreads = (
       if (!cutOff.has(thread.id) || workerWorkspaces.has(thread.id)) continue;
       if (yield* leftToItsPeople(store, thread)) continue;
       if ((yield* store.listQueue(thread.id)).length > 0) continue;
+      if ((yield* store.listRequests(thread.id)).length > 0) continue;
       if (!(yield* takeBootContinuation(runtimes, thread.id, true))) continue;
       if (yield* continueCutThread(runtimes, publisher.stateFor, thread)) continued += 1;
     }
@@ -138,7 +139,7 @@ export const continueCutThreads = (
 
 /**
  * Tells the event sink of each thread the restart cut off that nothing carries on, once boot has
- * sent all it will: no window shows such a thread at work, but a receiver keeps the last status it
+ * sent all it will, or that it waits, where its card outlived the restart: no window shows such a thread at work, but a receiver keeps the last status it
  * was sent, `running`, until it hears another.
  */
 export const tellLeftCut = (
@@ -151,6 +152,13 @@ export const tellLeftCut = (
       Effect.gen(function* () {
         if ((yield* runtimes.status(threadId)) !== "cold") return;
         if ((yield* store.listQueue(threadId)).length > 0) return;
+        const [card] = yield* store.listRequests(threadId);
+        if (card !== undefined)
+          return yield* hub.publish({
+            type: "thread.status",
+            threadId,
+            status: card.kind === "question" ? "needsInput" : "needsApproval",
+          });
         yield* hub.publishOwn({ type: "turn.leftCut", threadId });
       }).pipe(Effect.ignore),
     { discard: true },

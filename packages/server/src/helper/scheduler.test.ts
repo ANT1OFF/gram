@@ -54,7 +54,7 @@ import {
   type HelperJob,
   type HelperSchedulerDeps,
 } from "./scheduler.ts";
-import { makeHelperStore } from "./store.ts";
+import { ServerRecords } from "../persistence/server-records.ts";
 
 const THREAD = "t-helper" as ThreadId;
 const models = ["claude-haiku-4.5-eu", "gpt-6-luna", "gpt-6-luna-eu", "a-claude-haiku-4.5"];
@@ -150,7 +150,7 @@ const harness = (
       const next = options.settings === undefined ? settings : options.settings(settings);
       return { ...next, helpers: { source: "gateway", ...next.helpers } };
     });
-    const helperStore = yield* makeHelperStore;
+    const helperStore = (yield* ServerRecords).helper;
     const calls: Array<HelperTextCall> = [];
     const sent = Promise.withResolvers<void>();
     const scheduler = yield* makeHelperScheduler({
@@ -207,7 +207,7 @@ const ok = (text: string, inputTokens = 1_000, outputTokens = 200): HelperTextRe
 });
 
 const provide = <A, E>(
-  effect: Effect.Effect<A, E, ThreadStore | SqlClient.SqlClient | Scope.Scope>,
+  effect: Effect.Effect<A, E, ThreadStore | ServerRecords | SqlClient.SqlClient | Scope.Scope>,
 ) => effect.pipe(Effect.provide(clonedTestStore), Effect.scoped);
 
 const localModels = (provider: "claude" | "codex"): HelperProviderStatus => ({
@@ -984,7 +984,7 @@ describe("helper scheduler", () => {
     () =>
       provide(
         Effect.gen(function* () {
-          const real = yield* makeHelperStore;
+          const real = (yield* ServerRecords).helper;
           let dies = 1;
           const { scheduler, calls } = yield* harness([ok('{"goal":"A"}')], {
             deps: {

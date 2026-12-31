@@ -8,7 +8,7 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { SqlClient } from "../platform/unstable.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
-import { RuntimeTestLayer } from "../runtime/test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer } from "../runtime/test-harness.ts";
 import { DEVICE_APP } from "./app-tool.ts";
 import { DEVICE_LIST_FILES, DEVICE_READ_FILE, DEVICE_RUN } from "./tools.ts";
 import {

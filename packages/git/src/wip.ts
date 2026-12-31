@@ -291,6 +291,7 @@ export const fetchWip = (
     if (theirs === undefined) return undefined;
     const unexpected = `${ref} at the remote isn't the commit the stop kept, so nothing of it was put back`;
     if (expected !== undefined && theirs !== expected) return yield* fail(unexpected);
+    const noted = yield* readRef(top, fetchedRef(ref));
     const fetched = yield* networkGit(
       remoteGit(
         top,
@@ -313,7 +314,9 @@ export const fetchWip = (
     if (arrived.kind !== "commit")
       return yield* fail(arrived.kind === "refused" ? arrived.message : `${ref} didn't arrive`);
     if (expected !== undefined && arrived.oid !== expected) {
-      yield* run(top, ["update-ref", "--no-deref", "-d", ref]);
+      const before =
+        noted.kind === "commit" ? [fetchedRef(ref), noted.oid] : ["-d", fetchedRef(ref)];
+      yield* run(top, ["update-ref", "--no-deref", ...before]);
       return yield* fail(unexpected);
     }
     const kept = yield* keptAt(top, threadId, ref, arrived.oid);

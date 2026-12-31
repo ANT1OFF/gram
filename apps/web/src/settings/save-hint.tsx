@@ -1,7 +1,7 @@
 import { useSyncExternalStore, type MouseEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import { KEY_CAP } from "@/keyboard/use-shortcut-hint";
+import { KEY_CAP } from "@/keyboard/keys";
 
 /**
  * Under a typed setting's field while its draft differs from what is saved (`SettingRow`'s `hint`),

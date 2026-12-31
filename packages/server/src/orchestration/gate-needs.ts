@@ -1,5 +1,6 @@
 import type { OutwardGate } from "@gram/agents";
 import {
+  AUTONOMY_LABEL,
   FULL_ONLY_ORCHESTRATORS,
   type AgentKind,
   type Autonomy,
@@ -61,19 +62,19 @@ const noGateWhy = (agent: AgentKind) =>
 
 /**
  * Why a worker on a harness that holds no gate (`holdsNoGate`) can't be started on, or moved to,
- * here: the workspace isn't at Full autonomy (`autonomy`), or the decision hook is on (`hooked`),
+ * here: the workspace isn't with pushes and merges set to Allow (`autonomy`), or the decision hook is on (`hooked`),
  * which gates every session whatever the autonomy.
  */
 export const needsFullReason = (agent: AgentKind, autonomy: Autonomy, hooked: boolean): string =>
   hooked
     ? `${AGENT_NAMES[agent]} can't run as a worker on this server: its host's policy asks before actions leave the machine, whatever the workspace's autonomy. ${noGateWhy(agent)} Choose Claude Code or Codex.`
-    : `${AGENT_NAMES[agent]} workers need Full autonomy, and this workspace's is ${autonomy}. ${noGateWhy(agent)} Set the workspace's autonomy to Full, or choose Claude Code or Codex.`;
+    : `${AGENT_NAMES[agent]} workers need pushes and merges set to Allow, and this workspace's is ${AUTONOMY_LABEL[autonomy]}. ${noGateWhy(agent)} Set the workspace's pushes and merges to Allow, or choose Claude Code or Codex.`;
 
 /** `needsFullReason` as a worker models list says it: one line, ending in its fix. */
 export const needsFullLine = (agent: AgentKind, hooked: boolean): string =>
   hooked
     ? `this server's host policy asks before actions leave the machine, which ${AGENT_NAMES[agent]} cannot enforce; choose Codex or Claude Code in Settings → Workspaces`
-    : `needs Full autonomy: ${AGENT_NAMES[agent]} cannot enforce Gram's outward approval gate for external connectors; set this workspace's autonomy to Full in Settings → Workspaces`;
+    : `needs pushes and merges set to Allow: ${AGENT_NAMES[agent]} cannot enforce Gram's outward approval gate for external connectors; set this workspace's pushes and merges to Allow in Settings → Workspaces`;
 
 /**
  * Why a session for `thread` may not open under `gate`, the gate it would actually open with: its
@@ -96,7 +97,7 @@ export const gatedRoleRefusal = <M extends Pick<ModelRef, "agent">>(
   const why = noGateWhy(thread.model.agent);
   return hooked
     ? `${name} can't run as ${who} on this server: its host's policy asks before actions leave the machine, whatever the workspace's autonomy. ${why} Switch this thread to Claude Code or Codex.`
-    : `${name} runs as ${who} only at Full autonomy, and this thread would open under the outward approval gate. ${why} Set the workspace's autonomy to Full, ${orchestrator ? "" : "detach this thread, "}or switch it to Claude Code or Codex.`;
+    : `${name} runs as ${who} only with pushes and merges set to Allow, and this thread would open under the outward approval gate. ${why} Set the workspace's pushes and merges to Allow, ${orchestrator ? "" : "detach this thread, "}or switch it to Claude Code or Codex.`;
 };
 
 /**

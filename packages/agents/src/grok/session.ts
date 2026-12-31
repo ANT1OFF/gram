@@ -13,6 +13,7 @@ import {
   BUILT_IN_TOGGLE_REASON,
   type AgentConnectors,
   type AgentHost,
+  type OpenSessionOptions,
   type OutwardGate,
 } from "../host.ts";
 import { listsLeaveOut, narrowsMcp, reportedLists } from "../mcp-lists.ts";
@@ -22,10 +23,11 @@ import {
   INITIALIZE_PARAMS,
   signInProblem,
   type AcpAgentSpec,
+  type AcpOwnWork,
 } from "../acp/agent.ts";
 import { AcpError, type AcpConnection, type StartAcpAgent } from "../acp/connection.ts";
 import { makeAcpHost, withAcpAgent } from "../acp/host.ts";
-import { record, records, text } from "../acp/json.ts";
+import { type Json, record, records, text } from "../acp/json.ts";
 import { launchAcp } from "../acp/session.ts";
 import {
   autoAnswer,
@@ -39,6 +41,7 @@ import {
   savedResults,
   permissionParams,
 } from "./extensions.ts";
+import { holdGrok } from "./held.ts";
 import { grokToolName, makeGrokMapper, toolFor } from "./mapper.ts";
 
 export const GROK_CAPABILITIES: AgentCapabilities = {
@@ -117,15 +120,53 @@ export const withHeadlessSignIn = (
   };
 };
 
+const OWN_PROMPT = /^[a-z]+(?:-[a-z]+)*-completed-/;
+
+/**
+ * What Grok Build does by itself: the helper agents it runs, which outlive the turn that started
+ * them, and the turn it opens when one reports back, on a prompt it names after the helper.
+ */
+export const grokOwnWork = (
+  method: string,
+  params: Json,
+  sessionId: string,
+): AcpOwnWork | undefined => {
+  if (text(params["sessionId"]) !== sessionId) return undefined;
+  if (method === "_x.ai/queue/changed") {
+    const id = text(params["runningPromptId"]);
+    return id !== undefined && OWN_PROMPT.test(id) ? { kind: "turnStarted", id } : undefined;
+  }
+  if (method !== "_x.ai/session_notification") return undefined;
+  const update = record(params["update"]);
+  switch (update["sessionUpdate"]) {
+    case "turn_completed": {
+      const id = text(update["prompt_id"]);
+      const stopReason = text(update["stop_reason"]);
+      return id === undefined ? undefined : { kind: "turnEnded", id, stopReason };
+    }
+    case "subagent_spawned":
+    case "subagent_finished": {
+      const id = text(update["subagent_id"]);
+      if (id === undefined) return undefined;
+      return update["sessionUpdate"] === "subagent_finished"
+        ? { kind: "helperEnded", id }
+        : { kind: "helperStarted", id, description: text(update["description"]) || "Helper agent" };
+    }
+    default:
+      return undefined;
+  }
+};
+
 const failure = (what: string, error: unknown) => acpFailure(GROK, what, error);
 
 const switchPermission = (
   connection: AcpConnection,
   mode: PermissionMode,
   gate: OutwardGate | undefined,
+  options: Pick<OpenSessionOptions, "commands">,
 ) =>
   connection.notify("_x.ai/yolo_mode_changed", {
-    ...permissionParams(grokPermission(mode, gate)),
+    ...permissionParams(options.commands === "none" ? "ask" : grokPermission(mode, gate)),
   });
 
 const GROK: AcpAgentSpec = {
@@ -136,7 +177,13 @@ const GROK: AcpAgentSpec = {
   signInMessage: SIGN_IN_MESSAGE,
   sessionNotFoundPattern: /^(?:path|session) not found\.?$/i,
   signIn: withHeadlessSignIn,
+  hold: (options, env) => holdGrok(options, env),
   updateMethods: ["session/update", "_x.ai/session_notification"],
+  ownWork: grokOwnWork,
+  askedByHelper: (call, sessionId) => {
+    const from = record(call["_meta"])["x.ai/requestingSessionId"];
+    return typeof from === "string" && from !== sessionId;
+  },
   commandsOf: grokCommands,
   mapper: (sessionId, newMessageId, _server, log) =>
     makeGrokMapper({ sessionId, newMessageId, log }),
@@ -149,8 +196,8 @@ const GROK: AcpAgentSpec = {
   setUp: ({ connection, sessionId: id, opened, options, mode, gate, mapper, call }) =>
     Effect.gen(function* () {
       const modelState = record(opened["models"]);
-      switchPermission(connection, mode, gate);
-      if (mode === "plan")
+      switchPermission(connection, mode, gate, options);
+      if (mode === "plan" && options.commands !== "none")
         yield* call("Couldn't put Grok Build in plan mode", "session/set_mode", {
           sessionId: id,
           modeId: "plan",
@@ -242,12 +289,12 @@ const GROK: AcpAgentSpec = {
       return {
         model,
         setMode: async (next, from) => {
-          if ((next === "plan") !== (from === "plan"))
+          if (options.commands !== "none" && (next === "plan") !== (from === "plan"))
             await connection.request("session/set_mode", {
               sessionId: id,
               modeId: next === "plan" ? "plan" : "default",
             });
-          switchPermission(connection, next, gate);
+          switchPermission(connection, next, gate, options);
         },
         setModel: (next) => applyModel(next.model, next.variant),
         connectors,

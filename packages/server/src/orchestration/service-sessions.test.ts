@@ -418,7 +418,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           note: false,
         });
         const after = yield* waitReal(
-          "the worker in Bypass on Codex",
+          "the worker in Allow all on Codex",
           answerHandoff(worker.thread.id).pipe(
             Effect.andThen(store.getThread(worker.thread.id)),
             Effect.map(

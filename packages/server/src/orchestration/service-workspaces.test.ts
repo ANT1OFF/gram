@@ -402,7 +402,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         const [opened] = yield* sessionsOf(plain.id);
         expect(opened?.options).toMatchObject({ audience: "plain" });
         expect(opened?.options.outwardGate).toBeUndefined();
-        expect(opened?.options.instructions).toBeUndefined();
+        expect(opened?.options.instructions).not.toContain("Your role");
         expect(opened?.options).not.toHaveProperty("noBlockingAsk");
         for (const options of [worker.session.options, opened?.options]) {
           expect(options).not.toHaveProperty("mcpAllowlist");

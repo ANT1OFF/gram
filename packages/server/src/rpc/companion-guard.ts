@@ -53,8 +53,6 @@ export const COMPANION_RPCS: ReadonlySet<string> = new Set([
   "docs.read",
   "fs.image",
   "thread.create",
-  "computerView.subscribe",
-  "computerView.stop",
   "hostedCompanion.targets",
   "hostedCompanion.watch",
   "hostedCompanion.send",
@@ -169,7 +167,6 @@ export const threadsNamed = (action: string, payload: unknown): ReadonlyArray<st
     );
   return (action.startsWith("thread.") ||
     action.startsWith("attachment.") ||
-    action.startsWith("computerView.") ||
     action === "fs.image") &&
     typeof fields["threadId"] === "string"
     ? [fields["threadId"]]

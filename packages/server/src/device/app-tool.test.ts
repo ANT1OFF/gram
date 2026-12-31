@@ -7,7 +7,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { bindAppTools } from "../app-tools/registry.ts";
 import { ActionRefused } from "../embedding/guard.ts";
 import { waitReal } from "../orchestration/test-harness.ts";
-import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { DEVICE_APP } from "./app-tool.ts";
 import {
   ADA,

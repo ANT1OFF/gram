@@ -44,6 +44,8 @@ import { makeTaskStartup } from "./service/task-startup.ts";
 import { makeCharter, withRoutineRun } from "./service/charter.ts";
 import { makeWorkspacesHere } from "./service/workspaces.ts";
 import { makeStartNew } from "./service/start-new.ts";
+import { ownedOrchestration } from "./service/owned-orchestration.ts";
+import { targetWorkspaceOf } from "./service/reader-workspaces.ts";
 import { makeObservers } from "./service/archived-watch.ts";
 import { makeBoot } from "./service/boot.ts";
 import { makeHeldSpawns } from "./service/held-spawns.ts";
@@ -433,13 +435,11 @@ export const OrchestrationLive = Layer.effect(
       routePaused,
     });
 
-    const { setCharter, changeCharter, checkCharter, afterCharter, editCharter } = makeCharter(
-      kit,
-      {
+    const { setCharter, changeCharter, checkCharter, afterCharter, editCharter, setShared } =
+      makeCharter(kit, {
         wake,
         routinesChanged: orchestrationChanged,
-      },
-    );
+      });
 
     const {
       noteForNextDigest,
@@ -450,6 +450,7 @@ export const OrchestrationLive = Layer.effect(
       renameFeature,
       setStageAs,
       setGroupAs,
+      suggestNextAs,
     } = makeFeatures(kit, { wake, armAlarms, armLimitResume });
 
     const {
@@ -476,15 +477,7 @@ export const OrchestrationLive = Layer.effect(
       Effect.gen(function* () {
         const picked = input.orchestrator;
         if (picked === undefined) return undefined;
-        const target = input.target;
-        const state =
-          "workspaceId" in target
-            ? yield* store.getWorkspace(target.workspaceId)
-            : (yield* store.listWorkspaces).find(
-                (row) =>
-                  row.workspace.projectIds.length === 1 &&
-                  row.workspace.projectIds[0] === target.projectId,
-              );
+        const state = yield* targetWorkspaceOf(store, input.target);
         if (state === undefined) return undefined;
         const holderId = state.workspace.orchestratorThreadId;
         const holder = holderId === undefined ? undefined : yield* findThread(holderId);
@@ -533,6 +526,7 @@ export const OrchestrationLive = Layer.effect(
       openForTask,
       openFromProfile,
       arrive,
+      machineReady,
     } = yield* makeWorkspacesHere(kit, {
       forgetReasons,
       openModel,
@@ -542,7 +536,7 @@ export const OrchestrationLive = Layer.effect(
       checkCharter,
       afterCharter,
     });
-    const startNew = makeStartNew(kit, { open, removeWorkspace, checkCharter });
+    const startNew = makeStartNew(kit, { open, removeWorkspace, checkCharter, machineReady });
 
     const {
       answerWorker,
@@ -762,13 +756,14 @@ export const OrchestrationLive = Layer.effect(
       Effect.forkScoped,
     );
 
-    return Orchestration.of({
+    const service: OrchestrationShape = {
       compactIdleBeforeStop: idleCompactor.compactBeforeStop,
       routineStates: (workspaceId) =>
         readOutbox(workspaceId).pipe(Effect.map((outbox) => outbox.routineRuns ?? {})),
       updateRoutineState: (workspaceId, id, change) =>
         updateOutbox(workspaceId, (outbox) => withRoutineRun(outbox, id, change)),
       editCharter,
+      setShared,
       setRoutineAdmission,
       setWorkerAdmission: admitting.set,
       listWorkspaces: store.listWorkspaces,
@@ -785,17 +780,18 @@ export const OrchestrationLive = Layer.effect(
       changePaused,
       launchUnlessPaused,
       workerRoster: (workspaceId) =>
-        store
-          .getWorkspace(workspaceId)
-          .pipe(
-            Effect.flatMap((state) =>
-              state.charter.workerModels === undefined
-                ? Effect.succeed(undefined)
-                : rosterHere(state.charter.workerModels, state.charter).pipe(
-                    Effect.map((here) => rosterOf(here.roster, here.unavailable, here.catalogue)),
-                  ),
-            ),
+        store.getWorkspace(workspaceId).pipe(
+          Effect.flatMap((state) =>
+            Effect.gen(function* () {
+              const { workerModels } = state.charter;
+              if (workerModels === undefined) return undefined;
+              const id = state.workspace.orchestratorThreadId;
+              const holder = id === undefined ? undefined : yield* findThread(id);
+              const here = yield* rosterHere(workerModels, state.charter, undefined, holder);
+              return rosterOf(here.roster, here.unavailable, here.catalogue);
+            }),
           ),
+        ),
       ledger,
       watchLedger,
       featureCards,
@@ -877,6 +873,7 @@ export const OrchestrationLive = Layer.effect(
       listWorkers,
       setStageAs,
       setGroupAs,
+      suggestNextAs,
       answerWorker,
       askQuestion,
       forwardQuestion,
@@ -901,6 +898,7 @@ export const OrchestrationLive = Layer.effect(
       noteQuietly,
       withHeldReleases: (workspaceId, effect) => kit.heldLock.withLock(workspaceId, effect),
       memoryQuestions: yield* makeMemoryQuestions(kit),
-    });
+    };
+    return Orchestration.of(ownedOrchestration(service, store));
   }),
 );

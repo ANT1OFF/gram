@@ -20,12 +20,16 @@ import {
   type StopResumeDeps,
   stopStatus,
 } from "../host/stop-resume.ts";
+import { watchStopStatus } from "../host/stop-watch.ts";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import { HttpServerRequest, HttpServerResponse } from "../platform/unstable.ts";
 import * as Predicate from "effect/Predicate";
 
-/** Each joined machine: dialled in, readied to stop, wanted by a thread. */
+/**
+ * Each joined machine: dialled in, readied to stop, wanted by a thread. Given `{ seen?, waitMs }`,
+ * with a `version` too, and once that is no longer `seen` or `waitMs` (25 seconds at most) is over.
+ */
 export const MACHINES_STOP_STATUS_PATH = "/machines/stop/status";
 /**
  * Readies a machine to stop: `{ id, force?, remote?, cause? }`, where `cause` says why it stops
@@ -175,7 +179,10 @@ const answerOf = (job: MachineJob | undefined) =>
  */
 export const hostStopRoute = (
   deps: StopResumeDeps & {
-    readonly hosts: Pick<RemoteHostsShape, "providerSaid" | "moves" | "computeIncidentSaid">;
+    readonly hosts: Pick<
+      RemoteHostsShape,
+      "providerSaid" | "moves" | "computeIncidentSaid" | "watch"
+    >;
     readonly settings: Pick<ThreadStore["Service"], "getSettings">;
     readonly jobs: MachineJobs;
   },
@@ -196,7 +203,19 @@ export const hostStopRoute = (
         : BODY_MAX,
     );
     if (body === undefined) return refuse("bad request", 400);
-    if (path === MACHINES_STOP_STATUS_PATH) return json({ machines: yield* stopStatus(deps) });
+    if (path === MACHINES_STOP_STATUS_PATH) {
+      const { seen, waitMs } = body;
+      if (
+        (seen !== undefined && typeof seen !== "string") ||
+        (waitMs !== undefined && (!isSafeInteger(waitMs) || waitMs < 0))
+      )
+        return refuse("bad request", 400);
+      return json(
+        waitMs === undefined
+          ? { machines: yield* stopStatus(deps) }
+          : yield* Effect.interruptible(watchStopStatus(deps, { seen, waitMs })),
+      );
+    }
     if (path === MACHINES_JOBS_GET_PATH) {
       const { job: jobId, seen, waitMs } = body;
       if (
@@ -205,15 +224,16 @@ export const hostStopRoute = (
         (waitMs !== undefined && (!isSafeInteger(waitMs) || waitMs < 0))
       )
         return refuse("bad request", 400);
-      const job = yield* deps.jobs.watch(jobId, { seen, waitMs });
+      const job = yield* Effect.interruptible(deps.jobs.watch(jobId, { seen, waitMs }));
       return job === undefined ? refuse("No such job here.", 404) : json({ job });
     }
-    const { id, force, remote, key, cause } = body;
+    const { id, force, keepCards, remote, key, cause } = body;
     if (
       typeof id !== "string" ||
       (cause !== undefined && !isStopCause(cause)) ||
       deps.hosts.machines.get(id)?.confirmedAt === undefined ||
       (force !== undefined && typeof force !== "boolean") ||
+      (keepCards !== undefined && typeof keepCards !== "boolean") ||
       (remote !== undefined && (typeof remote !== "string" || !isPushRemote(remote))) ||
       (key !== undefined && (typeof key !== "string" || key.length === 0 || key.length > KEY_MAX))
     )
@@ -233,7 +253,7 @@ export const hostStopRoute = (
         machine: hostId,
         key,
         budgetMs: PREPARE_JOB_MS,
-        run: () => prepareStop(deps, hostId, { force, remote }),
+        run: () => prepareStop(deps, hostId, { force, remote, keepCards }),
       });
     const resumeJob = (
       kept: ReadonlyArray<KeptBefore> | undefined,

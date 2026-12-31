@@ -1,4 +1,4 @@
-// Antigravity as a worker: admitted at Full autonomy, said plainly where it isn't, and driven end
+// Antigravity as a worker: admitted with pushes and merges set to Allow, said plainly where it isn't, and driven end
 // to end through Gram's own Antigravity adapter over a synthetic `agy acp` peer. No real CLI,
 // provider or sign-in is involved.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -83,12 +83,14 @@ describe.skipIf(!hasGit)("Antigravity worker admission", () => {
             const listed = (yield* orchestration.listWorkers(full.thread.id, {})).workerModels;
             expect(listed[0]).not.toHaveProperty("unavailable");
             expect(listed[1]?.unavailable).toMatch(
-              /^needs Full autonomy: Antigravity cannot enforce/,
+              /^needs pushes and merges set to Allow: Antigravity cannot enforce/,
             );
             expect(listed[2]?.unavailable).toMatch(
-              /^needs Full autonomy: Grok Build cannot enforce/,
+              /^needs pushes and merges set to Allow: Grok Build cannot enforce/,
             );
-            expect(listed[3]?.unavailable).toMatch(/^needs Full autonomy: OpenCode cannot enforce/);
+            expect(listed[3]?.unavailable).toMatch(
+              /^needs pushes and merges set to Allow: OpenCode cannot enforce/,
+            );
             const spawned = (yield* orchestration.spawnWorker(full.thread.id, {
               project: "shop",
               feature: `fallback-${autonomy}`,
@@ -97,7 +99,7 @@ describe.skipIf(!hasGit)("Antigravity worker admission", () => {
               model: "antigravity:fake-opus",
             })) as Spawned;
             expect(spawned.warning).toMatch(
-              /antigravity:fake-opus is unavailable here \(needs Full autonomy.*so this worker runs on/,
+              /antigravity:fake-opus is unavailable here \(needs pushes and merges set to Allow.*so this worker runs on/,
             );
             expect((yield* store.getThread(spawned.threadId)).model.agent).toBe("claude");
           }
@@ -444,7 +446,7 @@ const agyServer = (
   );
 };
 
-/** An orchestrator at Full autonomy with one Antigravity worker spawned on `brief`. */
+/** An orchestrator with pushes and merges set to Allow with one Antigravity worker spawned on `brief`. */
 const spawnAgyWorker = (world: Effect.Success<typeof makeWorld>, feature: string, brief: string) =>
   Effect.gen(function* () {
     const { thread } = yield* openOrchestrator(world);

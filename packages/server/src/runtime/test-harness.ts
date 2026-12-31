@@ -7,7 +7,7 @@ import type {
   UserInput,
 } from "@gram/contracts";
 import * as Context from "effect/Context";
-import * as Duration from "effect/Duration";
+import { TEST_CONFIG } from "./test-config.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -23,6 +23,7 @@ import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { folderExists } from "../fs/folders.ts";
 import { clonedTestStore } from "../persistence/test-database.ts";
+import type { ServerRecords } from "../persistence/server-records.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import type { SqlClient } from "../platform/unstable.ts";
 import { AgentHosts } from "./agent-hosts.ts";
@@ -37,15 +38,7 @@ import {
   type SystemDelivery,
 } from "./thread-runtimes.ts";
 
-export const TEST_CONFIG: ServerConfigShape = {
-  dataDir: "/nonexistent/gram-test",
-  databaseFile: ":memory:",
-  port: 0,
-  webRoot: undefined,
-  extraOrigins: [],
-  idleEvictAfter: Duration.minutes(15),
-  interruptWatchdog: Duration.seconds(5),
-};
+export { TEST_CONFIG };
 
 /** The core services over an in-memory database and the fake agent, with no-op hooks. */
 export const makeRuntimeTestLayer = (
@@ -53,9 +46,10 @@ export const makeRuntimeTestLayer = (
   checkouts: Layer.Layer<CheckoutService> = CheckoutService.layerNoGit,
   config: ServerConfigShape = TEST_CONFIG,
   agents: Layer.Layer<AgentHosts | FakeAgentControl> = FakeAgentAdapter,
-  store: Layer.Layer<ThreadStore | SqlClient.SqlClient, unknown> = ThreadStore.layerSqlite(
-    ":memory:",
-  ),
+  store: Layer.Layer<
+    ThreadStore | ServerRecords | SqlClient.SqlClient,
+    unknown
+  > = ThreadStore.layerSqlite(":memory:"),
   workerHosts: Layer.Layer<
     WorkerHosts,
     never,

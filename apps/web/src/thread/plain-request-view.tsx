@@ -1,7 +1,6 @@
 import type { PlainApproval } from "@gram/contracts";
 
 import { HighlightedCommand } from "@/components/ai-elements/code-block";
-import { Badge } from "@/components/ui/badge";
 
 import type { WholeRequest } from "./plain-request";
 
@@ -17,11 +16,12 @@ export function ApprovalCautions({
   return (
     <div className="mt-1.5 flex flex-col gap-1.5" data-testid="approval-cautions">
       {marks !== undefined && marks.length > 0 && (
-        <p className="flex flex-wrap gap-1.5">
-          {marks.map((mark) => (
-            <Badge key={mark} variant="warning" data-testid="approval-mark">
-              {mark}
-            </Badge>
+        <p className="flex flex-wrap gap-x-1.5 text-meta font-medium">
+          {marks.map((mark, at) => (
+            <span key={mark}>
+              {at > 0 && <span aria-hidden>· </span>}
+              <span data-testid="approval-mark">{mark}</span>
+            </span>
           ))}
         </p>
       )}

@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
-import { afterEach, describe, expect, it } from "@effect/vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { ProcLive } from "./proc.ts";
+import { Proc, ProcLive } from "./proc.ts";
 import { hasGit, makeRepo, removeDir, run, tempDir, write } from "./test-utils.ts";
 import {
   dropWip,
@@ -31,15 +31,26 @@ describe.skipIf(!hasGit)("a thread's work in progress", () => {
   afterEach(() => {
     for (const dir of dirs.splice(0)) removeDir(dir);
   });
-  /** A repository with a bare `origin` beside it. */
+  // Push the initial commit once, before copying both sides to private
+  // directories. Nothing in a test writes to the template's bare origin.
+  let template: string;
+  beforeAll(() => {
+    template = tempDir();
+    const repo = makeRepo(template);
+    const origin = nodePath.join(template, "origin.git");
+    run(template, "init", "--bare", "--quiet", origin);
+    run(repo, "remote", "add", "origin", origin);
+    run(repo, "push", "--quiet", "origin", "HEAD:refs/heads/main");
+  });
+  afterAll(() => removeDir(template));
+
   const withOrigin = () => {
     const dir = tempDir();
     dirs.push(dir);
-    const repo = makeRepo(dir);
+    fs.cpSync(template, dir, { recursive: true });
+    const repo = nodePath.join(dir, "repo");
     const origin = nodePath.join(dir, "origin.git");
-    run(dir, "init", "--bare", "--quiet", origin);
-    run(repo, "remote", "add", "origin", origin);
-    run(repo, "push", "--quiet", "origin", "HEAD:refs/heads/main");
+    run(repo, "remote", "set-url", "origin", origin);
     return { repo, origin };
   };
 
@@ -729,6 +740,42 @@ describe.skipIf(!hasGit)("a thread's work in progress", () => {
       expect(
         (yield* Effect.flip(fetchWip(clone, "thread-1", "origin", FILE, "not-a-commit"))).message,
       ).toContain("invalid commit");
+    }).pipe(provide),
+  );
+
+  it.live("keeps this repository's own save when the remote's changes while it is fetched", () =>
+    Effect.gen(function* () {
+      const { repo, origin } = withOrigin();
+      write(nodePath.join(repo, "tracked.txt"), "edited\n");
+      const snapshot = yield* snapshotWip(repo, "thread-1");
+      yield* pushWip(repo, snapshot, "origin", FILE);
+      const other = run(origin, "rev-parse", "main").trim();
+      const real = yield* Proc;
+      const changing = Proc.of({
+        run: (bin, args, options) => {
+          if (args.includes("fetch")) run(origin, "update-ref", snapshot.ref, other);
+          return real.run(bin, args, options);
+        },
+      });
+      const refused = () => {
+        run(origin, "update-ref", snapshot.ref, snapshot.commit);
+        return fetchWip(repo, "thread-1", "origin", FILE, snapshot.commit).pipe(
+          Effect.provideService(Proc, changing),
+          Effect.flip,
+        );
+      };
+      const refs = () => run(repo, "for-each-ref", "refs/gram");
+
+      const before = refs();
+      expect(before).toContain(`${snapshot.commit} commit\t${snapshot.ref}`);
+      expect((yield* refused()).message).toContain("isn't the commit the stop kept");
+      expect(refs()).toBe(before);
+
+      // Nor is it forgotten that the save hasn't been put back in a folder made again.
+      run(repo, "update-ref", "refs/gram/wip-fetched/thread-1", snapshot.commit);
+      const noted = refs();
+      yield* refused();
+      expect(refs()).toBe(noted);
     }).pipe(provide),
   );
 

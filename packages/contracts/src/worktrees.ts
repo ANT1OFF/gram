@@ -56,6 +56,8 @@ export const WorktreeRestored = Schema.TaggedStruct("restored", {
   path: Schema.String,
   branch: Schema.String,
   source: RestoreSource,
+  /** The branch was made anew from `origin`'s default branch: none of the earlier work is in it. */
+  afresh: Schema.optionalKey(Schema.Boolean),
 });
 
 /** `thread.restoreWorktree` found the branch gone (`RestoreWorktreeResult`). */
@@ -68,7 +70,8 @@ export const WorktreeBranchGone = Schema.TaggedStruct("branchGone", {
  * What `thread.restoreWorktree` did. `restored`: the worktree is back at its recorded path on its
  * branch, from the local branch, `origin`'s, or the PR's head; what was uncommitted in it is gone
  * for good. `branchGone`: neither the repo nor `origin` has the branch, and nothing was changed;
- * with `pr`, asking again with `fromPr` recreates the branch from that PR's head.
+ * with `pr`, asking again with `fromPr` recreates the branch from that PR's head, and with `afresh`
+ * makes it anew from the default branch, without the earlier work.
  */
 export const RestoreWorktreeResult = Schema.Union([WorktreeRestored, WorktreeBranchGone]);
 export type RestoreWorktreeResult = typeof RestoreWorktreeResult.Type;

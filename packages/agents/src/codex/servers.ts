@@ -43,6 +43,8 @@ import type { OutwardGate } from "../host.ts";
 import { gatewayCatalog, parseCatalog, writeCatalog, type CodexCatalog } from "./catalog.ts";
 import { CODEX_HELPER_VERSION, helperAppServerArgs } from "./helper-policy.ts";
 import { appServerArgs, serverEnv } from "./config.ts";
+import { makeHelperRoutes } from "./helpers.ts";
+import { failureLogged } from "./logged.ts";
 import {
   CodexRpcError,
   isServerRequest,
@@ -117,6 +119,12 @@ export interface CodexServer {
 
 export interface CodexListener {
   readonly message: (message: ServerMessage) => void;
+  /**
+   * A message of a helper agent this thread started, at any depth. Codex runs each helper as a
+   * thread of its own that nobody subscribed to, and asks its approvals there. Left out, a helper's
+   * request is declined.
+   */
+  readonly helper?: (message: ServerMessage) => void;
   readonly exit: (signal: NodeJS.Signals | null) => void;
 }
 
@@ -126,9 +134,14 @@ export interface CodexServersShape {
     attemptId: string,
   ) => Effect.Effect<"notStarted" | "exited" | undefined>;
   /**
-   * The shared app-server on `home` for a gateway profile, or for the user's own configuration,
-   * started on first use. A running one first has any of its `generated` files written again that
-   * were removed under it, as another Gram on the same data dir does when it shuts down.
+   * The app-server on `home` for a gateway profile, or for the user's own configuration, started on
+   * first use: the one of the session `sessionPartitionId` names, or else the home's shared one. A
+   * running one first has any of its `generated` files written again that were removed under it, as
+   * another Gram on the same data dir does when it shuts down.
+   *
+   * Every thread and side chat names an audience and so gets one of its own. Codex holds a closed
+   * thread's writer until its app-server exits, so on a shared one a rested thread couldn't take its
+   * next message before every other thread there had closed. An open with no audience shares.
    */
   readonly acquire: (
     profileId: ProfileId | undefined,
@@ -681,6 +694,7 @@ export const CodexServersLive = (
             child.once("error", managed.release);
           }
           const listeners = new Map<string, Set<CodexListener>>();
+          const helperRoutes = makeHelperRoutes(listeners);
           let self: CodexServer | undefined;
           let threadOwner: ReturnType<typeof ownership.owner> | undefined;
           child.once("exit", (_code, signal) => {
@@ -690,15 +704,7 @@ export const CodexServersLive = (
             for (const set of listeners.values()) for (const listener of set) listener.exit(signal);
             if (home === "gateway" && serverHome !== undefined) {
               gatewayChildren--;
-              run(
-                releaseIfUnused.pipe(
-                  Effect.onError((cause) =>
-                    Cause.hasInterruptsOnly(cause)
-                      ? Effect.void
-                      : Effect.logError("codex gateway home release failed", cause),
-                  ),
-                ),
-              );
+              run(releaseIfUnused.pipe(failureLogged("codex gateway home release failed")));
             }
           });
           let users = 0;
@@ -716,9 +722,12 @@ export const CodexServersLive = (
             ),
             Effect.provideService(Scope.Scope, layerScope),
           );
-          threadOwner = ownership.owner(homeIdentity(env), rpc, child.pid, () => {
+          const retireSelf = () => {
             retired = true;
             if (self !== undefined && servers.get(key) === self) servers.delete(key);
+          };
+          threadOwner = ownership.owner(homeIdentity(env), rpc, child.pid, () => {
+            retireSelf();
             if (users === 0) run(stopIfUnused);
           });
           if (!children.has(child)) threadOwner.exit();
@@ -729,18 +738,14 @@ export const CodexServersLive = (
                 const threadId = threadOf(message);
                 const route = threadId ?? (isServerRequest(message) ? undefined : SERVER_WIDE);
                 const set = route === undefined ? undefined : listeners.get(route);
+                const helpers = helperRoutes.hearers(message, threadId);
                 if (set !== undefined) for (const listener of set) listener.message(message);
+                else if (helpers.length > 0) for (const helper of helpers) helper(message);
                 else if (isServerRequest(message)) {
                   run(
                     rpc
                       .respond(message.id, { decision: "cancel" })
-                      .pipe(
-                        Effect.onError((cause) =>
-                          Cause.hasInterruptsOnly(cause)
-                            ? Effect.void
-                            : Effect.logError("codex orphan request response failed", cause),
-                        ),
-                      ),
+                      .pipe(failureLogged("codex orphan request response failed")),
                   );
                 }
               }),
@@ -860,7 +865,9 @@ export const CodexServersLive = (
                   Effect.sync(() => {
                     const set = listeners.get(threadId);
                     set?.delete(listener);
-                    if (set?.size === 0) listeners.delete(threadId);
+                    if (set?.size !== 0) return;
+                    listeners.delete(threadId);
+                    helperRoutes.forget(threadId);
                   }),
               ),
             retain: Effect.acquireRelease(
@@ -873,6 +880,7 @@ export const CodexServersLive = (
                 held
                   ? Effect.suspend(() => {
                       users--;
+                      if (users === 0 && sessionPartitionId !== undefined) retireSelf();
                       return stopIfUnused;
                     })
                   : Effect.void,

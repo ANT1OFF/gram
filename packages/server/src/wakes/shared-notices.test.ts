@@ -23,6 +23,7 @@ const threads = [
 const told = async (notice: SharedNotice) => {
   const toThreads: Array<{ threadId: string; text: string; author: unknown }> = [];
   const notes: string[] = [];
+  const quiet: string[] = [];
   let holds: unknown;
   await Effect.runPromise(
     tellSharedNotice(
@@ -35,6 +36,7 @@ const told = async (notice: SharedNotice) => {
             notes.push(note);
             holds = words;
           }),
+        noteQuietly: (_: unknown, note: string) => Effect.sync(() => void quiet.push(note)),
       } as never,
       { publish: () => Effect.void, publishTo: () => Effect.void },
       notice,
@@ -48,8 +50,20 @@ const told = async (notice: SharedNotice) => {
       Effect.succeed(threads),
     ),
   );
-  return { toThreads, notes, holds };
+  return { toThreads, notes, quiet, holds };
 };
+
+it("keeps the tidy line for whatever digest comes next", async () => {
+  const { notes, quiet } = await told({
+    workspaceId,
+    kind: "tidy",
+    level: "news",
+    title: "Shared folder: worth tidying",
+    text: "Tidy it",
+  });
+  expect(notes).toEqual([]);
+  expect(quiet).toEqual(["Tidy it"]);
+});
 
 describe("a notice about a thread's own write", () => {
   it("goes to that thread as Gram's, and to the orchestrator", async () => {

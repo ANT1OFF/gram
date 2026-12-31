@@ -29,7 +29,7 @@ export interface SharedPlacing<M extends { readonly name: string }> {
  * Where a `{shared: true}` spawn goes: the first machine of the orchestrator's shared `pool` with
  * room, else the one its burst is bringing up while that has room, else a new one. Where it
  * joins a machine it didn't start (one of the pool, or the burst's), a provider's refusal for
- * headroom puts it on another shared machine instead (`SandboxPrepared.instead`): the one a spawn
+ * headroom, or because it is being put to rest, puts it on another shared machine instead (`SandboxPrepared.instead`): the one a spawn
  * beside it is bringing up, where that has room, else a new one, which it asks for once. Spawns
  * refused together choose one at a time, so they share it; one refused again on a machine it
  * joined gets a new one, so no spawn starts more than one machine.

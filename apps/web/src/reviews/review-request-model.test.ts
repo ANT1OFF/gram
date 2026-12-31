@@ -82,7 +82,7 @@ describe("reviewRequestAge", () => {
 
 describe("displayAuthor", () => {
   it("drops an enterprise login's shortcode and leaves every other login alone", () => {
-    expect(displayAuthor("magnus-vaa-lillehaug_exampleprod")).toBe("magnus-vaa-lillehaug");
+    expect(displayAuthor("ada-lovelace_exampleprod")).toBe("ada-lovelace");
     expect(displayAuthor("jordan")).toBe("jordan");
     expect(displayAuthor("dependabot[bot]")).toBe("dependabot[bot]");
     expect(displayAuthor("_exampleprod")).toBe("_exampleprod");

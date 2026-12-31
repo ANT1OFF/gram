@@ -19,6 +19,14 @@ export const APP_TOOL_ALLOWED = {
   },
 };
 
+export const HELD_READ_ALLOWED = {
+  hookSpecificOutput: {
+    hookEventName: "PreToolUse" as const,
+    permissionDecision: "allow" as const,
+    permissionDecisionReason: "It only reads what this thread may read.",
+  },
+};
+
 export const SUBAGENT_DENIED = {
   hookSpecificOutput: {
     hookEventName: "PreToolUse" as const,

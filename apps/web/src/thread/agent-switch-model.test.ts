@@ -178,6 +178,14 @@ describe("switchOffer", () => {
         fresh: expect.any(String),
       });
   });
+  it("moves a thread off GitHub Copilot to a fresh session, as its own can't carry over", () => {
+    const copilot = summary({}, { model: { agent: "copilot", model: "gpt-test" } });
+    for (const to of ["claude", "codex"] as const)
+      expect(offer(copilot, checks(), { to })).toMatchObject({
+        offered: true,
+        fresh: "Gram no longer runs GitHub Copilot.",
+      });
+  });
   it("offers the other agent on an idle plain thread", () => {
     expect(offer(summary())).toEqual({ offered: true, to: "codex" });
     expect(offer(summary({}, { model: { agent: "codex", model: "gpt-5.5" } }))).toEqual({
@@ -342,16 +350,10 @@ describe("moving a started thread to an agent the launch checks don't look for",
   const ANTIGRAVITY = { to: "antigravity" as const };
 
   it("lists every other agent as a target, the menu's own first", () => {
-    expect(switchTargets(thread(), ADMITTED)).toEqual([
-      "codex",
-      "opencode",
-      "grok",
-      "antigravity",
-      "copilot",
-    ]);
+    expect(switchTargets(thread(), ADMITTED)).toEqual(["codex", "opencode", "grok", "antigravity"]);
     expect(
       switchTargets(thread({ model: { agent: "antigravity", model: "g" } }), ADMITTED),
-    ).toEqual(["claude", "codex", "opencode", "grok", "copilot"]);
+    ).toEqual(["claude", "codex", "opencode", "grok"]);
   });
 
   it("keeps an orchestrator and a worker to the agents admitted to their role", () => {
@@ -495,11 +497,11 @@ describe("the sheet's words", () => {
   it("names a mode change only when Codex can't keep Claude's Auto", () => {
     expect(line({})).toBeUndefined();
     // A worker falls back to Bypass, a plain thread to Ask, and the line says why.
-    expect(line({ codexVersion: "0.159.2" })).toMatch(/Bypass.*0\.166/);
+    expect(line({ codexVersion: "0.159.2" })).toMatch(/Allow all.*0\.166/);
     expect(line({ codexVersion: "0.159.2", worker: false })).toMatch(/Ask.*0\.166/);
-    expect(line({ gated: true })).toContain("Bypass");
+    expect(line({ gated: true })).toContain("Allow all");
     expect(line({ gated: true, worker: false, orchestrator: true })).toMatch(
-      /orchestrator in Bypass.*approval gate/,
+      /orchestrator in Allow all.*approval gate/,
     );
     expect(line({ mode: "default" })).toBeUndefined();
     expect(line({ to: "claude" })).toBeUndefined();

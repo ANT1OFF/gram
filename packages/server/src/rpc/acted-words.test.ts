@@ -28,7 +28,11 @@ const acting = (
   Effect.gen(function* () {
     const terminals = {
       list: () =>
-        Effect.succeed([{ terminalId: "term-1", threadId: "t1" }, { terminalId: "term-2" }]),
+        Effect.succeed([
+          { terminalId: "term-1", threadId: "t1" },
+          { terminalId: "term-2" },
+          { terminalId: "term-ada", threadId: "t-ada" },
+        ]),
     };
     const events: Array<string | readonly [ThreadId, WordsAdded | undefined]> = [];
     const store = {
@@ -39,7 +43,13 @@ const acting = (
       noteWorkspaceAct: (id: WorkspaceId, sources: ReadonlyArray<string>) =>
         Effect.sync(() => void events.push([id, ...sources].join(" "))),
       getWorkspace: (id: WorkspaceId) =>
-        Effect.succeed({ workspace: { id, orchestratorThreadId: "t-orchestrator" } }),
+        Effect.succeed({
+          workspace: { id, orchestratorThreadId: "t-orchestrator" },
+          ...(id === "w-ada" ? { owner: "ada" } : {}),
+        }),
+      getThread: (id: ThreadId) =>
+        Effect.succeed({ id, ...(id === "t-ada" ? { workspaceId: "w-ada" } : {}) }),
+      getDream: (id: string) => Effect.succeed({ id, workspaceId: "w-ada" }),
       appendActorEvents: () => Effect.succeed(1),
     } as unknown as ThreadStoreShape;
     const guard = yield* ActorGuard.pipe(
@@ -72,6 +82,35 @@ const sent = (action: string, payload: unknown): unknown =>
   Schema.decodeUnknownSync(GramRpcs.requests.get(action)!.payloadSchema, {
     onExcessProperty: "error",
   })(payload);
+
+describe("a call on another person's workspace", () => {
+  it.effect.each([
+    ["thread.send", { threadId: "t-ada", clientMessageId: "c1", input: { text: "hi" } }],
+    ["thread.interrupt", { threadId: "t-ada" }],
+    ["terminal.input", { terminalId: "term-ada", data: "rm" }],
+    ["browserView.input", { threadId: "t-ada", inputs: [] }],
+    ["orchestrator.setPaused", { workspaceId: "w-ada", paused: true }],
+    ["question.answer", { workspaceId: "w-ada", question: "Which?", answer: "This." }],
+    ["dream.discard", { dreamId: "dream-ada" }],
+  ] as ReadonlyArray<readonly [string, unknown]>)(
+    "is refused before %s does anything",
+    ([action, payload]) =>
+      Effect.gen(function* () {
+        expect(yield* acting(action, sent(action, payload))).toEqual({ events: [], ok: false });
+      }),
+  );
+
+  it.effect.each([
+    ["orchestrator.ledger", { workspaceId: "w-ada" }],
+    ["thread.history", { threadId: "t-ada" }],
+    ["git.prDetail", { threadId: "t-ada" }],
+    ["thread.hydrate", { threadId: "t-ada" }],
+  ] as ReadonlyArray<readonly [string, unknown]>)("lets %s read", ([action, payload]) =>
+    Effect.gen(function* () {
+      expect(yield* acting(action, payload)).toEqual({ events: ["done"], ok: true });
+    }),
+  );
+});
 
 describe("the words of a person who acts in a thread", () => {
   it.effect.each([

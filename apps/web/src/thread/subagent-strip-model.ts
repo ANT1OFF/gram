@@ -26,8 +26,8 @@ export interface RunningSubagent {
   note: string | undefined;
 }
 
-/** More than this many fold into one "N running" row. */
-export const STRIP_ROWS = 3;
+/** More than this many fold into one closed "N running" row. */
+export const STRIP_ROWS = 1;
 
 const NONE: readonly RunningSubagent[] = [];
 

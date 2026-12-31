@@ -23,7 +23,6 @@ import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { moveUnlessTaken } from "./held-files.ts";
 import { sharedCalls, sharedOnHost } from "./host-shared.ts";
 import { SHARED_LAZY_SMALL_BYTES } from "./lazy.ts";
-import { sharedFolderNote } from "./note.ts";
 import { makeSharedFolders } from "./shared-folders.ts";
 import { type SharedStandIn, standInName, standInText } from "./stand-in.ts";
 import { standInsLinkedBy, withStandIns } from "./stand-in-tree.ts";
@@ -184,20 +183,17 @@ describe("shared_get on a lazy machine", () => {
     );
   });
 
-  it("counts stand-ins apart from what has arrived, and the note says how to fetch them", async () => {
+  it("counts stand-ins apart from what has arrived", async () => {
     await run(
       Effect.scoped(
         Effect.gen(function* () {
           const { folders, call, own } = yield* lazyFolders();
           yield* Effect.promise(() => put(own, "a.png", BIG));
           yield* Effect.promise(() => put(own, "b.md", "small"));
-          const mirror = (yield* folders.forSession(thread))!;
+          yield* folders.forSession(thread);
           const status = (yield* folders.statusOf(thread))!;
           expect(status).toMatchObject({ files: 2, arrived: 1, standIns: 1 });
           expect(yield* call("shared_status", {})).toMatchObject({ arrived: 1, standIns: 1 });
-          const note = sharedFolderNote(mirror, status);
-          expect(note).not.toContain("still arriving");
-          expect(note).toContain(".gram-remote");
         }),
       ),
     );

@@ -101,9 +101,13 @@ export interface DictationDeps {
   readonly requestMicrophone?: (() => Promise<MicrophoneAccess>) | undefined;
   /**
    * Starts the microphone, at the same time as the session opens; rejects with the `getUserMedia`
-   * error. Frames can come before it resolves: they wait for the session.
+   * error. Frames can come before it resolves: they wait for the session. `onLost` says the
+   * microphone went away, unplugged say: nothing more is heard.
    */
-  readonly startCapture: (onFrame: (samples: Float32Array) => void) => Promise<Capture>;
+  readonly startCapture: (
+    onFrame: (samples: Float32Array) => void,
+    onLost: () => void,
+  ) => Promise<Capture>;
   readonly newSessionId: () => string;
   /** How long a stop waits for its last `final`. */
   readonly stopTimeoutMs?: number | undefined;
@@ -148,6 +152,12 @@ const captureError = (error: unknown): { code: DictationErrorCode; message: stri
   };
 };
 
+const MICROPHONE_LOST: DictationState = {
+  phase: "error",
+  code: "microphone-unavailable",
+  message: "The microphone was disconnected.",
+};
+
 const DENIED: ReadonlySet<MicrophoneAccess> = new Set(["denied", "restricted"]);
 
 const LOUDNESS_GAIN = 5;
@@ -183,6 +193,7 @@ export function createDictation(deps: DictationDeps, events: DictationEvents): D
   };
   let stopTimer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
+  let stateAfterLastWords: DictationState = { phase: "idle" };
 
   const set = (next: DictationState) => {
     state = next;
@@ -224,7 +235,7 @@ export function createDictation(deps: DictationDeps, events: DictationEvents): D
         return setPartial(message.text);
       case "final":
         commit(message.text);
-        if (message.reason === "stop") end({ phase: "idle" });
+        if (message.reason === "stop") end(stateAfterLastWords);
         return;
       case "error":
         return end({
@@ -239,6 +250,7 @@ export function createDictation(deps: DictationDeps, events: DictationEvents): D
     if (state.phase === "starting" || state.phase === "listening" || state.phase === "stopping")
       return;
     const mine = ++generation;
+    stateAfterLastWords = { phase: "idle" };
     set({ phase: "starting" });
 
     const ready = await (
@@ -272,7 +284,11 @@ export function createDictation(deps: DictationDeps, events: DictationEvents): D
       port?.postMessage({ type: "audio", samples });
     };
 
-    const capturing = deps.startCapture(onFrame).then(
+    const onLost = () => {
+      if (mine === generation) lost();
+    };
+
+    const capturing = deps.startCapture(onFrame, onLost).then(
       (started): CaptureResult => {
         if (mine === generation) capture = started;
         else started.stop();
@@ -316,7 +332,7 @@ export function createDictation(deps: DictationDeps, events: DictationEvents): D
     port?.postMessage({ type: "stop" });
     stopTimer = setTimeout(() => {
       commit(partial);
-      end({ phase: "idle" });
+      end(stateAfterLastWords);
     }, deps.stopTimeoutMs ?? STOP_TIMEOUT_MS);
   };
 
@@ -326,6 +342,18 @@ export function createDictation(deps: DictationDeps, events: DictationEvents): D
     level = 0;
     set({ phase: "stopping" });
     stopTimer = setTimeout(() => void finish(), deps.stopTailMs ?? STOP_TAIL_MS);
+  };
+
+  const lost = () => {
+    if (state.phase === "starting") {
+      port?.postMessage({ type: "cancel" });
+      return end(MICROPHONE_LOST);
+    }
+    if (state.phase !== "listening") return;
+    stateAfterLastWords = MICROPHONE_LOST;
+    level = 0;
+    set({ phase: "stopping" });
+    void finish();
   };
 
   const cancel = () => {

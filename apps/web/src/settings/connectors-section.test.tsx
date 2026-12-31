@@ -23,6 +23,7 @@ import { ConnectorsSettings } from "./connectors-section";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -512,6 +513,7 @@ describe("ConnectorsSettings", () => {
     };
     renderWithApi(<ConnectorsSettings />, mock);
     const signIn = await screen.findByRole("button", { name: "Sign in to linear in Claude Code" });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     fireEvent.click(signIn);
     await waitFor(() =>
       expect(mock.signInConnector).toHaveBeenCalledWith({
@@ -529,6 +531,7 @@ describe("ConnectorsSettings", () => {
     mock.listConfiguredConnectors.mockImplementation(async () => ({
       agents: withLinear({ ...linear, signedIn: true }),
     }));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(await screen.findByText("Signed in to linear.", {}, { timeout: 5_000 })).toBeTruthy();
   });
 
@@ -540,6 +543,7 @@ describe("ConnectorsSettings", () => {
     renderWithApi(<ConnectorsSettings />, mock);
     const signIn = await screen.findByRole("button", { name: "Sign in to example in Claude Code" });
     expect(screen.getByText(/Sign in works without one/)).toBeTruthy();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     fireEvent.click(signIn);
     await waitFor(() =>
       expect(mock.signInConnector).toHaveBeenCalledWith({
@@ -555,6 +559,7 @@ describe("ConnectorsSettings", () => {
     mock.listConfiguredConnectors.mockImplementation(async () => ({
       agents: threadless(remote("example", { signInFailed: "Authentication timeout" })),
     }));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(
       await screen.findByText(
         "Claude Code didn't finish signing in to example: Authentication timeout",

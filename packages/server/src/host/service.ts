@@ -4,6 +4,7 @@ import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
+import { HOST_COMMANDS_ENV } from "./commands-none.ts";
 import { hostSwitches } from "./launch.ts";
 
 /**
@@ -37,6 +38,9 @@ export const serviceCommand = (home: string): ServiceCommand => {
       PATH: process.env["PATH"] ?? "/usr/bin:/bin",
       ...(process.env["GRAM_HOST_REPOS"]
         ? { GRAM_HOST_REPOS: process.env["GRAM_HOST_REPOS"] }
+        : {}),
+      ...(process.env[HOST_COMMANDS_ENV]
+        ? { [HOST_COMMANDS_ENV]: process.env[HOST_COMMANDS_ENV] }
         : {}),
       ...(process.versions["electron"] === undefined ? {} : { ELECTRON_RUN_AS_NODE: "1" }),
     },

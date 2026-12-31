@@ -1,9 +1,6 @@
-import { SqliteMigrator } from "@effect/sql-sqlite-node";
-import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import { HostId, HostUnavailable, type Thread, ThreadId, WorkspaceId } from "@gram/contracts";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import { createHash } from "node:crypto";
 import {
@@ -23,13 +20,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { sharedManageTools } from "../app-tools/file-tools.ts";
 import { bindAppTools } from "../app-tools/registry.ts";
 import type { WorkerHost } from "../host/worker-host.ts";
-import { migrations, migratorOptions } from "../persistence/migrations.ts";
+import { clonedTestSqlite } from "../persistence/test-database.ts";
 import { SqlClient } from "../platform/unstable.ts";
 import { sharedOnHost } from "./host-shared.ts";
 import { SHARED_LIST_BYTES_MAX } from "./manage.ts";
 import { tidyNotice } from "./tidy.ts";
 import { makeSharedFolders } from "./shared-folders.ts";
-import { sharedLog, type SharedVersion } from "./shared-log.ts";
+import type { SharedVersion } from "./shared-log.ts";
+import { sharedLog } from "../persistence/shared-log-rows.ts";
 import { SHARED_STORE_DIR } from "./shared-store.ts";
 
 let dir: string;
@@ -60,12 +58,8 @@ beforeEach(async () => {
 });
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
-const database = SqliteMigrator.layer(migratorOptions(migrations)).pipe(
-  Layer.provideMerge(SqliteClient.layer({ filename: ":memory:" })),
-);
-
 const run = <A>(effect: Effect.Effect<A, unknown, SqlClient.SqlClient | Scope.Scope>) =>
-  Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(database)));
+  Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(clonedTestSqlite)));
 
 const promised = <A>(make: () => Promise<A>) => Effect.promise(make);
 
@@ -101,7 +95,7 @@ const setUp = (options: { every?: Duration.Input; maxBytes?: number; opened?: bo
       { round: "10 seconds", firstCopy: "10 seconds" },
       { steps: 500, within: "20 seconds" },
       {
-        sql,
+        log: sharedLog(sql),
         threads: Effect.succeed(threads),
         every: options.every ?? "30 millis",
         ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
