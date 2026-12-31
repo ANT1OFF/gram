@@ -1,0 +1,1 @@
+export const CLAUDE_AGENT_SDK_VERSION = "0.3.358";

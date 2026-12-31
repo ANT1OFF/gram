@@ -1,13 +1,16 @@
 // The CI lane table in packages/git/src/ci-policy.ts names paths by hand; these keep it true to the
 // workspace graph and to what the e2e suite, the bundles and the Vitest suite actually read.
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { runInNewContext } from "node:vm";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
 import { workspaces } from "./affected.mjs";
+import { checkPrInputs } from "./pr-inputs.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const graph = workspaces(root);
@@ -88,5 +91,84 @@ describe("CI lanes", () => {
       .filter((path) => /^(apps|packages)\//.test(path) && !isTest(path))
       .filter((path) => specifiers(path).some((spec) => testsOnly.test(spec)));
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("known failures before expensive jobs", () => {
+  it("fails invalid release inputs before a draft or ready PR fans out", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "gram-preflight-"));
+    const workspace = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    const release = "release-please--branches--main";
+    const check = (branch) => checkPrInputs("pull_request", "code", branch, cwd);
+    try {
+      for (const path of [
+        "packages/agents/package.json",
+        "package.json",
+        "release-please-config.json",
+        ".release-please-manifest.json",
+        "bun.lock",
+        "apps/desktop/package.json",
+      ]) {
+        mkdirSync(dirname(join(cwd, path)), { recursive: true });
+        copyFileSync(join(root, path), join(cwd, path));
+      }
+      const cards = join(cwd, "apps/web/src/whats-new");
+      mkdirSync(cards, { recursive: true });
+      expect(() => check("feature")).not.toThrow();
+      expect(() => check(release)).toThrow("Add What's New cards");
+      mkdirSync(join(cards, workspace.version.split("-")[0]));
+      expect(() => check(release)).not.toThrow();
+      const manifest = join(cwd, "packages/agents/package.json");
+      const pkg = JSON.parse(readFileSync(manifest, "utf8"));
+      pkg.dependencies["@anthropic-ai/claude-agent-sdk"] = "invalid";
+      writeFileSync(manifest, JSON.stringify(pkg));
+      expect(() => check("feature")).toThrow("Update the Agent SDK pin");
+      expect(() => checkPrInputs("pull_request", "docs", release, cwd)).not.toThrow();
+      for (const event of ["push", "schedule", "workflow_dispatch"])
+        expect(() => checkPrInputs(event, "code", release, cwd)).not.toThrow();
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("saves the extra browser shards and Linux packaging for PRs with passing static checks", () => {
+    const workflow = readFileSync(join(root, ".github/workflows/check.yml"), "utf8");
+    const job = (name) => workflow.split(`\n  ${name}:\n`)[1].split("\n\n")[0];
+    for (const name of ["check-tests", "e2e-1"]) expect(job(name)).toContain("needs: classify");
+    for (let i = 3; i <= 8; i++) {
+      expect(job("e2e-" + i)).toContain("needs: [classify, check-static]");
+      expect(job("e2e-" + i)).toContain("if: *wide-browser");
+    }
+    for (const name of ["e2e-2", "linux-package"]) {
+      expect(job(name)).toContain("needs: [classify, check-static]");
+      const expression = job(name)
+        .split(">-\n")[1]
+        .split("\n    runs-on:")[0]
+        .replaceAll("needs.check-static", "needs.static");
+      const run = (event_name, result, browser = "full", repo = "same", stopped = false) =>
+        runInNewContext(expression, {
+          github: {
+            event_name,
+            repository: "same",
+            event: { pull_request: { head: { repo: { full_name: repo } } } },
+          },
+          needs: {
+            static: { result },
+            classify: { result: "success", outputs: { lanes: '["e2e","package"]', browser } },
+          },
+          cancelled: () => stopped,
+          fromJSON: JSON.parse,
+          contains: (lanes, lane) => lanes.includes(lane),
+        });
+      for (const result of ["skipped", "failure", "cancelled"])
+        expect(run("pull_request", result)).toBe(false);
+      expect(run("pull_request", "success")).toBe(true);
+      expect(run("pull_request", "success", "full", "fork")).toBe(false);
+      expect(run("pull_request", "success", "focused")).toBe(name === "linux-package");
+      for (const event of ["push", "schedule", "workflow_dispatch"]) {
+        expect(run(event, "failure")).toBe(true);
+        expect(run(event, "success", "full", "same", true)).toBe(false);
+      }
+    }
   });
 });
