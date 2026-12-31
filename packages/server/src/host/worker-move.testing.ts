@@ -29,6 +29,7 @@ import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ServerConfig } from "../config.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { encodeCwdExact } from "../orchestration/claude-project-path.ts";
+import { clonedTestStore } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { FakeAgentAdapter, FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
@@ -65,12 +66,20 @@ const copyRemote = copyRepo((dir) => {
   const seed = join(dir, "seed");
   mkdirSync(seed);
   run(seed, "init", "--quiet", "--initial-branch=main");
-  run(seed, "config", "user.email", "test@example.test");
-  run(seed, "config", "user.name", "Test");
   write(join(seed, "tracked.txt"), "as it began\n");
   write(join(seed, ".gitignore"), "build/\n");
   run(seed, "add", "-A");
-  run(seed, "commit", "--quiet", "-m", "begin");
+  run(
+    seed,
+    "-c",
+    "user.email=test@example.test",
+    "-c",
+    "user.name=Test",
+    "commit",
+    "--quiet",
+    "-m",
+    "begin",
+  );
   const bare = join(dir, "widgets.git");
   run(dir, "init", "--bare", "--quiet", bare);
   run(seed, "push", "--quiet", bare, "HEAD:refs/heads/main");
@@ -98,6 +107,10 @@ export const cloneOn = (disk: Disk, bare: string) => {
     mkdirSync(join(disk.home, "repos"), { recursive: true });
     run(
       disk.home,
+      "-c",
+      "protocol.allow=never",
+      "-c",
+      "protocol.file.allow=always",
       "clone",
       "--quiet",
       "--branch",
@@ -106,11 +119,11 @@ export const cloneOn = (disk: Disk, bare: string) => {
       "user.email=test@example.test",
       "-c",
       "user.name=Test",
-      bare,
+      "-c",
+      `url.${bare}.insteadOf=${REMOTE}`,
+      REMOTE,
       disk.clone,
     );
-    run(disk.clone, "remote", "set-url", "origin", REMOTE);
-    run(disk.clone, "config", `url.${bare}.insteadOf`, REMOTE);
     write(join(disk.clone, ".git", "info", "exclude"), "/.worktrees/\n");
   }
   return tryRealPathSync(disk.clone)!;
@@ -366,7 +379,7 @@ export const testLayer = () => {
     Layer.provideMerge(Layer.effect(RemoteHosts, RemoteHosts.make(memoryMachineStore()))),
     Layer.provideMerge(UsageLimitReadings.layer),
     Layer.provideMerge(EventHub.layer),
-    Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+    Layer.provideMerge(clonedTestStore),
     Layer.provideMerge(FakeAgentAdapter),
     Layer.provideMerge(TurnHooks.layerNoop),
     Layer.provideMerge(CheckoutService.layerNoGit),

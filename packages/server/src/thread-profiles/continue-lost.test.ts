@@ -12,7 +12,7 @@ import { ContinuationBudget } from "../runtime/continuation-budget.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { machineAwayEnded } from "../runtime/machine-ended.ts";
 import { MACHINE_RESTART_CONTINUATIONS } from "../runtime/machine-restart.ts";
-import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { finishMove } from "./move.ts";
 import { makeLostContinuation } from "./continue-lost.ts";

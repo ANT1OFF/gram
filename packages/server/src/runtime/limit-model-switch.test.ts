@@ -4,7 +4,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type { ThreadId } from "@gram/contracts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
-import { RuntimeTestLayer } from "./test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer } from "./test-harness.ts";
 import {
   antigravityWorker,
   complete,
