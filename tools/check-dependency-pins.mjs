@@ -34,7 +34,9 @@ const effectFamily = [
 const shared = new Set([
   ...effectFamily,
   "ai",
-  "@modelcontextprotocol/sdk",
+  "@modelcontextprotocol/client",
+  "@modelcontextprotocol/node",
+  "@modelcontextprotocol/server",
   "node-pty",
   "ghostty-web",
 ]);

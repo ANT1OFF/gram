@@ -5,8 +5,6 @@ import {
   effectiveCheckout,
   InvalidState,
   isLocalHost,
-  profileAllowsModel,
-  profileModelRefusal,
   type AgentKind,
   type GitState,
   type GramUIMessage,
@@ -57,25 +55,8 @@ import {
   type HandoffLimit,
 } from "./switch-handoff.ts";
 import { AGENT_NAMES } from "./agent-names.ts";
+import { checkProfileAgent, checkProfileModel } from "./profile-checks.ts";
 import { admittedForRole } from "../orchestration/rules.ts";
-
-/**
- * Refuses a model the thread's profile doesn't let its sessions run (`ProfileModel.choices`): by
- * the name asked for, or by what the listed row runs. Nothing where the profile sets no limit.
- */
-export const checkProfileModel = (
-  thread: Pick<Thread, "profile"> | undefined,
-  model: string,
-  row?: { readonly id: string; readonly resolvedId?: string | undefined },
-) =>
-  Effect.gen(function* () {
-    const profile = thread?.profile;
-    if (profile?.models === undefined) return;
-    if (profileAllowsModel(profile, model)) return;
-    if (row !== undefined && profileAllowsModel(profile, row.id, row.resolvedId)) return;
-    if (row === undefined) return;
-    return yield* new InvalidState({ message: profileModelRefusal(profile, model) });
-  });
 
 /**
  * Whether `target` can take over `thread`'s session: a build that can stop and start one cleanly,
@@ -92,6 +73,7 @@ export const checkSwitchTarget = (
   Effect.gen(function* () {
     const name = AGENT_NAMES[target.agent];
     yield* checkProfileModel(thread, target.model);
+    yield* checkProfileAgent(thread, target.agent);
     const sourceHost = yield* hosts
       .get(thread.model.agent)
       .pipe(Effect.mapError((e) => new InvalidState({ message: e.message })));
@@ -173,6 +155,7 @@ export const checkFreshTarget = (
     const name = AGENT_NAMES[target.agent];
     if (thread?.spawnedBy !== undefined && !admittedForRole(target.agent, "worker"))
       return yield* new InvalidState({ message: `${name} isn't admitted as a worker here.` });
+    if (thread !== undefined) yield* checkProfileAgent(thread, target.agent);
     yield* checkProfileModel(thread, target.model);
     const models = yield* selectableModels(store, hosts, target.agent, target.profileId).pipe(
       Effect.mapError((e) => new InvalidState({ message: e.message })),

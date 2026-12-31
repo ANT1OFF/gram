@@ -10,7 +10,9 @@ import type {
   SessionTranscriptMessage,
   SessionTranscriptTool,
 } from "@gram/contracts";
+import * as Effect from "effect/Effect";
 
+import type { OpenSessionOptions } from "../host.ts";
 import { previewOf } from "../session-preview.ts";
 import { blockLine, blockText, contentOf, cutToolText } from "../transcript-text.ts";
 
@@ -121,26 +123,53 @@ export const toSessionTranscript = (
   }));
 };
 
-/**
- * The session's cost as its transcript last saved it (Claude Code's `cost-state` entry), which a
- * resumed or forked session starts its `total_cost_usd` from; 0 when there is none.
- */
-export const savedSessionCost = async (
+const savedSession = async (
   readTranscript: typeof importSessionToStore,
   sessionId: string,
   dir: string,
-): Promise<number> => {
-  let saved = 0;
+  lastHeard: ReadonlyArray<string> = [],
+): Promise<{ readonly cost: number; readonly behind: boolean }> => {
+  let cost = 0;
+  let any = false;
+  let heard = false;
   const store = {
     append: async (_key: unknown, entries: ReadonlyArray<SessionStoreEntry>) => {
       for (const entry of entries) {
+        const uuid = entry["uuid"];
+        if (typeof uuid === "string") {
+          any = true;
+          heard ||= lastHeard.includes(uuid);
+        }
         const total = entry["totalCostUSD"];
         if (entry.type !== "cost-state" || entry["sessionId"] !== sessionId) continue;
-        if (typeof total === "number" && Number.isFinite(total) && total >= 0) saved = total;
+        if (typeof total === "number" && Number.isFinite(total) && total >= 0) cost = total;
       }
     },
     load: async () => null,
   };
   await readTranscript(sessionId, store, { dir }).catch(() => readTranscript(sessionId, store));
-  return saved;
+  return { cost, behind: any && !heard && lastHeard.length > 0 };
+};
+
+/**
+ * What the transcript of the session `o` resumes says of it. Its cost as last saved (Claude Code's
+ * `cost-state` entry), which a resumed or forked session starts its `total_cost_usd` from when the
+ * CLI `restoresCost`; 0 when there is none. And whether it is `behind`: it could be read, and holds
+ * none of `o.lastHeard`, the ids of a message the session sent.
+ */
+export const resumedFrom = (
+  readTranscript: typeof importSessionToStore | undefined,
+  o: Pick<OpenSessionOptions, "resumeId" | "cwd" | "lastHeard">,
+  restoresCost: boolean,
+): Effect.Effect<{ readonly cost: number; readonly behind: boolean }> => {
+  const { resumeId, cwd, lastHeard } = o;
+  const none = { cost: 0, behind: false };
+  return resumeId === undefined ||
+    readTranscript === undefined ||
+    (!restoresCost && lastHeard === undefined)
+    ? Effect.succeed(none)
+    : Effect.tryPromise(() => savedSession(readTranscript, resumeId, cwd, lastHeard)).pipe(
+        Effect.map((saved) => (restoresCost ? saved : { ...saved, cost: 0 })),
+        Effect.orElseSucceed(() => none),
+      );
 };

@@ -2,10 +2,12 @@ import {
   HELPER_RESOLVE_UNDO_MS,
   MAX_OPEN_WAITS,
   NotFound,
+  samePr,
   WaitId,
   waitData,
   waitContentOf,
   waitIsFor,
+  waitPrOf,
   withWaitChange,
   type MessageId,
   type GramUIMessageChunk,
@@ -40,6 +42,8 @@ export interface WaitDraft {
   readonly body?: string | undefined;
   readonly copy?: string | undefined;
   readonly link?: string | undefined;
+  /** Whether it goes on waiting after its pull request is merged; absent keeps what it said. */
+  readonly keepAfterMerge?: boolean | undefined;
   /** An open item of the thread to update in place rather than add one. */
   readonly id?: WaitId | undefined;
   /**
@@ -90,7 +94,8 @@ export interface ThreadWaitsShape {
    * else whoever typed the thread's latest message. An update leaves that as it was, and records
    * what the item said before in its `history`. `editor` is the thread that updates it when another
    * than its own, its orchestrator: such an update stays in place, restyling the chip where it is,
-   * is news to the item's own agent, and only updates (`draft.id`).
+   * is news to the item's own agent, and only updates (`draft.id`). An agent's review of a pull
+   * request that waits already updates that item too, so the user is asked for one thing once.
    */
   put(
     threadId: ThreadId,
@@ -117,6 +122,12 @@ export interface ThreadWaitsShape {
     person?: string,
     changing?: Effect.Effect<void>,
   ): Effect.Effect<{ readonly item: WaitItem; readonly changed: boolean }, NotFound | WaitsFull>;
+  /** Keeps what Gram saw of the open item's pull request (`WaitItem.prSeen`). No news to anyone. */
+  notePr(
+    threadId: ThreadId,
+    id: WaitId,
+    seen: NonNullable<WaitItem["prSeen"]>,
+  ): Effect.Effect<void, NotFound>;
   /**
    * Deletes an item: resolves it as withdrawn when it is open, then keeps it only as the record of
    * what it was (`WaitItem.deletedAt`, a `deleted` change in its `history`), out of every list.
@@ -222,6 +233,7 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
       ): Effect.Effect<ReadonlyArray<string | undefined>> => {
         if (by === "user") return Effect.map(ActingPerson, (person) => [person]);
         if (by === "helper") return Effect.map(store.lastSender(threadId), (person) => [person]);
+        if (by === "gram") return Effect.succeed([undefined]);
         return Effect.succeed(otherThread === undefined ? [] : [undefined]);
       };
 
@@ -296,8 +308,14 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
           writes.withPermits(1)(
             Effect.gen(function* () {
               const open = yield* store.listWaits(threadId);
-              const previous =
-                draft.id === undefined ? undefined : open.find((item) => item.id === draft.id);
+              const asksFor =
+                source === "agent" && draft.kind === "review" ? waitPrOf(draft) : undefined;
+              const previous = open.find((item) => {
+                if (draft.id !== undefined) return item.id === draft.id;
+                const pr =
+                  asksFor === undefined || item.kind !== "review" ? undefined : waitPrOf(item);
+                return pr !== undefined && samePr(pr, asksFor!);
+              });
               if ((draft.id !== undefined || editor !== undefined) && previous === undefined) {
                 return yield* new NotFound({
                   entity: "wait",
@@ -315,6 +333,11 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
                   : source === "user"
                     ? yield* ActingPerson
                     : yield* store.lastSender(threadId);
+              const keep =
+                draft.keepAfterMerge ??
+                (previous?.link === draft.link && previous?.keepAfterMerge === true);
+              const pr = previous === undefined ? undefined : waitPrOf(previous);
+              const nextPr = waitPrOf(draft);
               const drawn: WaitItem = {
                 id: previous?.id ?? newWaitId(),
                 kind: draft.kind,
@@ -322,6 +345,13 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
                 ...(draft.body === undefined ? {} : { body: draft.body }),
                 ...(draft.copy === undefined ? {} : { copy: draft.copy }),
                 ...(draft.link === undefined ? {} : { link: draft.link }),
+                ...(keep ? { keepAfterMerge: true as const } : {}),
+                ...(previous?.prSeen !== undefined &&
+                pr !== undefined &&
+                nextPr !== undefined &&
+                samePr(pr, nextPr)
+                  ? { prSeen: previous.prSeen }
+                  : {}),
                 source: previous?.source ?? source,
                 createdAt: previous?.createdAt ?? now,
                 ...(previous === undefined
@@ -407,6 +437,14 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
                 yield* restyle(threadId, item);
               }
               return { item, changed };
+            }),
+          ),
+        notePr: (threadId, id, seen) =>
+          writes.withPermits(1)(
+            Effect.gen(function* () {
+              const item = yield* store.getWait(threadId, id);
+              if (item.resolvedAt !== undefined || item.prSeen === seen) return;
+              yield* store.replaceWait(threadId, { ...item, prSeen: seen });
             }),
           ),
         remove: (threadId, id, change) =>

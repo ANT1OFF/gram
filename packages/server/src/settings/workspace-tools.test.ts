@@ -158,11 +158,11 @@ describe("workspace_create", () => {
         expect(shown.rows).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
-              label: "Autonomy",
+              label: "Pushes and merges",
               before: null,
-              after: expect.stringMatching(/^Supervised/),
+              after: expect.stringMatching(/^Ask first/),
             }),
-            expect.objectContaining({ label: "Worker mode", after: "Accept edits" }),
+            expect.objectContaining({ label: "Worker mode", after: "Allow edits" }),
             expect.objectContaining({ label: "Max concurrent workers", after: "3" }),
             expect.objectContaining({ label: "Merge review policy", after: "bot" }),
           ]),
@@ -383,8 +383,8 @@ describe("workspace_update", () => {
             },
             {
               key: "workspace.autonomy",
-              before: expect.stringMatching(/^Full/),
-              after: expect.stringMatching(/^Publish/),
+              before: expect.stringMatching(/^Allow/),
+              after: expect.stringMatching(/^Ask before merging/),
             },
             {
               key: "workspace.workerMode",

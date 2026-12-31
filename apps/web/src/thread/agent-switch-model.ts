@@ -138,6 +138,7 @@ const noCarryOver = (
   if (thread.model.agent === "grok") return "Grok Build can't hand a session to another agent.";
   if (thread.model.agent === "antigravity")
     return "Antigravity can't hand a session to another agent.";
+  if (thread.model.agent === "copilot") return "Gram no longer runs GitHub Copilot.";
   if (platform === "win32") return "A session can't be handed over on Windows.";
   if (!AGENTS_TAKING_OVER_A_SESSION.has(to))
     return `${name} can't take over another agent's session.`;
@@ -361,7 +362,7 @@ export const modeLine = (input: {
   readonly worker: boolean;
   /** The orchestrator drops to Bypass as a worker does (`modeAfterDowngrade`). */
   readonly orchestrator?: boolean;
-  /** The workspace's approval gate holds (Supervised, Publish). */
+  /** The workspace's approval gate holds (Ask first, Ask before merging). */
   readonly gated: boolean;
   readonly codexVersion: string | undefined;
 }): string | undefined => {
@@ -374,7 +375,7 @@ export const modeLine = (input: {
     : input.worker
       ? "this worker"
       : "this thread";
-  const runs = input.worker || input.orchestrator ? "Bypass" : "Ask";
+  const runs = input.worker || input.orchestrator ? "Allow all" : "Ask";
   const why = input.gated
     ? "Its Auto can't keep this workspace's approval gate."
     : "Its Auto needs Codex 0.166 or newer.";

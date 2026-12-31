@@ -5,11 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiProvider } from "@/api/context";
 import type { Api } from "@/api/types";
-import { useThreadsStore } from "@/stores/threads";
 
 import { PlanCard } from "./request-cards";
 
-const T = "t-copilot" as ThreadId;
+const T = "t-plan" as ThreadId;
 
 const plan: Extract<PendingRequest, { kind: "plan" }> = {
   kind: "plan",
@@ -17,13 +16,7 @@ const plan: Extract<PendingRequest, { kind: "plan" }> = {
   plan: "1. Write the file",
 };
 
-afterEach(() => {
-  cleanup();
-  useThreadsStore.setState({ byId: {} });
-});
-
-const onAgent = (agent: string) =>
-  useThreadsStore.setState({ byId: { [T]: { thread: { model: { agent } } } } as never });
+afterEach(cleanup);
 
 const approving = () => {
   const respond = vi.fn(async () => {});
@@ -39,11 +32,10 @@ const approving = () => {
 const offered = () => screen.getAllByRole("radio").map((radio) => radio.firstChild?.textContent);
 
 describe("the plan card's modes", () => {
-  it("offers a GitHub Copilot plan no Auto, which Copilot doesn't run", async () => {
-    onAgent("copilot");
+  it("offers every mode a plan can start in, and starts in the one picked", async () => {
     const respond = approving();
-    expect(offered()).toEqual(["Accept edits", "Ask", "Bypass"]);
-    fireEvent.click(screen.getByRole("button", { name: "Start in Accept edits" }));
+    expect(offered()).toEqual(["Allow edits", "Auto", "Ask", "Allow all"]);
+    fireEvent.click(screen.getByRole("button", { name: "Start in Allow edits" }));
     await waitFor(() =>
       expect(respond).toHaveBeenCalledWith(T, "r-plan", {
         kind: "plan",
@@ -51,11 +43,5 @@ describe("the plan card's modes", () => {
         mode: "acceptEdits",
       }),
     );
-  });
-
-  it("offers Auto to an agent that runs it", () => {
-    onAgent("claude");
-    approving();
-    expect(offered()).toEqual(["Accept edits", "Auto", "Ask", "Bypass"]);
   });
 });

@@ -9,7 +9,13 @@ import {
 } from "@gram/contracts";
 import type { OutwardGate } from "../host.ts";
 import { gateAsks, gateLevel, outwardKind, type OutwardKind } from "../outward.ts";
-import { promptAnswer, promptScopes, promptSubject, type McpPrompt } from "../mcp-elicitation.ts";
+import {
+  promptAnswer,
+  promptInput,
+  promptScopes,
+  promptSubject,
+  type McpPrompt,
+} from "../mcp-elicitation.ts";
 import { extraPermissions } from "./extra-permissions.ts";
 import type { ServerRequest } from "./protocol/ServerRequest.ts";
 import type { CommandExecutionApprovalDecision } from "./protocol/v2/CommandExecutionApprovalDecision.ts";
@@ -253,7 +259,7 @@ export const toPendingRequest = (
         id,
         toolName: `mcp__${p.serverName}__elicitation`,
         displayName: subject ?? p.serverName,
-        input: { server: p.serverName, ...(subject === undefined ? {} : { app: subject }) },
+        input: promptInput(prompt),
         ...(message === "" ? {} : { description: message }),
         suggestions: [],
         scopes,

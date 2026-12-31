@@ -6,6 +6,7 @@ import {
   type Thread,
   type ThreadId,
 } from "@gram/contracts";
+import { HOST_FILE_PART_BYTES } from "@gram/contracts/host";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -16,7 +17,7 @@ import { pathToFileURL } from "node:url";
 import { sanitizeAttachmentName } from "../attachments/attachments.ts";
 import { expandHome } from "../fs/folders.ts";
 import { imageMediaType } from "../fs/images.ts";
-import type { HostFileReads } from "../host/file-reads.ts";
+import { type HostFileReads, ownFolderReads } from "../host/file-reads.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes.ts";
 import { type SharedPlaces, sharedHere } from "../shared/copy-status.ts";
@@ -61,6 +62,48 @@ export interface SentFromMachines {
   readonly dir: string;
 }
 
+/** Why a thread that runs no commands isn't given a file to send. */
+export const SENDS_ITS_OWN_ONLY = "This thread can send files from its own folder only.";
+
+const fetchOwn = (
+  reads: Pick<HostFileReads, "part" | "partsContained">,
+  file: string,
+  root: string,
+) =>
+  Effect.gen(function* () {
+    const { part } = reads;
+    if (part === undefined || reads.partsContained !== true)
+      return yield* fail(
+        "That machine's gram-host is older than this Gram and can't keep to the thread's folder.",
+      );
+    const read = (offset: number, length: number) =>
+      part(
+        resolve(root, file.trim()),
+        [root],
+        { allowed: false, refusal: SENDS_ITS_OWN_ONLY },
+        offset,
+        length,
+      ).pipe(Effect.mapError((error) => fail(error.message)));
+    const first = yield* read(0, HOST_FILE_PART_BYTES);
+    if (first.size > MAX_ATTACHMENT_BYTES)
+      return yield* fail(`${file} is over the ${MAX_ATTACHMENT_BYTES / 2 ** 20} MB limit`);
+    const parts = [Buffer.from(first.data, "base64")];
+    let at = parts[0]!.length;
+    while (at < first.size) {
+      const next = yield* read(at, HOST_FILE_PART_BYTES);
+      const bytes = Buffer.from(next.data, "base64");
+      if (next.size !== first.size || next.mtime !== first.mtime || bytes.length === 0)
+        return yield* fail(`${file} changed while it was read`);
+      parts.push(bytes);
+      at += bytes.length;
+    }
+    return {
+      path: first.path,
+      size: first.size,
+      data: Buffer.concat(parts).toString("base64"),
+    };
+  });
+
 const sendFromMachine = (
   threadId: ThreadId,
   thread: Thread,
@@ -68,17 +111,24 @@ const sendFromMachine = (
   machines: SentFromMachines,
 ) =>
   Effect.gen(function* () {
-    const { name, reads } = yield* machines.readsFor(thread);
-    const root = effectiveCheckout(thread).path;
+    const checkout = effectiveCheckout(thread);
+    const root = checkout.path;
+    const held = thread.profile?.commands === "none";
+    const { name, reads } =
+      held && isLocalHost(checkout)
+        ? { name: "this machine", reads: undefined }
+        : yield* machines.readsFor(thread);
+    const named = <E extends { readonly message: string }>(error: E) =>
+      fail(`${error.message} (on ${name})`);
     const fetched = yield* Effect.forEach(files, (file) =>
-      reads
-        .fetch(file, root, MAX_ATTACHMENT_BYTES)
-        .pipe(Effect.mapError((error) => fail(`${error.message} (on ${name})`))),
+      held || reads === undefined
+        ? fetchOwn(reads ?? ownFolderReads, file, root).pipe(Effect.mapError(named))
+        : reads.fetch(file, root, MAX_ATTACHMENT_BYTES).pipe(Effect.mapError(named)),
     );
     const copies: Array<{ path: string; copy: string; size: number; mediaType: string }> = [];
     for (const file of fetched) {
-      const named = sanitizeAttachmentName(basename(file.path));
-      const copy = join(machines.dir, threadId, "sent", randomUUID().slice(0, 8), named);
+      const fileName = sanitizeAttachmentName(basename(file.path));
+      const copy = join(machines.dir, threadId, "sent", randomUUID().slice(0, 8), fileName);
       yield* Effect.tryPromise({
         try: async () => {
           await mkdir(join(copy, ".."), { recursive: true });
@@ -95,7 +145,9 @@ const sendFromMachine = (
  * `send_file`: puts files the agent made in front of the user, as `file` parts on its reply. Those
  * are the parts `attachment.read` serves back, so an image previews inline exactly as one the user
  * attached does. The file is referenced where it is, never copied, and may be outside the checkout:
- * a screenshot in a temp folder is the common case.
+ * a screenshot in a temp folder is the common case. A thread that runs no commands
+ * (`ThreadProfile.commands`) sends only what is in its own folder, always as a copy, so no link it
+ * makes there reaches out.
  */
 export const sendFileTool = (
   runtimes: Pick<ThreadRuntimesShape, "emitChunk">,
@@ -120,7 +172,8 @@ export const sendFileTool = (
         const thread = yield* store
           .getThread(threadId)
           .pipe(Effect.mapError(unknownThread(threadId)));
-        if (!isLocalHost(effectiveCheckout(thread))) {
+        const held = thread.profile?.commands === "none";
+        if (held || !isLocalHost(effectiveCheckout(thread))) {
           if (machines === undefined) {
             return yield* fail(
               "This thread's files are on another machine, which can't send here.",

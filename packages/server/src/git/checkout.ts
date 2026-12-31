@@ -1,4 +1,5 @@
 import {
+  isLocalHost,
   LOCAL_HOST_ID,
   CheckoutInUse,
   effectiveCheckout,
@@ -14,6 +15,7 @@ import {
   isUntrustedWorktree,
   Proc,
   samePath,
+  takeUpOriginBranch,
   worktreeCleanliness,
   Worktrees,
   type RestoredWorktree,
@@ -125,11 +127,20 @@ export const GitCheckoutLive = Layer.effect(
           }
           case "newWorktree": {
             yield* checkedOrigin(root);
+            const taken =
+              request.fromOrigin === undefined
+                ? undefined
+                : yield* provide(
+                    takeUpOriginBranch(root, request.branch, {
+                      ifThere: request.fromOrigin === "ifThere",
+                    }),
+                  ).pipe(Effect.catch((error) => provide(removalError(error, root))));
+            const base = taken ?? request.base;
             const created = yield* worktrees
               .create({
                 repoPath: root,
                 branch: request.branch,
-                ...(request.base === undefined ? {} : { base: request.base }),
+                ...(base === undefined ? {} : { base }),
                 ...(request.untrusted === true ? { untrusted: true } : {}),
                 openCheckouts,
               })
@@ -248,7 +259,17 @@ export const GitCheckoutLive = Layer.effect(
       Effect.gen(function* () {
         const checkout = thread.checkout;
         const repo = yield* repoOf(checkout, thread);
-        const prune = checkpoints.prune(repo, thread.id).pipe(Effect.ignore);
+        const repos = new Set([
+          repo,
+          ...(yield* Effect.forEach((thread.extraCheckouts ?? []).filter(isLocalHost), (extra) =>
+            repoOf(extra, thread),
+          )),
+        ]);
+        const prune = Effect.forEach(
+          repos,
+          (each) => checkpoints.prune(each, thread.id).pipe(Effect.ignore),
+          { discard: true },
+        );
         const removal = options.removeWorktree;
         if (removal === undefined || removal === false) return yield* prune;
         const force = removal === true ? false : removal.force;
@@ -282,6 +303,7 @@ export const GitCheckoutLive = Layer.effect(
     const discard = (checkout: Checkout): Effect.Effect<void> =>
       Effect.gen(function* () {
         if (checkout.kind !== "worktree" || checkout.repoRoot === undefined) return;
+        if (checkout.worktreeSetup === undefined) return;
         const open = heldCheckoutPaths(yield* store.listThreads, LOCAL_HOST_ID);
         yield* worktrees
           .remove({
@@ -302,6 +324,7 @@ export const GitCheckoutLive = Layer.effect(
     const restore = (
       thread: Thread,
       fromPr: number | undefined,
+      afresh?: boolean,
     ): Effect.Effect<RestoredWorktree, GitError | InvalidState | CheckoutInUse> =>
       Effect.gen(function* () {
         const checkout = effectiveCheckout(thread);
@@ -327,6 +350,7 @@ export const GitCheckoutLive = Layer.effect(
             worktreeDir: checkout.path,
             branch: checkout.branch,
             fromPr,
+            ...(afresh === true ? { afresh } : {}),
             ...(checkout.untrusted === true ? { untrusted: true } : {}),
             openCheckouts: others,
           })

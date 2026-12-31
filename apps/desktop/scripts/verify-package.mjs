@@ -306,10 +306,11 @@ if (fs.existsSync(asar)) {
   );
 
   // Dependencies that break when left unbundled (ESM-only, or loaded through dynamic paths).
-  const bundled = ["pino", "@modelcontextprotocol/sdk", "@ai-sdk/openai-compatible", "smol-toml"];
+  const mcp = ["node", "server"].map((name) => `@modelcontextprotocol/${name}`);
+  const bundled = ["pino", ...mcp, "@ai-sdk/openai-compatible", "smol-toml"];
   const notBundled = bundled.filter((dep) => !packagesOf("server").has(dep));
   check(
-    "server bundle includes pino, MCP SDK, AI SDK and smol-toml",
+    "server bundle includes pino, the MCP packages, AI SDK and smol-toml",
     notBundled.length === 0,
     notBundled.join(", "),
   );

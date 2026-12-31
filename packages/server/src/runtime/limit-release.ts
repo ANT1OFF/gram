@@ -18,6 +18,7 @@ import {
   type EarlyReleases,
   type ReleaseWave,
 } from "./limit-wait.ts";
+import { onBackup } from "./backup-model.ts";
 import { type Runtime, locked, type GetRuntime } from "./runtime-state.ts";
 import {
   antigravityPool,
@@ -41,6 +42,7 @@ export const admissionKey = (account: string, model: string) => JSON.stringify([
  * `makeLimitResume`, which owns the waits themselves.
  */
 export interface LimitReleaseDeps {
+  readonly finishWaitSwitch: (rt: Runtime, wait: LimitWait) => Effect.Effect<void>;
   readonly store: ThreadStoreShape;
   readonly runtimes: ReadonlyMap<ThreadId, Runtime>;
   readonly getRuntime: GetRuntime;
@@ -78,6 +80,7 @@ const holding = (thread: Thread): boolean =>
  * change of login the CLI reports, or a joined machine's login replaced.
  */
 export const makeLimitRelease = ({
+  finishWaitSwitch,
   store,
   runtimes,
   getRuntime,
@@ -179,6 +182,11 @@ export const makeLimitRelease = ({
               wait === undefined ||
               wait.kind !== "limit" ||
               wait.cancelled === true ||
+              (wait.backup !== undefined &&
+                (rt.turn !== undefined ||
+                  rt.agentRunning ||
+                  rt.status === "starting" ||
+                  onBackup(each))) ||
               wait.account !== each.limitWait?.account
             ) {
               return undefined;
@@ -190,7 +198,8 @@ export const makeLimitRelease = ({
               wait.resumeAt > now
             )
               return undefined;
-            const next = { ...wait, cleared: wait.cleared ?? now, resumeAt: at };
+            const { backup: _, ...remaining } = wait;
+            const next = { ...remaining, cleared: wait.cleared ?? now, resumeAt: at };
             if (
               reopen(each) &&
               (yield* store.getThread(each.id).pipe(Effect.orDie)).sessionSwitch === undefined
@@ -305,6 +314,34 @@ export const makeLimitRelease = ({
       }),
     );
 
+  const onceDue = (threadId: ThreadId, wait: Effect.Effect<void>, resume: Effect.Effect<void>) =>
+    Effect.gen(function* () {
+      yield* wait;
+      const held = runtimes.get(threadId)?.limitWait;
+      const now = yield* Clock.currentTimeMillis;
+      const calledEarly =
+        held?.kind === "limit" &&
+        held.backup === undefined &&
+        held.cleared === undefined &&
+        (held.resetsAt ?? now) > now;
+      if (!calledEarly) return yield* resume;
+      yield* Effect.logInfo("the scheduler called before a limit's reset; trying the turn").pipe(
+        Effect.annotateLogs({ threadId }),
+      );
+      yield* FiberMap.run(
+        releasing,
+        JSON.stringify(["called", threadId]),
+        tryLimitWait(threadId).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("early try after a scheduler's call failed").pipe(
+              Effect.annotateLogs({ threadId, cause: Cause.pretty(cause) }),
+              Effect.andThen(armResume(threadId, held.resumeAt, now)),
+            ),
+          ),
+        ),
+      );
+    });
+
   const startRelease = (account: string, byTurn?: string) =>
     FiberMap.run(releasing, account, releaseEarly(account, byTurn), {
       onlyIfMissing: byTurn === undefined,
@@ -367,6 +404,13 @@ export const makeLimitRelease = ({
 
   const turnWentThrough = (rt: Runtime): Effect.Effect<void> =>
     Effect.gen(function* () {
+      const pending = rt.limitWait;
+      if (
+        pending?.backup &&
+        !pending.cancelled &&
+        (rt.agentRunning || (rt.turn && rt.turn.id !== pending.turnId))
+      )
+        yield* finishWaitSwitch(rt, pending);
       retrying.delete(rt.threadId);
       evidenceTried.delete(rt.threadId);
       const current = rt.turn?.model.agent === "antigravity" ? rt.turn.model : undefined;
@@ -456,6 +500,7 @@ export const makeLimitRelease = ({
     startRelease,
     credentialsChanged,
     tryLimitWait,
+    onceDue,
     turnWentThrough,
     watchReadings,
   };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudeFailure, codexFailure } from "./failure.ts";
+import { claudeFailure, codexFailure, httpFailure } from "./failure.ts";
 
 // What Claude Code 2.1 and Codex 0.169 print for an HTTP 402 from the model API, as they printed
 // it against a stub answering one: the host's words, wrapped. A 402 is a spend cap the host
@@ -40,4 +40,33 @@ describe("a spend cap's refusal, as the agents report it", () => {
       kind: "auth",
     });
   });
+});
+
+it("takes a model the organisation does not allow for an unavailable model, not a refused sign-in", () => {
+  expect(httpFailure(403, "Your organisation does not allow the model x-1.")).toMatchObject({
+    kind: "modelUnavailable",
+    retryable: false,
+  });
+});
+
+it("never reads a policy or spend refusal of Codex's as a busy provider, whatever its words say", () => {
+  for (const [code, kind] of [
+    ["cyberPolicy", "unknown"],
+    ["bioPolicy", "unknown"],
+    ["misalignmentPolicyViolation", "unknown"],
+    ["tooManyDenials", "unknown"],
+    ["apiKeySpendLimitExceeded", "costGuard"],
+    ["projectSpendLimitExceeded", "costGuard"],
+    ["organizationSpendLimitExceeded", "costGuard"],
+  ] as const) {
+    for (const message of ["unexpected status 429", "unexpected status 503", "It timed out."]) {
+      for (const gateway of [true, false]) {
+        const said = codexFailure(
+          { message, codexErrorInfo: code, additionalDetails: null },
+          gateway,
+        );
+        expect(said, `${code}: ${message}`).toEqual({ kind, retryable: false, code });
+      }
+    }
+  }
 });

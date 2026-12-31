@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Actor } from "../http/fronted-identity.ts";
 import { mayReachThread, ownersOf, RoutedFor } from "../host/ownership.ts";
+import { mayActOnThread, NOT_YOUR_WORKSPACE } from "../host/workspace-owner.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { actorEventsOf } from "../rpc/actor-guard.ts";
@@ -105,6 +106,10 @@ export const ThreadImportsInboundLive = Layer.effectDiscard(
           return refusal(400, "`threadId`, `exportedAt` and `to` say which export went where");
         const { threadId } = decoded.value;
         if (!(yield* reaches(person.id, threadId))) return refusal(404, "there is no such thread");
+        const may = yield* mayActOnThread(store, threadId).pipe(
+          Effect.provideService(RoutedFor, { person: person.id }),
+        );
+        if (!may) return refusal(409, NOT_YOUR_WORKSPACE);
         if (decoded.value.exportedAt > Date.now())
           return refusal(400, "`exportedAt` is when the thread was exported, not later");
         return yield* asPerson(

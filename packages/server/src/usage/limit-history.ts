@@ -20,16 +20,13 @@ import {
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { SqlClient, SqlError } from "../platform/unstable.ts";
 import { DAY_MS as DAY } from "../zone-time.ts";
 
 /** How often, at most, a write also prunes what has aged past `LIMIT_HISTORY_RETENTION_MS`. */
 export const LIMIT_HISTORY_PRUNE_EVERY_MS = 60 * 60_000;
 
-const run = <A>(effect: Effect.Effect<A, SqlError>) =>
-  effect.pipe(Effect.catch((error) => Effect.die(error)));
-
-interface WindowRow {
+/** One quarter hour of a limit window, as stored. */
+export interface WindowRow {
   readonly agent: string;
   readonly limit_window: string;
   readonly bucket: number;
@@ -47,7 +44,8 @@ interface WindowState {
   readonly peak: number;
   readonly resetsAt?: number;
 }
-interface CreditRow {
+/** One quarter hour of an account's credit balance, as stored. */
+export interface CreditRow {
   readonly agent: string;
   readonly bucket: number;
   readonly balance: number;
@@ -60,6 +58,31 @@ interface CreditState {
   readonly balance: number;
   readonly spent: number;
   readonly added: number;
+}
+
+/** What the limit history reads and writes in the store. */
+export interface LimitHistoryRows {
+  /** The latest row of a window at or before `bucket`. */
+  readonly latestWindow: (
+    agent: string,
+    window: string,
+    bucket: number,
+  ) => Effect.Effect<WindowRow | undefined>;
+  readonly latestCredit: (agent: string, bucket: number) => Effect.Effect<CreditRow | undefined>;
+  /** Stores a window's quarter hour, keeping the highest `peak` it was given. */
+  readonly putWindow: (row: WindowRow) => Effect.Effect<void>;
+  readonly putCredit: (row: CreditRow) => Effect.Effect<void>;
+  /** Drops the rows before `oldest` and after `newest`. */
+  readonly prune: (oldest: number, newest: number) => Effect.Effect<void>;
+  /** The rows from `from` to `to`, each series oldest first, and the oldest quarter hour kept. */
+  readonly between: (
+    from: number,
+    to: number,
+  ) => Effect.Effect<{
+    readonly windows: ReadonlyArray<WindowRow>;
+    readonly credits: ReadonlyArray<CreditRow>;
+    readonly since: number | undefined;
+  }>;
 }
 
 export interface LimitHistoryStore {
@@ -84,7 +107,7 @@ export interface LimitHistoryStore {
  * It holds the shares, resets and balances the meter already shows, nothing else: of a window with
  * several quotas, only the one that stops the account (`limitStopsAccount`), Copilot's `chat`.
  */
-export function makeLimitHistory(sql: SqlClient.SqlClient) {
+export function makeLimitHistory(rows: LimitHistoryRows) {
   const lastWindow = new Map<string, WindowState>();
   const recovered = new Set<string>();
   const lastCredit = new Map<string, CreditState>();
@@ -94,14 +117,7 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
   const prune: LimitHistoryStore["prune"] = (now) =>
     Effect.gen(function* () {
       prunedAt = now;
-      const oldest = now - LIMIT_HISTORY_RETENTION_MS;
-      const newest = now + DAY;
-      yield* run(
-        sql`DELETE FROM usage_limit_history WHERE bucket < ${oldest} OR bucket > ${newest}`,
-      );
-      yield* run(
-        sql`DELETE FROM usage_credit_history WHERE bucket < ${oldest} OR bucket > ${newest}`,
-      );
+      yield* rows.prune(now - LIMIT_HISTORY_RETENTION_MS, now + DAY);
     });
 
   const latest = (agent: string, window: string, bucket: number) =>
@@ -110,12 +126,7 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
       const known = lastWindow.get(key);
       if (known !== undefined || recovered.has(key)) return known;
       recovered.add(key);
-      const [row] = yield* run(
-        sql<WindowRow>`SELECT agent, limit_window, bucket, window_id, utilization, peak, resets_at
-          FROM usage_limit_history
-          WHERE agent = ${agent} AND limit_window = ${window} AND bucket <= ${bucket}
-          ORDER BY bucket DESC, window_id DESC LIMIT 1`,
-      );
+      const row = yield* rows.latestWindow(agent, window, bucket);
       if (row === undefined) return undefined;
       const state: WindowState = {
         at: row.bucket,
@@ -134,10 +145,7 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
       const known = lastCredit.get(agent);
       if (known !== undefined || recoveredCredit.has(agent)) return known;
       recoveredCredit.add(agent);
-      const [row] = yield* run(
-        sql<CreditRow>`SELECT agent, bucket, balance, spent, added FROM usage_credit_history
-          WHERE agent = ${agent} AND bucket <= ${bucket} ORDER BY bucket DESC LIMIT 1`,
-      );
+      const row = yield* rows.latestCredit(agent, bucket);
       if (row === undefined) return undefined;
       const state: CreditState = {
         bucket: row.bucket,
@@ -190,14 +198,15 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
         before.peak !== peak ||
         before.resetsAt !== next.resetsAt
       ) {
-        yield* run(sql`INSERT INTO usage_limit_history
-            (agent, limit_window, bucket, window_id, utilization, peak, resets_at)
-          VALUES (${record.agent}, ${record.window}, ${bucket}, ${windowId}, ${utilization},
-            ${peak}, ${record.resetsAt ?? null})
-          ON CONFLICT(agent, limit_window, bucket, window_id) DO UPDATE SET
-            utilization = excluded.utilization,
-            peak = MAX(usage_limit_history.peak, excluded.peak),
-            resets_at = excluded.resets_at`);
+        yield* rows.putWindow({
+          agent: record.agent,
+          limit_window: record.window,
+          bucket,
+          window_id: windowId,
+          utilization,
+          peak,
+          resets_at: record.resetsAt ?? null,
+        });
       }
       const balance = creditBalanceNumber(record.creditsBalance);
       if (balance === undefined) return;
@@ -212,10 +221,7 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
         added: carried.added + Math.max(0, change),
       };
       lastCredit.set(record.agent, kept);
-      yield* run(sql`INSERT INTO usage_credit_history (agent, bucket, balance, spent, added)
-        VALUES (${record.agent}, ${bucket}, ${balance}, ${kept.spent}, ${kept.added})
-        ON CONFLICT(agent, bucket) DO UPDATE SET
-          balance = excluded.balance, spent = excluded.spent, added = excluded.added`);
+      yield* rows.putCredit({ agent: record.agent, ...kept });
     });
 
   const read: LimitHistoryStore["read"] = (days, now) =>
@@ -223,23 +229,10 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
       const step = limitHistoryStep(days);
       const to = now;
       const from = limitHistoryBucket(now - days * DAY, step);
-      const windowRows = yield* run(
-        sql<WindowRow>`SELECT agent, limit_window, bucket, window_id, utilization, peak, resets_at
-          FROM usage_limit_history WHERE bucket >= ${from} AND bucket <= ${to}
-          ORDER BY agent, limit_window, bucket, window_id`,
-      );
-      const creditRows = yield* run(
-        sql<CreditRow>`SELECT agent, bucket, balance, spent, added FROM usage_credit_history
-          WHERE bucket >= ${from} AND bucket <= ${to} ORDER BY agent, bucket`,
-      );
-      const oldest = yield* run(
-        sql<{ since: number | null }>`SELECT MIN(since) AS since FROM (
-          SELECT MIN(bucket) AS since FROM usage_limit_history
-          UNION ALL SELECT MIN(bucket) AS since FROM usage_credit_history)`,
-      );
+      const kept = yield* rows.between(from, to);
       type Series = { agent: AgentKind; window: string; points: LimitHistoryPoint[] };
       const byWindow = new Map<string, Series>();
-      for (const row of windowRows) {
+      for (const row of kept.windows) {
         if (!isAgent(row.agent)) continue;
         const key = `${row.agent}/${row.limit_window}`;
         const series: Series = byWindow.get(key) ?? {
@@ -257,7 +250,7 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
         byWindow.set(key, series);
       }
       const byAgent = new Map<AgentKind, CreditHistoryPoint[]>();
-      for (const row of creditRows) {
+      for (const row of kept.credits) {
         if (!isAgent(row.agent)) continue;
         const points = byAgent.get(row.agent) ?? [];
         points.push({ at: row.bucket, balance: row.balance, spent: row.spent, added: row.added });
@@ -274,12 +267,11 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
         agent,
         points: step === LIMIT_HISTORY_BUCKET_MS ? points : coarsenCreditPoints(points, step),
       }));
-      const since = oldest[0]?.since ?? null;
       return {
         from,
         to,
         step,
-        ...(since === null ? {} : { since }),
+        ...(kept.since === undefined ? {} : { since: kept.since }),
         windows,
         credits,
       } satisfies UsageLimitHistory;

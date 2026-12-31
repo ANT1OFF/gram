@@ -274,11 +274,9 @@ export const exportedFiles = (exports) =>
 /** The native modules a host bundle leaves to `require`: they load their own binaries. */
 export const NATIVE = ["@parcel/watcher", "node-pty"];
 
-const COPILOT = "@microsoft/copilot-sdk";
-
 /**
  * The server as a folder that runs on its own (`build-server.mjs`): its bundles by file name, and
- * the packages beside them. `.mjs` is what reads `import.meta`; the server finds the others by
+ * the native modules beside them. `.mjs` is what reads `import.meta`; the server finds the others by
  * their names, as in the desktop app.
  */
 export const standaloneServer = {
@@ -297,10 +295,6 @@ export const standaloneServer = {
       format: "esm",
     },
   ],
-  /** Copilot's runtime is a program in its SDK's platform package, found through the SDK's. */
-  beside: (platform, arch) => [COPILOT, `${COPILOT}-${platform}-${arch}`],
-  /** Bundled already, and only looked up by name: copied without what they depend on. */
-  alone: new Set([COPILOT]),
 };
 
 /**
@@ -308,7 +302,7 @@ export const standaloneServer = {
  * optional dependency that isn't installed is another system's and left out; anything else missing
  * throws, as do two versions of one package, which a flat `node_modules` can't hold.
  */
-export const installedClosure = ({ names, alone = new Set(), from, folderOf, manifestIn }) => {
+export const installedClosure = ({ names, from, folderOf, manifestIn }) => {
   const found = new Map();
   const add = (name, parents, optional) => {
     const folder = parents.map((parent) => folderOf(name, parent)).find(Boolean);
@@ -320,7 +314,6 @@ export const installedClosure = ({ names, alone = new Set(), from, folderOf, man
     if (before === folder) return;
     if (before !== undefined) throw new Error(`${name} is installed twice: ${before}, ${folder}`);
     found.set(name, folder);
-    if (alone.has(name)) return;
     const { dependencies = {}, optionalDependencies = {} } = manifestIn(folder);
     for (const each of Object.keys({ ...dependencies, ...optionalDependencies }))
       add(each, [folder], each in optionalDependencies);

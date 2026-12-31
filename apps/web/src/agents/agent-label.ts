@@ -1,4 +1,4 @@
-import { AgentKind } from "@gram/contracts";
+import type { AgentKind } from "@gram/contracts";
 
 /**
  * How each agent is named, everywhere one is: pane headers, sidebar rows, pickers, ⌘K, resume,
@@ -14,11 +14,16 @@ export const AGENT_LABEL: Readonly<Record<AgentKind, string>> = {
   copilot: "GitHub Copilot",
 };
 
-/** The agents a person is offered (the pickers, a thread's move menu, the harness notes): every kind this build knows. */
-export const OFFERED_AGENTS: readonly AgentKind[] = AgentKind.literals;
-
 /** Whether `agent` is a kind this build knows. */
 export const isAgentKind = (agent: string): agent is AgentKind => Object.hasOwn(AGENT_LABEL, agent);
+
+/**
+ * The agents a person is offered (the pickers, a thread's move menu, the harness notes): every kind
+ * this build runs, so not GitHub Copilot, which only past threads name.
+ */
+export const OFFERED_AGENTS: readonly AgentKind[] = Object.keys(AGENT_LABEL)
+  .filter(isAgentKind)
+  .filter((agent) => agent !== "copilot");
 
 /** An agent's name; a kind this build doesn't know shows as itself. */
 export const agentLabel = (agent: string): string =>

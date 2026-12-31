@@ -6,7 +6,9 @@ import {
   NOT_YOUR_MACHINE,
 } from "../../host/ownership.ts";
 import { OnDemand } from "../../embedding/on-demand.ts";
-import { workspaceHost } from "../../embedding/workspace-machines.ts";
+import * as FiberSet from "effect/FiberSet";
+import { followMachinesBack, makeWorkspaceFolders } from "./workspace-folders.ts";
+import { workspaceHost, type WorkspaceToStart } from "../../embedding/workspace-machines.ts";
 import {
   availableWorkspaceName,
   autonomyOf,
@@ -18,14 +20,12 @@ import {
   type Autonomy,
   type HostId,
   type ModelRef,
-  type Project,
   type ProjectId,
   type Thread,
   type ThreadId,
   type WorkspaceState,
   withWorkspaceEnvironment,
 } from "@gram/contracts";
-import { samePath } from "@gram/git";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import { ChangeHolds } from "../../persistence/words-sources.ts";
@@ -39,7 +39,6 @@ import { sameTaskModel } from "../task-selection.ts";
 import { outboxForNewOrchestrator, withNotes } from "../outbox.ts";
 import { OUTBOX_UNREADABLE_DETAIL, DIGEST_KEY, underKeysOf, type OrchestrationKit } from "./kit.ts";
 import type { Charter } from "./charter.ts";
-import { makeKeyedLock } from "../../git/keyed-lock.ts";
 import { admitWorkspaceReader, projectWorkspaceOf } from "./reader-workspaces.ts";
 import { readableWorkspacesOnly } from "../../embedding/readable-by.ts";
 import type { OrchestrationShape } from "./shape.ts";
@@ -58,6 +57,8 @@ export interface WorkspacesDeps {
   readonly startupKeys: TaskStartup["startupKeys"];
   readonly endRecovery: Pauses["endRecovery"];
   readonly deliveryFor: Digests["deliveryFor"];
+  /** Runs what a save needn't wait for, such as a clone on a machine. */
+  readonly inBackground: (work: Effect.Effect<void>) => Effect.Effect<void>;
   readonly checkCharter: Charter["checkCharter"];
   readonly afterCharter: Charter["afterCharter"];
 }
@@ -78,13 +79,11 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
     workspacesChanged,
     findThread,
     runtimes,
-    reload,
     removalLock,
     wakeTimers,
     handoffTimers,
     workspaceLock,
     creator,
-    checkouts,
     orchestrators,
     openedInAuto,
     releaseSetAside,
@@ -98,35 +97,7 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
   } = kit;
   const { forgetReasons, openModel, endRecovery, deliveryFor, checkCharter, afterCharter } = deps;
 
-  const membershipLock = makeKeyedLock<WorkspaceId>();
-
-  const followMembership = (workspaceId: WorkspaceId, before: ReadonlyArray<ProjectId>) =>
-    membershipLock.withLock(
-      workspaceId,
-      Effect.gen(function* () {
-        const state = yield* store
-          .getWorkspace(workspaceId)
-          .pipe(Effect.orElseSucceed(() => undefined));
-        const holder = state?.workspace.orchestratorThreadId;
-        if (state === undefined || holder === undefined) return;
-        yield* syncFolders(holder, before, state);
-      }),
-    );
-
-  const foldersFor = (hostId: HostId | undefined, projects: ReadonlyArray<Project>) =>
-    hostId === undefined
-      ? Effect.succeed(projects.map((project) => project.root))
-      : Effect.forEach(projects, (project) =>
-          checkouts.prepare({ kind: "current", hostId }, [], project.root).pipe(
-            Effect.map((clone) => [clone.path]),
-            Effect.catch((error) =>
-              Effect.logWarning("an orchestrator's machine couldn't clone a project").pipe(
-                Effect.annotateLogs({ project: project.name, reason: error.message }),
-                Effect.as<Array<string>>([]),
-              ),
-            ),
-          ),
-        ).pipe(Effect.map((folders) => folders.flat()));
+  const { followMembership, followOnMachine, foldersFor } = makeWorkspaceFolders(kit);
 
   const admitHolder = (workspaceId: WorkspaceId | undefined) =>
     Effect.gen(function* () {
@@ -144,42 +115,6 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
   const visibleWorkspaces = Effect.flatMap(store.listWorkspaces, (all) =>
     readableWorkspacesOnly(all, (state) => state.workspace),
   );
-
-  const syncFolders = (holder: ThreadId, before: ReadonlyArray<ProjectId>, state: WorkspaceState) =>
-    Effect.gen(function* () {
-      const { projectIds, homeProjectId } = state.workspace;
-      const all = yield* store.listProjects;
-      const hostId = (yield* findThread(holder))?.checkout.hostId;
-      if (hostId !== undefined) {
-        const folders = yield* foldersFor(
-          hostId,
-          all.filter((project) => projectIds.includes(project.id) && project.id !== homeProjectId),
-        );
-        yield* runtimes
-          .updateThread(holder, (thread) => ({ ...thread, additionalDirectories: folders }))
-          .pipe(Effect.ignore);
-        yield* reload(holder);
-        return;
-      }
-      const left = all
-        .filter((project) => before.includes(project.id) && !projectIds.includes(project.id))
-        .map((project) => project.root);
-      if (left.length > 0) {
-        yield* runtimes
-          .updateThread(holder, (thread) => ({
-            ...thread,
-            additionalDirectories: (thread.additionalDirectories ?? []).filter(
-              (folder) => !left.some((root) => samePath(root, folder)),
-            ),
-          }))
-          .pipe(Effect.ignore);
-      }
-      const roots = all
-        .filter((project) => projectIds.includes(project.id) && project.id !== homeProjectId)
-        .map((project) => project.root);
-      yield* runtimes.addDirectories(holder, roots).pipe(Effect.ignore);
-      yield* reload(holder);
-    });
 
   const saveWorkspaceWithName = (
     input: Parameters<OrchestrationShape["saveWorkspace"]>[0],
@@ -243,6 +178,16 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
             }
             const before = yield* store.getWorkspace(input.id);
             const holder = before.workspace.orchestratorThreadId;
+            const { expected } = input;
+            if (
+              expected !== undefined &&
+              (expected.name !== before.workspace.name ||
+                !sameValue(expected.projectIds, before.workspace.projectIds))
+            ) {
+              return yield* new InvalidState({
+                message: "The workspace changed meanwhile. Look at it again and try once more.",
+              });
+            }
             const homeMoves = before.workspace.homeProjectId !== input.homeProjectId;
             if (homeMoves && holder !== undefined && (yield* findThread(holder)) !== undefined) {
               return yield* new InvalidState({
@@ -251,16 +196,25 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
                 threadId: holder,
               });
             }
+            const moved =
+              holder !== undefined &&
+              (homeMoves ||
+                !sameValue(before.workspace.projectIds.toSorted(), projectIds.toSorted()));
+            const placed = moved && (yield* findThread(holder))?.checkout.hostId !== undefined;
             const state = yield* store.updateWorkspace(input.id, (current) => ({
               ...current,
+              ...(placed
+                ? { foldersBehind: current.foldersBehind ?? current.workspace.projectIds }
+                : {}),
               workspace: withWorkspaceEnvironment(
                 { ...current.workspace, name, projectIds, homeProjectId: input.homeProjectId },
                 input.environment,
               ),
             }));
             yield* workspacesChanged;
-            if (holder !== undefined) {
-              yield* followMembership(input.id, before.workspace.projectIds);
+            if (moved) {
+              const follow = followMembership(input.id, before.workspace.projectIds);
+              yield* placed ? deps.inBackground(follow) : follow;
             }
             return state;
           }),
@@ -667,6 +621,7 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
       .pipe(Effect.tap(() => workspacesChanged));
 
   return {
+    followOnMachine,
     saveWorkspace,
     commitWorkspace,
     whileWorkspaceStays,
@@ -680,18 +635,37 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
 
 /**
  * `makeWorkspaces` with each workspace's own machine from the embedder's host provider, where one
- * is set: absent, no workspace has a machine of its own.
+ * is set: absent, no workspace has a machine of its own. A machine that comes back is given the
+ * repositories its orchestrators gained while it was away.
  */
 export const makeWorkspacesHere = (
   kit: OrchestrationKit,
-  deps: Omit<WorkspacesDeps, "workspaceHost">,
+  deps: Omit<WorkspacesDeps, "workspaceHost" | "inBackground">,
 ) =>
-  Effect.map(Effect.serviceOption(OnDemand), (found) =>
-    makeWorkspaces(kit, {
+  Effect.gen(function* () {
+    const found = yield* Effect.serviceOption(OnDemand);
+    const following = yield* FiberSet.make();
+    const { followOnMachine, ...workspaces } = makeWorkspaces(kit, {
       ...deps,
+      inBackground: (work) => Effect.asVoid(FiberSet.run(following, work)),
       workspaceHost: (workspace) =>
         Effect.flatMap(callerPerson, (person) =>
           workspaceHost(Option.isSome(found), kit.joinedMachines, person, workspace),
         ),
-    }),
-  );
+    });
+    yield* followMachinesBack(kit, following, followOnMachine);
+    return {
+      ...workspaces,
+      /** Refused unless a workspace about to be made with an environment has its machine online. */
+      machineReady: (workspace: WorkspaceToStart): Effect.Effect<void, InvalidState> =>
+        Option.isNone(found)
+          ? Effect.fail(
+              new InvalidState({ message: "Workspaces have no machines of their own here." }),
+            )
+          : Effect.asVoid(
+              Effect.flatMap(callerPerson, (person) =>
+                workspaceHost(true, kit.joinedMachines, person, workspace),
+              ),
+            ),
+    };
+  });

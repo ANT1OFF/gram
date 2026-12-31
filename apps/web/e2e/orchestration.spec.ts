@@ -296,9 +296,9 @@ test("the palette starts a workspace through New workspace", async ({ page }) =>
   // unasked first.
   await expect(page).toHaveURL(/\/new-workspace\?repo=/);
   const form = page.getByRole("form", { name: "New workspace" });
-  const autonomy = form.getByRole("radiogroup", { name: "Autonomy" });
-  await expect(autonomy.getByRole("radio", { name: "Full" })).toBeChecked();
-  await autonomy.getByRole("radio", { name: "Publish" }).click();
+  const autonomy = form.getByRole("radiogroup", { name: "Pushes and merges" });
+  await expect(autonomy.getByRole("radio", { name: "Allow" })).toBeChecked();
+  await autonomy.getByRole("radio", { name: "Ask before merging" }).click();
   await form.getByTestId("new-workspace-task").fill("Look around the repo");
   await form.getByTestId("new-workspace-start").click();
   await expect(page.getByTestId("pane-role")).toHaveText("Orchestrator");
@@ -353,7 +353,7 @@ test("Settings → Workspaces keeps workspaces, charters and pauses", async ({ p
   // The list is a line per workspace; its settings are a page of their own.
   const row = section.getByRole("listitem", { name: "Workspace platform" });
   await expect(row.getByTestId("workspace-projects")).toHaveText("web, api");
-  await expect(row.getByTestId("workspace-autonomy")).toHaveText("Full");
+  await expect(row.getByTestId("workspace-autonomy")).toHaveText("Allow");
   await row.getByTestId("workspace-link").click();
   await expect(page).toHaveURL(/\/settings\/workspaces\/[^/]+$/);
   await expect(
@@ -415,15 +415,15 @@ test("Settings → Workspaces keeps workspaces, charters and pauses", async ({ p
       const [state] = (await window.gramMock?.listWorkspaces()) ?? [];
       return state?.charter.autonomy;
     });
-  await expect(autonomy.getByRole("radio", { name: "Full" })).toBeChecked();
-  await expect(autonomy.getByRole("radio", { name: "Full" })).toContainText(
+  await expect(autonomy.getByRole("radio", { name: "Allow" })).toBeChecked();
+  await expect(autonomy.getByRole("radio", { name: "Allow" })).toContainText(
     "Pushes, opens and merges pull requests without asking.",
   );
   // Nothing asks at Full, so there is no gate to qualify.
   await expect(autonomy.getByTestId("orchestration-gate-warning")).toHaveCount(0);
   // Stepping down needs no confirming, saves at once, and offers Undo.
-  await autonomy.getByRole("radio", { name: "Publish" }).click();
-  await expect(autonomy.getByRole("radio", { name: "Publish" })).toContainText(
+  await autonomy.getByRole("radio", { name: "Ask before merging" }).click();
+  await expect(autonomy.getByRole("radio", { name: "Ask before merging" })).toContainText(
     "Pushes branches and opens pull requests. Asks before merging or releasing.",
   );
   await expect.poll(storedAutonomy).toBe("publish");
@@ -433,36 +433,38 @@ test("Settings → Workspaces keeps workspaces, charters and pauses", async ({ p
   );
   const tip = page.locator('[data-slot="tooltip-content"]');
   await expect(tip).toHaveCount(0);
-  await page.locator('[data-help-for="Autonomy"]').hover();
+  await page.locator('[data-help-for="Pushes and merges"]').hover();
   await expect(tip).toContainText("everything else runs under your own permission rules");
   await page.mouse.move(0, 0);
   // A toast on its way out stays in the list a moment, so each is found by what it says.
   const undo = (text: string) => page.getByTestId("undo-toast").filter({ hasText: text });
-  await undo("Autonomy set to Publish").getByRole("button", { name: "Undo" }).click();
+  await undo("Pushes and merges set to Ask before merging")
+    .getByRole("button", { name: "Undo" })
+    .click();
   await expect.poll(storedAutonomy).toBe("full");
-  await expect(autonomy.getByRole("radio", { name: "Full" })).toBeChecked();
-  await autonomy.getByRole("radio", { name: "Supervised" }).click();
-  await expect(autonomy.getByRole("radio", { name: "Supervised" })).toContainText(
+  await expect(autonomy.getByRole("radio", { name: "Allow" })).toBeChecked();
+  await autonomy.getByRole("radio", { name: "Ask first" }).click();
+  await expect(autonomy.getByRole("radio", { name: "Ask first" })).toContainText(
     "Asks before anything leaves your machine: a push, a pull request, a merge.",
   );
   await expect.poll(storedAutonomy).toBe("supervised");
 
   // Full is confirmed in place first, and backing out changes nothing.
-  await autonomy.getByRole("radio", { name: "Full" }).click();
+  await autonomy.getByRole("radio", { name: "Allow" }).click();
   const confirm = autonomy.getByTestId("autonomy-confirm");
   await expect(confirm).toContainText("Pushes, opens and merges pull requests without asking.");
-  await confirm.getByRole("button", { name: "Keep Supervised" }).click();
+  await confirm.getByRole("button", { name: "Keep Ask first" }).click();
   await expect(confirm).toHaveCount(0);
-  await expect(autonomy.getByRole("radio", { name: "Supervised" })).toBeChecked();
+  await expect(autonomy.getByRole("radio", { name: "Ask first" })).toBeChecked();
   expect(await storedAutonomy()).toBe("supervised");
-  await autonomy.getByRole("radio", { name: "Full" }).click();
-  await confirm.getByRole("button", { name: "Turn on Full" }).click();
-  await expect(autonomy.getByRole("radio", { name: "Full" })).toBeChecked();
+  await autonomy.getByRole("radio", { name: "Allow" }).click();
+  await confirm.getByRole("button", { name: "Allow them" }).click();
+  await expect(autonomy.getByRole("radio", { name: "Allow" })).toBeChecked();
   await expect(workspace.getByTestId("workspace-autonomy")).toHaveAttribute(
     "data-autonomy",
     "full",
   );
-  await expect(autonomy.getByRole("radio", { name: "Full" })).toContainText(
+  await expect(autonomy.getByRole("radio", { name: "Allow" })).toContainText(
     "Pushes, opens and merges pull requests without asking.",
   );
   // Nothing asks at Full, so there is no gate left to qualify.
@@ -592,7 +594,7 @@ test("a new workspace is one sheet, and what it should work on is briefed into a
   await sheet
     .getByLabel("What should it work on?")
     .fill("Add mail triggers: an endpoint and a form");
-  await sheet.getByTestId("autonomy").getByRole("radio", { name: "Publish" }).check();
+  await sheet.getByTestId("autonomy").getByRole("radio", { name: "Ask before merging" }).check();
   // The survey is the person's own choice: a task alone leaves it off.
   const survey = sheet.getByLabel(/Read the repositories first/);
   await expect(survey).not.toBeChecked();
@@ -1300,8 +1302,8 @@ test("a charter lists worker models, and says which can't run here and where to 
       },
     ]);
   // Whether an entry can run doesn't hang on the level; the harness note stays too.
-  await workspace.getByRole("radio", { name: "Full" }).click();
-  await workspace.getByRole("button", { name: "Turn on Full" }).click();
+  await workspace.getByRole("radio", { name: "Allow", exact: true }).click();
+  await workspace.getByRole("button", { name: "Allow them" }).click();
   await expect(models.getByTestId("worker-model-warning")).toHaveCount(1);
   await expect(workspace.getByTestId("harness-notes")).toBeVisible();
 
@@ -1323,12 +1325,12 @@ test("a charter lists worker models, and says which can't run here and where to 
       );
     };
   });
-  await workspace.getByRole("radio", { name: "Publish" }).click();
+  await workspace.getByRole("radio", { name: "Ask before merging" }).click();
   await expect(workspace.getByTestId("autonomy-error")).toHaveText(
     "“Page the registry list” cannot prepare Gram's native Codex approval home. Check codex login and the Gram data directory, then start a fresh gated session before lowering the level.",
   );
   await expect(workspace.getByTestId("autonomy")).toHaveAttribute("data-value", "full");
-  await expect(workspace.getByRole("radio", { name: "Full" })).toBeChecked();
+  await expect(workspace.getByRole("radio", { name: "Allow", exact: true })).toBeChecked();
 
   await models.getByRole("button", { name: "Remove Codex gpt-5-codex" }).click();
   await expect(workspace.getByTestId("autonomy-error")).toHaveCount(0);
@@ -1337,7 +1339,7 @@ test("a charter lists worker models, and says which can't run here and where to 
 
   // The same Worker mode control as the wizard's; "Follow the default" only while it is that.
   const mode = workspace.getByTestId("worker-mode");
-  await mode.getByRole("radio", { name: /^Accept edits/ }).check();
+  await mode.getByRole("radio", { name: /^Allow edits/ }).check();
   await expect(mode).toHaveAttribute("data-value", "acceptEdits");
   const charter = await page.evaluate(async (id) => {
     const all = await window.gramMock!.listWorkspaces();

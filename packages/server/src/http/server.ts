@@ -1,3 +1,4 @@
+import { spawningOn } from "../orchestration/worker-packing.ts";
 import { WithdrawalRefreshLive } from "../orchestration/service/withdrawals.ts";
 import { join } from "node:path";
 import { NOBODY, ReadingAs, SERVER } from "../embedding/readable-by.ts";
@@ -39,7 +40,7 @@ import { WorkspaceAppToolsLive } from "../settings/workspace-tools.ts";
 import { PrAppToolsLive } from "../app-tools/pr-tools.ts";
 import { ReadAppToolsLive } from "../app-tools/read-tools.ts";
 import { PlaybookAppToolsLive } from "../playbooks/tools.ts";
-import { WrapUpAppToolsLive } from "../app-tools/wrap-up-tool.ts";
+import { OwnWorkAppToolsLive } from "../app-tools/own-work-tools.ts";
 import { DocAppToolsLive } from "../app-tools/doc-tools.ts";
 import { PageAppToolsLive } from "../app-tools/page-tools.ts";
 import { Docs } from "../docs/docs.ts";
@@ -47,14 +48,14 @@ import { ReviewRequestAppToolsLive } from "../app-tools/review-request-tools.ts"
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ReviewAppToolsLive } from "../babysit/review-tools.ts";
 import { BrowserFamilyAppToolsLive } from "../browser/app-tools.ts";
-import { ComputerAppToolsLive } from "../computer/app-tools.ts";
-import { VerifyAppToolsLive, VerifyStatusLive } from "../verify/verify-tools.ts";
+import { VerifyStatusLive } from "../verify/verify-tools.ts";
 import { PrCommentWakesLive } from "../babysit/pr-comments.ts";
 import { PrCommentReads } from "../git/pr-comments.ts";
 import { BabysitLive } from "../babysit/service.ts";
 import { MergeDefaultLive } from "../git/merge-default.ts";
 import { HiddenPrsLive } from "../git/hidden-prs.ts";
 import { WorktreeSweepLive } from "../git/worktree-gc.ts";
+import { oldOutputsLive } from "../outputs/old-outputs.ts";
 import { ThreadArchive, ThreadArchiverLive } from "../orchestration/archive.ts";
 import { DreamFiles } from "../orchestration/dream-files.ts";
 import { DreamsLive } from "../orchestration/dreams.ts";
@@ -63,6 +64,7 @@ import { questionAnswerer } from "../orchestration/dream-handler.ts";
 import { Orchestration, OrchestrationLive } from "../orchestration/service.ts";
 import { WorkerMachineReleaseLive } from "../embedding/worker-machine-release.ts";
 import { IdleMeasureLive } from "../embedding/idle-measure-live.ts";
+import { LiveTextLive } from "../embedding/live-text.ts";
 import { WorkerMachineSourcesLive } from "../embedding/worker-machine-sources.ts";
 import { RoutineEventSourcesLive } from "../routines/events.ts";
 import { RoutinesLive } from "../routines/routines.ts";
@@ -80,6 +82,7 @@ import { OnDemand, ON_DEMAND_PATHS, onDemandRequest } from "../embedding/on-dema
 import { ThreadInboundLive } from "../embedding/thread-inbound.ts";
 import { ThreadImportsInboundLive } from "../embedding/thread-imports.ts";
 import { ObjectStoreLive } from "../embedding/object-store.ts";
+import { OriginsFiledLive } from "../thread-profiles/origins-filed.ts";
 import { TimersLive } from "../embedding/timers.ts";
 import { SuppliedSettingsLive } from "../settings/supplied.ts";
 import { EventHub } from "../events/event-hub.ts";
@@ -96,6 +99,7 @@ import { IssueAppToolsLive } from "../issues/tools.ts";
 import { LaunchChecksCache } from "../launch-checks/handler.ts";
 import { ReviewRequestsLive } from "../github/review-requests.ts";
 import { PrDependenciesLive } from "../wakes/pr-dependencies.ts";
+import { WaitPrsLive } from "../wakes/wait-prs.ts";
 import { ThreadWakesLive } from "../wakes/thread-wakes.ts";
 import { MachinePreWake } from "../host/pre-wake.ts";
 import { BranchHeadsLive } from "../wakes/branch-heads.ts";
@@ -107,6 +111,7 @@ import type { GitPlatform } from "../git/platform.ts";
 import { LoopStallLog } from "../logging/loop-stalls.ts";
 import { startSteps } from "../logging/start-steps.ts";
 import { serverDatabaseFile } from "../persistence/database-file.ts";
+import { KeptBesideLive, KeptStateLive, keptStateHere } from "./kept-state.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { embeddingEnabled, withEmbeddingSeed } from "../settings/embedding.ts";
 import { FrontedSignIn } from "../rpc/actor-guard.ts";
@@ -124,7 +129,8 @@ import { agentHostsOrHeadless, withHeadlessCheck } from "../host/headless.ts";
 import { LocalHostProcess } from "../host/local-process.ts";
 import { AgentHostsThroughHost } from "../runtime/host-agent-sessions.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
-import { mayReachThread, ownersOf, ServerWork } from "../host/ownership.ts";
+import { ownersOf, ServerWork } from "../host/ownership.ts";
+import { mayWriteIn } from "../host/workspace-owner.ts";
 import { AppShell, StaticRoutes } from "./app-shell.ts";
 import { markLocalApp, unmarkLocalApp } from "./local-app.ts";
 import { windowSocket } from "./window-socket.ts";
@@ -148,10 +154,13 @@ import { HOST_STOP_PATHS, hostStopRoute } from "./host-stop-routes.ts";
 import { ReplyRemindersLive } from "../thread-profiles/replies.ts";
 import { UnansweredCardsLive } from "../thread-profiles/unanswered.ts";
 import { startMachineUpkeep } from "./machine-upkeep.ts";
+import { makeLostContinuation } from "../thread-profiles/continue-lost.ts";
+import { makeMovedContinuation } from "../thread-profiles/continue-moved.ts";
 import { makeMachineJobs } from "../host/machine-jobs.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { WorkspaceOutputs } from "../outputs/workspace-outputs.ts";
 import { SharedFolders } from "../shared/shared-folders.ts";
+import { sharedFoldersLive } from "../shared/shared-layers.ts";
 import {
   pairingCsp,
   pairingDocument,
@@ -312,6 +321,11 @@ export const AuthMiddleware = HttpRouter.middleware(
             settings: store,
             jobs: machineJobs,
             ...(sharedFolders === undefined ? {} : { sharedFlush: sharedFolders.flush }),
+            spawning: spawningOn(remoteHosts),
+            carryOn: yield* makeMovedContinuation({
+              store,
+              lostTurn: makeLostContinuation(config, store, runtimes, eventSink),
+            }),
           };
     if (stopDeps !== undefined) yield* startMachineUpkeep(stopDeps);
     const threadPorts = yield* threadPortsHere;
@@ -506,11 +520,7 @@ export const AuthMiddleware = HttpRouter.middleware(
                             }).pipe(Effect.orElseSucceed(() => undefined)),
                           answer: answerQuestionAsUser,
                           mayReach: (_workspaceId, threadId) =>
-                            mayReachThread(
-                              store.getThread,
-                              ownersOf(remoteHosts?.machines),
-                              threadId,
-                            ),
+                            mayWriteIn(store, ownersOf(remoteHosts?.machines), threadId),
                         },
                       }),
                   ...(orchestration === undefined
@@ -541,8 +551,7 @@ export const AuthMiddleware = HttpRouter.middleware(
                               for (const id of holder === undefined
                                 ? [threadId]
                                 : [threadId, holder]) {
-                                if (!(yield* mayReachThread(store.getThread, ownerOf, id)))
-                                  return false;
+                                if (!(yield* mayWriteIn(store, ownerOf, id))) return false;
                               }
                               return true;
                             }),
@@ -799,7 +808,9 @@ export const AuthMiddleware = HttpRouter.middleware(
 export const ServerCore = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig;
-    const databaseFile = config.databaseFile ?? (yield* serverDatabaseFile(config.dataDir));
+    const kept = yield* keptStateHere;
+    const databaseFile =
+      kept?.filename ?? config.databaseFile ?? (yield* serverDatabaseFile(config.dataDir));
     if (databaseFile !== ":memory:") mkdirSync(config.dataDir, { recursive: true });
     const keptTerminals =
       databaseFile === ":memory:" || config.headless === true
@@ -813,7 +824,7 @@ export const ServerCore = Layer.unwrap(
       ReviewAppToolsLive,
       ReadAppToolsLive,
       PlaybookAppToolsLive,
-      WrapUpAppToolsLive,
+      OwnWorkAppToolsLive,
       DocAppToolsLive,
       PageAppToolsLive,
       ReviewRequestAppToolsLive,
@@ -828,8 +839,6 @@ export const ServerCore = Layer.unwrap(
       McpProposeAppToolsLive,
       IssueAppToolsLive,
       BrowserFamilyAppToolsLive,
-      ComputerAppToolsLive,
-      VerifyAppToolsLive,
       ThreadAssistLive,
       RepoEventsLive,
       ThreadInboundLive,
@@ -838,6 +847,7 @@ export const ServerCore = Layer.unwrap(
       SuppliedSettingsLive,
       ReplyRemindersLive,
       UnansweredCardsLive,
+      WaitPrsLive,
     )
       .pipe(Layer.provideMerge(step("prDependencies", PrDependenciesLive)))
       .pipe(Layer.provideMerge(step("verifyStatus", VerifyStatusLive)))
@@ -856,8 +866,12 @@ export const ServerCore = Layer.unwrap(
             ),
             ThreadArchiverLive,
             step("worktreeSweep", WorktreeSweepLive),
+            kept === undefined && databaseFile !== ":memory:"
+              ? step("oldOutputs", oldOutputsLive(databaseFile))
+              : Layer.empty,
             WorkerMachineReleaseLive,
             IdleMeasureLive,
+            LiveTextLive,
             MainWatchLive.pipe(Layer.provide(BranchHeadsLive)),
             SharedNoticesLive,
           ),
@@ -911,7 +925,8 @@ export const ServerCore = Layer.unwrap(
           Layer.mergeAll(
             WorkerHosts.placedCheckouts,
             step("objectStore", ObjectStoreLive),
-            SharedFolders.layer,
+            step("repositories", OriginsFiledLive),
+            sharedFoldersLive(step),
           ),
         ),
         Layer.provideMerge(
@@ -930,6 +945,7 @@ export const ServerCore = Layer.unwrap(
                 keptTerminals,
                 databaseFile,
                 config.headless === true,
+                kept,
               ),
             ),
             Layer.provideMerge(
@@ -946,7 +962,9 @@ export const ServerCore = Layer.unwrap(
         ),
         Layer.provideMerge(
           DecisionHook.layer.pipe(
-            Layer.provideMerge(step("eventSink", eventSinkHere)),
+            Layer.provideMerge(
+              step("eventSink", eventSinkHere.pipe(Layer.provide(KeptBesideLive))),
+            ),
             Layer.provideMerge(
               Layer.mergeAll(
                 EventHub.layer,
@@ -972,6 +990,7 @@ export const ServerCore = Layer.unwrap(
                 ThreadStore.layerSqlite(databaseFile, {
                   checkpointOffLoop: databaseFile !== ":memory:",
                   writerOffLoop: databaseFile !== ":memory:",
+                  keep: kept?.keep,
                 }),
               ),
             ),
@@ -995,8 +1014,6 @@ const websocketOptions = Effect.gen(function* () {
   };
   return options;
 });
-
-export { rpcRoutes } from "./rpc-routes.ts";
 
 /** The HTTP + WebSocket server on 127.0.0.1, with the core services it serves. */
 export const ServerLayer: Layer.Layer<
@@ -1060,4 +1077,4 @@ export const ServerLayer: Layer.Layer<
       ),
     );
   }),
-).pipe(Layer.provide(Layer.succeed(ServerWork)(true)));
+).pipe(Layer.provide(Layer.succeed(ServerWork)(true)), Layer.provide(KeptStateLive));

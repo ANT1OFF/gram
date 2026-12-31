@@ -112,12 +112,10 @@ describe("buildChildEnv", () => {
 });
 
 describe("toolSearchOn", () => {
-  it("is on for Anthropic's API and off behind another base URL, as Claude Code decides", () => {
+  it("is on by default, behind another base URL too", () => {
     expect(toolSearchOn({})).toBe(true);
     expect(toolSearchOn({ ANTHROPIC_BASE_URL: "https://api.anthropic.com" })).toBe(true);
-    expect(toolSearchOn({ ANTHROPIC_BASE_URL: "http://litellm:4000" })).toBe(false);
-    expect(toolSearchOn({ ANTHROPIC_BASE_URL: "not a url" })).toBe(false);
-    expect(toolSearchOn({ ANTHROPIC_BASE_URL: " " })).toBe(true);
+    expect(toolSearchOn({ ANTHROPIC_BASE_URL: "http://litellm:4000" })).toBe(true);
   });
 
   it("follows ENABLE_TOOL_SEARCH, under CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", () => {
@@ -128,7 +126,7 @@ describe("toolSearchOn", () => {
     for (const value of ["true", "1", "auto", "auto:5", "auto:0", "auto:x", "whatever"]) {
       expect(toolSearchOn({ ...gateway, ENABLE_TOOL_SEARCH: value })).toBe(true);
     }
-    expect(toolSearchOn({ ...gateway, ENABLE_TOOL_SEARCH: "" })).toBe(false);
+    expect(toolSearchOn({ ...gateway, ENABLE_TOOL_SEARCH: "" })).toBe(true);
     for (const value of ["1", "true"]) {
       expect(
         toolSearchOn({ CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: value, ENABLE_TOOL_SEARCH: "true" }),
@@ -137,7 +135,6 @@ describe("toolSearchOn", () => {
     expect(toolSearchOn({ CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "0" })).toBe(true);
     // Windows reads env names in any case; elsewhere a lowercase name is another variable.
     expect(toolSearchOn({ enable_tool_search: "false" }, "win32")).toBe(false);
-    expect(toolSearchOn({ Anthropic_Base_Url: "http://litellm:4000" }, "win32")).toBe(false);
     expect(toolSearchOn({ enable_tool_search: "false" }, "darwin")).toBe(true);
   });
 });

@@ -24,6 +24,7 @@ import {
   MACHINES_STOP_MOVING_PATH,
   MACHINES_STOP_RESUME_PATH,
   MACHINES_STOP_RESUME_START_PATH,
+  MACHINES_STOP_STATUS_PATH,
 } from "./host-stop-routes.ts";
 
 const MACHINE = "m-1" as HostId;
@@ -355,3 +356,38 @@ describe("provider observations of a machine's compute loss", () => {
     }),
   );
 });
+
+it.live(
+  "a held question about the machines ends with its caller, inside what isn't interruptible",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const watching = yield* Deferred.make<void>();
+        const deps = {
+          hosts: {
+            machines: { list: () => [] },
+            stops: makeStopMarks(),
+            watch: () => {
+              Deferred.doneUnsafe(watching, Exit.void);
+              return () => undefined;
+            },
+          },
+          store: { listThreads: Effect.succeed([]) },
+          settings: { getSettings: Effect.succeed({ hosting: { enabled: true } }) },
+        } as unknown as StopResumeDeps;
+        const jobs = yield* makeMachineJobs();
+        const first = yield* post(deps, jobs, MACHINES_STOP_STATUS_PATH, { waitMs: 0 });
+        const held = yield* Effect.forkScoped(
+          Effect.uninterruptible(
+            post(deps, jobs, MACHINES_STOP_STATUS_PATH, {
+              seen: first.body["version"],
+              waitMs: 20_000,
+            }),
+          ),
+        );
+        yield* Deferred.await(watching);
+        const ended = yield* Fiber.interrupt(held).pipe(Effect.timeoutOption("2 seconds"));
+        expect(ended._tag).toBe("Some");
+      }),
+    ),
+);

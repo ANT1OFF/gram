@@ -21,7 +21,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { connectorHandlers, localAppConnectorWrites } from "../rpc/handlers/connectors.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
-import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { makeMemoryVault, VaultError, type KeyVault } from "../gateway/key-vault.ts";
 import {

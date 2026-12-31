@@ -1,4 +1,5 @@
 import {
+  type UserInput,
   AgentUnavailable,
   type AgentCapabilities,
   type AgentKind,
@@ -68,6 +69,41 @@ export interface AcpControls {
   readonly steerByPrompt?: boolean;
 }
 
+/** How an agent holds one session to running no commands (`OpenSessionOptions.commands`). */
+export interface AcpHeld {
+  /** The options the session opens with: none that would widen it. */
+  readonly options: OpenSessionOptions;
+  /** The arguments its agent process starts with, in place of the agent's own. */
+  readonly args: ReadonlyArray<string>;
+  /** Variables its agent process gets beside its own. */
+  readonly env: Readonly<Record<string, string>>;
+  /** Given every notification: why the session can't go on, when it says its tools were widened. */
+  readonly heard: (method: string, params: Json) => string | undefined;
+  /** Waits until the agent has said what it offers: why the session can't open, if it can't. */
+  readonly ready: () => Promise<string | undefined>;
+  /** The mode the agent itself stays in, whatever mode the thread is in. */
+  readonly modeId: string;
+  /** Whether a call it asks about in `mode` is refused without a card. */
+  readonly refuses: (call: Json, mode: PermissionMode) => boolean;
+  /** Whether a call it asks about in `mode` is allowed without a card, the outward gate minded. */
+  readonly allows?: (call: Json, mode: PermissionMode, gate: OutwardGate | undefined) => boolean;
+  /** What a person or Gram says to it, as it may be given. */
+  readonly said: (input: UserInput) => Promise<UserInput>;
+  /** Whether a slash command is one its person may run. */
+  readonly takes: (command: string) => boolean;
+  readonly remove: () => Promise<void>;
+}
+
+/**
+ * Something an agent did by itself, that no `session/prompt` of Gram's stands for: it began a turn
+ * on its own prompt `id`, such as a helper's result coming back to it, or it runs a helper.
+ */
+export type AcpOwnWork =
+  | { readonly kind: "turnStarted"; readonly id: string }
+  | { readonly kind: "turnEnded"; readonly id: string; readonly stopReason: string | undefined }
+  | { readonly kind: "helperStarted"; readonly id: string; readonly description: string }
+  | { readonly kind: "helperEnded"; readonly id: string };
+
 /** One ACP agent as Gram drives it: its names, how it starts, and what it does its own way. */
 export interface AcpAgentSpec {
   readonly kind: AgentKind;
@@ -84,20 +120,34 @@ export interface AcpAgentSpec {
   readonly sessionNotFoundPattern?: RegExp;
   /**
    * The connection the session uses, signing in headless where the environment says how, and
-   * telling `notice` what the person should know about the sign-in it fell back on.
+   * telling `notice` what the person should know about the sign-in it fell back on, and `waiting`
+   * what the agent waits for.
    */
   readonly signIn: (
     connection: AcpConnection,
     env: Readonly<Record<string, string | undefined>>,
     notice: (message: string) => void,
+    waiting: (message: string) => void,
   ) => AcpConnection;
   /**
    * Why the agent mustn't run in these folders (the first is its working folder), if it mustn't:
    * checked before each agent process starts and before each turn.
    */
   readonly refuses?: (dirs: ReadonlyArray<string>) => string | undefined;
+  /**
+   * Holds a session to running no commands, given its agent's environment; absent for an agent that
+   * can't, which refuses to open one.
+   */
+  readonly hold?: (
+    options: OpenSessionOptions,
+    env: Readonly<Record<string, string | undefined>>,
+  ) => Effect.Effect<AcpHeld, AgentUnavailable>;
   /** Notifications that carry `session/update`s. */
   readonly updateMethods: ReadonlyArray<string>;
+  /** What a notification says the agent does by itself in `sessionId`; absent when it never does. */
+  readonly ownWork?: (method: string, params: Json, sessionId: string) => AcpOwnWork | undefined;
+  /** Whether a permission request about `call` is one of the session's helper agents'. */
+  readonly askedByHelper?: (call: Json, sessionId: string) => boolean;
   readonly commandsOf: (update: Json) => ReadonlyArray<SlashCommand>;
   /**
    * The session's mapper, given the name Gram's app tools server took in it, and where it notes an

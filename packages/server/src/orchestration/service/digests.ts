@@ -48,6 +48,7 @@ import {
   unchangedWorkers,
   userStillAway,
   startMode,
+  nextNotes,
   tidyNotes,
   orchestratorWakeNote,
   wakesWithoutDiff,
@@ -281,8 +282,16 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
                 Effect.catch((e) => Effect.succeed({ unreadable: e.message })),
               ),
               charterLines: charterLines(state.charter, startMode(settings, state.charter), {
-                ...(yield* rosterHere(state.charter.workerModels ?? [], state.charter)),
+                ...(yield* rosterHere(
+                  state.charter.workerModels ?? [],
+                  state.charter,
+                  undefined,
+                  state.workspace.orchestratorThreadId === undefined
+                    ? undefined
+                    : yield* findThread(state.workspace.orchestratorThreadId),
+                )),
                 ...(kit.config.mergeUnavailable === undefined ? {} : { mergeUnavailable: true }),
+                shared: state.shared,
               }),
             })
           : [];
@@ -301,6 +310,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         features: found.features,
         groups: found.groups,
         noted: outbox.tidyNoted ?? [],
+        next: state.next?.items.length ?? 0,
       });
       const features = visibleFeatures(found.features, () => 0, { includeArchived: false });
       const quiet = quietWorkers({
@@ -398,6 +408,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         notes: [
           ...found.usage,
           ...boot,
+          ...(variant === "boot" ? nextNotes(state.next?.items) : []),
           ...diff.notes,
           ...tidy.notes,
           ...outbox.notes,
@@ -650,8 +661,8 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
       yield* wake(workspaceId, reason ?? "memory consolidated", true);
     });
 
-  const noteQuietly: OrchestrationShape["noteQuietly"] = (workspaceId, text, tells) =>
-    tellNotes(kit, workspaceId, [{ text, tells }]).pipe(
+  const noteQuietly: OrchestrationShape["noteQuietly"] = (workspaceId, text, tells, holds) =>
+    tellNotes(kit, workspaceId, [{ text, tells }], holds).pipe(
       Effect.catchTag("NotFound", () => Effect.void),
     );
 

@@ -7,40 +7,39 @@ import { openPrPanel } from "@/components/git-badges";
 import { PrMarkIcon } from "@/components/pr-marks";
 import { prMarksOf, prTooltipOf } from "@/components/pr-marks-model";
 import { cn } from "@/lib/utils";
+import { workerHeadRepos } from "@/orchestration/board-model";
 import { useThreadRepos } from "@/orchestration/use-thread-repos";
 import { useThreadsStore } from "@/stores/threads";
 
 import { repoSectionsOf, type RepoPr } from "../pr-repos-model";
+import { useFilesAlone } from "./alone";
 import type { TreeRoot } from "./file-tree";
 
 /**
  * The tree's roots for a thread across repositories: its own checkout first, then each worktree it
  * holds in another repository, each with its branch and its PR's chip. Undefined for a thread in one,
- * whose tree starts at its checkout's files.
+ * whose tree starts at its checkout's files. A page without the app has no PR tab, so no chips.
  */
 export function useFileRoots(
   threadId: ThreadId,
   root: string | undefined,
 ): readonly TreeRoot[] | undefined {
-  const thread = useThreadsStore((s) => s.byId[threadId]?.thread);
+  const alone = useFilesAlone();
+  const listed = useThreadsStore((s) => s.byId[threadId]?.thread);
   const git = useThreadsStore((s) => s.byId[threadId]?.git);
-  const { names } = useThreadRepos(threadId);
+  const repos = useThreadRepos(threadId);
+  const thread = alone?.thread ?? listed;
+  const names = alone === undefined ? repos.names : workerHeadRepos(alone.thread, undefined);
   if (thread === undefined || names === undefined || root === undefined) return undefined;
   if ((thread.extraCheckouts?.length ?? 0) === 0) return undefined;
   const sections = repoSectionsOf(thread, git, names);
   const own = effectiveCheckout(thread).path;
   const places = [
-    {
-      path: root,
-      key: own,
-      branch: git?.branch,
-      local: effectiveCheckout(thread).hostId === undefined,
-    },
+    { path: root, key: own, branch: git?.branch },
     ...(thread.extraCheckouts ?? []).map((extra) => ({
       path: extra.path,
       key: extra.path,
       branch: extra.branch,
-      local: extra.hostId === undefined,
     })),
   ];
   return places.map((place) => {
@@ -50,8 +49,10 @@ export function useFileRoots(
       path: place.path,
       name: section?.name ?? place.path.split("/").at(-1) ?? place.path,
       branch: place.branch ?? section?.branch,
-      local: place.local,
-      chip: pr === undefined ? undefined : <RootPrChip threadId={threadId} pr={pr} />,
+      chip:
+        pr === undefined || alone !== undefined ? undefined : (
+          <RootPrChip threadId={threadId} pr={pr} />
+        ),
     };
   });
 }

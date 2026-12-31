@@ -1,5 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
-import { autonomyOf, InvalidState, type ThreadId, type WorkspaceId } from "@gram/contracts";
+import {
+  autonomyOf,
+  DISCOVER_MESSAGE,
+  InvalidState,
+  type ThreadId,
+  WORKSPACE_MACHINE_NOT_RUNNING,
+  type WorkspaceId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
@@ -19,6 +26,7 @@ import {
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { EmbedInbound, type EmbedHandler } from "./inbound.ts";
+import { workspaceMachineName } from "./workspace-machines.ts";
 import { workspaceIdOfStart, WorkspaceStartsInboundLive } from "./workspace-starts.ts";
 
 const person = { id: "user-7", name: "Ada" };
@@ -36,6 +44,7 @@ interface Started {
   readonly autonomy: string;
   readonly created: boolean;
   readonly unsent?: string;
+  readonly undiscovered?: string;
   readonly error?: string;
 }
 
@@ -65,6 +74,7 @@ const served = (world: World) =>
       ),
     );
     const handler = handlers.get("workspace-starts")!;
+    expect(handlers.get("workspace-environment-starts")).toBe(handler);
     return (body: Record<string, unknown>) =>
       Effect.map(handler(body), (answered) => ({
         status: answered.status,
@@ -200,6 +210,37 @@ describe.skipIf(!hasGit)("a workspace a person signed in outside starts", GIT_HE
       }),
   );
 
+  it.effect("takes the workers' model, and asks once for a survey", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const call = yield* served(world);
+          const store = yield* ThreadStore;
+          const workerModel = { agent: "claude", model: "sonnet" };
+          const asked = { ...start, workerModel, discover: true };
+          const made = yield* call(asked);
+          expect(made.body).toMatchObject({ created: true });
+          expect(made.body).not.toHaveProperty("undiscovered");
+          const { charter } = yield* store.getWorkspace(made.body.workspaceId);
+          expect(charter.workerModels?.filter((each) => each.default === true)).toEqual([
+            { ...workerModel, default: true },
+          ]);
+          yield* waitReal(
+            "the survey",
+            Effect.map(sentTo(made.body.threadId, DISCOVER_MESSAGE), (sent) => sent.length === 1),
+          );
+          expect((yield* call(asked)).body).toEqual({ ...made.body, created: false });
+          expect(yield* sentTo(made.body.threadId, DISCOVER_MESSAGE)).toHaveLength(1);
+
+          const plain = yield* call({ ...start, key: "p-plain" });
+          expect(yield* sentTo(plain.body.threadId, DISCOVER_MESSAGE)).toHaveLength(0);
+        }),
+      );
+    }),
+  );
+
   it.effect("makes nothing for a body that isn't one, or when its orchestrator can't open", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
@@ -217,6 +258,8 @@ describe.skipIf(!hasGit)("a workspace a person signed in outside starts", GIT_HE
             { ...start, name: "x".repeat(101) },
             { ...start, autonomy: "everything" },
             { ...start, model: "opus" },
+            { ...start, workerModel: "opus" },
+            { ...start, discover: "yes" },
           ])
             expect((yield* call(body)).status).toBe(400);
           const control = yield* FakeAgentControl;
@@ -241,6 +284,7 @@ describe.skipIf(!hasGit)("a workspace a person signed in outside starts", GIT_HE
             } as unknown as OrchestrationKit,
             {
               checkCharter: () => Effect.succeed({} as never),
+              machineReady: () => Effect.fail(new InvalidState({ message: "Its machine is off." })),
               open: () => Effect.fail(new InvalidState({ message: "It can't open." })),
               removeWorkspace: (id) => {
                 putAway = id;
@@ -255,7 +299,48 @@ describe.skipIf(!hasGit)("a workspace a person signed in outside starts", GIT_HE
           expect(closed).toMatchObject({ message: "It can't open." });
           expect(putAway).toBe(workspaceId);
           expect(yield* orchestration.listWorkspaces).toHaveLength(0);
+          putAway = "";
+          const waiting = yield* Effect.flip(
+            startNew({ workspaceId, projects: Effect.succeed([project]), environment: "env-node" }),
+          );
+          expect(waiting).toMatchObject({ message: "Its machine is off." });
+          expect(putAway).toBe("");
+          expect(yield* orchestration.listWorkspaces).toHaveLength(0);
+          expect((yield* call({ ...start, environment: "env-node" })).status).toBe(409);
+          expect((yield* call({ ...start, environment: "../etc" })).status).toBe(400);
           expect((yield* call(start)).body).toMatchObject({ name: "api", created: true });
+        }),
+      );
+    }),
+  );
+
+  it.effect("names the machine to start for one whose own isn't online", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const orchestration = yield* Orchestration;
+          const call = yield* served(world).pipe(
+            Effect.provideService(Orchestration, {
+              ...orchestration,
+              startNew: () =>
+                Effect.fail(
+                  new InvalidState({ message: `${WORKSPACE_MACHINE_NOT_RUNNING}. Wait.` }),
+                ),
+            }),
+          );
+          const workspace = workspaceIdOfStart(person.id, start.key);
+          // A platform works these out for itself, so they stay as they are.
+          expect(workspaceMachineName("user-7", workspaceIdOfStart("user-7", "p-1"))).toBe(
+            "workspace-fc73eb2b41",
+          );
+          const waiting = yield* call({ ...start, environment: "env-node" });
+          expect(waiting).toMatchObject({
+            status: 409,
+            body: { machine: { workspace, name: workspaceMachineName(person.id, workspace) } },
+          });
+          expect((yield* call(start)).body).not.toHaveProperty("machine");
         }),
       );
     }),

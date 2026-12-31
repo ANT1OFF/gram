@@ -10,18 +10,21 @@ interface AttentionPulseProps {
   active: boolean;
   trigger?: string | number;
   inset?: boolean;
+  stays?: boolean;
   className?: string;
   children: ReactNode;
 }
 
 /**
  * Rings its children in the needs-attention colour while `active`: the ring pulses outward twice,
- * then stays still. Reduced fades without scaling; Off shows only the still ring.
+ * then stays still, or goes where the children say themselves that they wait (`stays`). Reduced
+ * fades without scaling; Off shows only the still ring.
  */
 export function AttentionPulse({
   active,
   trigger = 0,
   inset = false,
+  stays = true,
   className,
   children,
 }: AttentionPulseProps) {
@@ -32,14 +35,16 @@ export function AttentionPulse({
       {children}
       {active && (
         <>
-          <span
-            aria-hidden
-            data-testid="attention-ring"
-            className={cn(
-              "pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-status-needs-mark",
-              inset && "ring-inset",
-            )}
-          />
+          {stays && (
+            <span
+              aria-hidden
+              data-testid="attention-ring"
+              className={cn(
+                "pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-status-needs-mark",
+                inset && "ring-inset",
+              )}
+            />
+          )}
           {level !== "off" && (
             <m.span
               key={trigger}

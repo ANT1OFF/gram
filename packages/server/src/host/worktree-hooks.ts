@@ -5,7 +5,7 @@ import type {
   WorktreeHookRequest,
   WorktreeHookRun,
 } from "@gram/contracts";
-import type { HostFailed } from "@gram/contracts/host";
+import { HostFailed } from "@gram/contracts/host";
 import { Proc, type ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { AUTOMATIC_SETUP_TIMEOUT_MS, hostedToolVariables } from "./worktree-automatic-setup.ts";
@@ -20,6 +20,18 @@ export interface HostWorktreeHooks<E = HostFailed> {
     interrupted?: (result: WorktreeHookOutcome) => Effect.Effect<void>,
   ): Effect.Effect<WorktreeHookOutcome, E>;
 }
+
+const noWorktreeHooks = new HostFailed({ message: "This host runs no worktree hooks." });
+
+export const worktreeHooksServed = (
+  hooks: HostWorktreeHooks | undefined,
+  gated: <A>(run: Effect.Effect<A, HostFailed>) => Effect.Effect<A, HostFailed>,
+) => ({
+  "host.worktreeHooks.inspect": (request: WorktreeHookRequest) =>
+    gated(hooks?.inspect(request) ?? Effect.fail(noWorktreeHooks)),
+  "host.worktreeHooks.run": (request: WorktreeHookRun) =>
+    gated(hooks?.run(request) ?? Effect.fail(noWorktreeHooks)),
+});
 
 /** The trusted provider adapter replies after applying a successful artifact to this checkout. */
 export interface PreparedSetupTarget {

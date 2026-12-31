@@ -47,6 +47,12 @@ export default defineConfig({
         "gram-web-look": fileURLToPath(new URL("./src/embed/look.tsx", import.meta.url)),
         // Its dictation for the embedding app's own prompt boxes, and the settings of it.
         "gram-web-dictation": fileURLToPath(new URL("./src/embed/dictation.tsx", import.meta.url)),
+        // A thread's terminals, on a connection of their own.
+        "gram-web-terminal": fileURLToPath(new URL("./src/embed/terminal.tsx", import.meta.url)),
+        // A thread's side chat and files, each on a connection of its own.
+        "gram-web-thread-panes": fileURLToPath(
+          new URL("./src/embed/thread-panes.ts", import.meta.url),
+        ),
       },
       // The entry's exports are the package's: keep them as written.
       preserveEntrySignatures: "strict",

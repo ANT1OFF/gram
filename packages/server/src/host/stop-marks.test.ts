@@ -104,6 +104,40 @@ describe("stop marks", () => {
     expect(takeRested(marks)).toEqual([thread("d")]);
   });
 
+  it("names the threads a stop cut off only on another disk, until the machine is resumed", () => {
+    const marks = makeStopMarks();
+    marks.arrive(machine, disk("aaaaaaaa"));
+    marks.stopped(machine, [], [thread("a")]);
+    marks.stopped(machine, [], [thread("b")]);
+    expect(marks.cutOf(machine)).toEqual([]);
+    marks.away(machine);
+    marks.arrive(machine, disk("bbbbbbbb"));
+    expect(marks.cutOf(machine)).toEqual([thread("a"), thread("b")]);
+    marks.resumed(machine, marks.resumeStarted(machine), true);
+    expect(marks.cutOf(machine)).toEqual([]);
+    // Back on its own disk, its turns go on by themselves: a later disk doesn't bring them up.
+    marks.stopped(machine, [], [thread("a")]);
+    marks.away(machine);
+    marks.arrive(machine, disk("bbbbbbbb", "boot-again"));
+    marks.arrive(machine, disk("cccccccc"));
+    expect(marks.cutOf(machine)).toEqual([]);
+  });
+
+  it("names no cut thread of a stop that was taken back or never came", () => {
+    let at = 0;
+    const marks = makeStopMarks(() => at, 100);
+    marks.arrive(machine, disk("aaaaaaaa"));
+    marks.stopped(machine, [], [thread("a")]);
+    marks.cancel(machine);
+    marks.arrive(machine, disk("bbbbbbbb"));
+    expect(marks.cutOf(machine)).toEqual([]);
+    marks.resumed(machine, marks.resumeStarted(machine), true);
+    marks.stopped(machine, [], [thread("a")]);
+    at = 100;
+    marks.arrive(machine, disk("cccccccc"));
+    expect(marks.cutOf(machine)).toEqual([]);
+  });
+
   it("a stop taken back leaves nothing, and is counted", () => {
     const marks = makeStopMarks();
     marks.stopped(machine, [thread("a")]);

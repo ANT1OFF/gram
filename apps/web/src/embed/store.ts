@@ -4,6 +4,7 @@ import { useMatches } from "@tanstack/react-router";
 import { create } from "zustand";
 
 import type {
+  ShellApprovals,
   ShellAttention,
   ShellContributions,
   ShellDocument,
@@ -78,6 +79,8 @@ export interface EmbedShellState {
   readonly settings: ShellSettings;
   /** Dictation as the embedding app words it; Gram's own words while undefined. Set once. */
   readonly voice: ShellVoice | undefined;
+  /** How a permission ask is answered; Gram's own words and keys while undefined. Set once. */
+  readonly approvals: ShellApprovals | undefined;
   /** The embedding app's control for the workspace the window is on; none while undefined. */
   readonly workspaceAction: ComponentType<ShellWorkspaceActionProps> | undefined;
   /**
@@ -115,6 +118,7 @@ export const useEmbedShell = create<EmbedShellState>()(() => ({
   environments: undefined,
   settings: {},
   voice: undefined,
+  approvals: undefined,
   workspaceAction: undefined,
   chrome: "window",
   frame: undefined,
@@ -146,6 +150,7 @@ export const EMPTY_SHELL: EmbedShellState = {
   environments: undefined,
   settings: {},
   voice: undefined,
+  approvals: undefined,
   workspaceAction: undefined,
   chrome: "window",
   frame: undefined,

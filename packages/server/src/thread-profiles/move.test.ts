@@ -83,9 +83,9 @@ const setup = (
   const made: Array<{ readonly threadId: ThreadId; readonly files: ReadonlyArray<ProfileFile> }> =
     [];
   const places: HostThreadPlaces = {
-    make: (threadId, files) =>
+    make: (threadId, files, how) =>
       Effect.sync(() => {
-        calls.push(`make ${threadId}`);
+        calls.push(how?.keep === true ? `keep ${threadId}` : `make ${threadId}`);
         made.push({ threadId, files });
         options.whileMaking?.();
         return { path: folder(threadId, options.root) };
@@ -123,7 +123,7 @@ const setup = (
             calls.push(`move ${threadId} ${checkout.hostId}`);
             const current = stored;
             if (current === undefined) return yield* new ThreadNotFound({ threadId });
-            stored = { ...current, checkout };
+            stored = { ...(plan.rewrite?.(current) ?? current), checkout };
             return stored;
           }).pipe(Effect.ensuring(Effect.sync(() => void calls.push(`release ${threadId}`))));
         }),
@@ -131,7 +131,11 @@ const setup = (
     dataDir,
     lostTurn: {
       owed: () => Effect.succeed(options.lostTurn === true),
-      send: (threadId) => Effect.sync(() => void calls.push(`continue ${threadId}`)),
+      send: (threadId, _work, words) =>
+        Effect.sync(() => {
+          calls.push(`continue ${threadId}`);
+          if (words !== undefined) calls.push(words);
+        }),
     },
     machines: {
       get: (id) =>
@@ -475,6 +479,56 @@ describe("moving a profile thread leaves nothing of it on the old machine (REVIE
       yield* Effect.addFinalizer(() => Effect.sync(away.cleanup));
       yield* away.starter.moveOne(ID, NEXT);
       expect(away.calls).not.toContain(`continue ${ID}`);
+    }),
+  );
+
+  it.effect(
+    "keeps the folder the new machine already holds, whether or not the move succeeds",
+    () =>
+      Effect.gen(function* () {
+        const kept = setup({ rest: "working", status: "running" });
+        yield* Effect.addFinalizer(() => Effect.sync(kept.cleanup));
+        yield* kept.starter.moveOne(ID, NEXT, profile(), { lost: true, keepFolder: true });
+        expect(kept.calls).toEqual([
+          `stop ${ID}`,
+          `keep ${ID}`,
+          `move ${ID} ${NEXT}`,
+          `release ${ID}`,
+        ]);
+
+        const refused = setup({ root: "/elsewhere" });
+        yield* Effect.addFinalizer(() => Effect.sync(refused.cleanup));
+        yield* refused.starter.moveOne(ID, NEXT, profile(), { keepFolder: true }).pipe(Effect.flip);
+        expect(refused.calls).not.toContain(`remove ${ID}`);
+      }),
+  );
+
+  it.effect("gives a thread its commands back, and changes nothing else of its profile", () =>
+    Effect.gen(function* () {
+      const held = profile({ charter: "You have no computer.", commands: "none" });
+      const start = () => {
+        const thread = placedThread({ profile: profileBindingOf(held) });
+        return setup({ thread, rest: "working", status: "running", lostTurn: true });
+      };
+      const how = { lost: true, replaceProfile: true, continueWith: "You have a computer now." };
+
+      const given = start();
+      yield* Effect.addFinalizer(() => Effect.sync(given.cleanup));
+      yield* given.starter.moveOne(ID, NEXT, profile(), how);
+      expect(given.current()?.profile).toEqual(profileBindingOf(profile()));
+      expect(given.calls.slice(-2)).toEqual([`continue ${ID}`, "You have a computer now."]);
+
+      for (const [other, options] of [
+        [profile(), { lost: true }],
+        [profile({ name: "Another" }), how],
+        [profile({ commands: "none", charter: "Another." }), how],
+      ] as const) {
+        const refused = start();
+        yield* Effect.addFinalizer(() => Effect.sync(refused.cleanup));
+        const error = yield* refused.starter.moveOne(ID, NEXT, other, options).pipe(Effect.flip);
+        expect(error.message).toContain("isn't the profile");
+        expect(refused.current()?.profile).toEqual(profileBindingOf(held));
+      }
     }),
   );
 });

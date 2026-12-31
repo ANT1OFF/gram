@@ -1,7 +1,7 @@
 import { Clock3, SquareTerminal } from "lucide-react";
 import { useCallback, useState, type ReactNode } from "react";
 
-import { formatKeys } from "@/keyboard/registry";
+import { formatKeys } from "@/keyboard/keys";
 
 import { deviceAskPlaces, type PlaceState } from "./device-ask-places";
 

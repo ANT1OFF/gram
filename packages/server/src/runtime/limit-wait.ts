@@ -9,7 +9,7 @@ import {
   type UserInput,
 } from "@gram/contracts";
 
-import { DAY_MS, formatterOf, plusDays, wallDate, zoned } from "../zone-time.ts";
+import { DAY_MS, formatterOf, plusDays, wallDate, zonedReset } from "../zone-time.ts";
 
 /** How long after a limit's reset its first thread resumes, so the provider has turned over. */
 export const LIMIT_RESUME_DELAY_MS = 20_000;
@@ -116,17 +116,17 @@ const readReset = (
   if (monthName !== undefined) {
     const month = MONTHS.indexOf(monthName.toLowerCase().slice(0, 3));
     const day = Number(dayText);
-    const named = (year: number) => zoned(format, { year, month, day }, hour, minute);
+    const named = (year: number) => zonedReset(format, { year, month, day }, hour, minute, now);
     if (yearText !== undefined) return sane(named(Number(yearText)));
     const thisYear = named(today.year);
     return thisYear > now - JUST_PAST_MS
       ? sane(thisYear)
       : { at: saneAt(named(today.year + 1)), rolledFrom: thisYear };
   }
-  const at = zoned(format, today, hour, minute);
+  const at = zonedReset(format, today, hour, minute, now);
   return at > now - JUST_PAST_MS
     ? sane(at)
-    : { at: saneAt(zoned(format, plusDays(today, 1), hour, minute)), rolledFrom: at };
+    : { at: saneAt(zonedReset(format, plusDays(today, 1), hour, minute, now)), rolledFrom: at };
 };
 
 /** What a failed turn's limit is: a reset to wait for, a bare 429 to back off from, or neither. */
@@ -290,6 +290,9 @@ export const LIMIT_HELD_RECHECK_MS = 60_000;
 /** What a resumed thread is sent once its limit has reset. */
 export const LIMIT_RESUME_TEXT = "The usage limit has reset. Continue where you left off.";
 
+export const waitOnAccount = (wait: LimitWait, account: string) =>
+  wait.account === account || wait.account.startsWith(`${account}/"`);
+
 /** Provider/profile plus its subscription pool and opaque machine/login scope. Unscoped keys are legacy or synthetic. */
 export const accountOf = (model: {
   readonly model?: string | undefined;
@@ -377,6 +380,10 @@ export const LIMIT_EARLY_GAP_MAX_MS = 2 * 60 * 60_000;
 /** What a thread resumed early is sent: the limit didn't reset, it stopped applying. */
 export const LIMIT_CLEARED_TEXT = "The usage limit no longer applies. Continue where you left off.";
 
+/** What a thread moved to its backup is sent, after the recent turns its new session reads first. */
+export const BACKUP_TEXT =
+  "The previous model's provider stopped answering, so you are carrying on in its place. Continue where it left off.";
+
 /**
  * What a thread resumed before its reset to try again is sent (a person's or orchestrator's
  * resume, or a turn on a login Gram can't tell apart): the limit may still apply.
@@ -388,8 +395,16 @@ export const LIMIT_RETRY_TEXT =
 export const limitResumeInput = (resume: {
   readonly retry: boolean;
   readonly early: boolean;
+  readonly moved?: boolean;
 }): UserInput => ({
-  text: resume.retry ? LIMIT_RETRY_TEXT : resume.early ? LIMIT_CLEARED_TEXT : LIMIT_RESUME_TEXT,
+  text:
+    resume.moved === true
+      ? BACKUP_TEXT
+      : resume.retry
+        ? LIMIT_RETRY_TEXT
+        : resume.early
+          ? LIMIT_CLEARED_TEXT
+          : LIMIT_RESUME_TEXT,
   author: "server",
   wordsFrom: [],
 });

@@ -9,6 +9,7 @@ import {
   type AfterMachineRestart,
 } from "./machine-restart.ts";
 import type { ContinuationBudgetShape } from "./continuation-budget.ts";
+import type { KeptCards } from "./kept-cards.ts";
 import type { Runtime } from "./runtime-state.ts";
 
 const parked = (store: Pick<ThreadStoreShape, "getThread">, rt: Runtime) =>
@@ -36,6 +37,7 @@ export const makeSessionContinuations = (
   store: Pick<ThreadStoreShape, "getThread" | "listRequests">,
   isShuttingDown: () => boolean,
   budget: ContinuationBudgetShape,
+  holdCards: KeptCards["hold"],
 ) => {
   const waitingOnUser = (rt: Runtime) =>
     Effect.gen(function* () {
@@ -107,6 +109,31 @@ export const makeSessionContinuations = (
   const spend = (threadId: ThreadId, maximum: number) =>
     Effect.map(Clock.currentTimeMillis, (now) => budget.spend(threadId, maximum, now));
 
+  const onlyWaitsForAnswer = (
+    rt: Runtime,
+    stopping: Runtime["stopping"],
+    exit: Exit.Exit<void, AgentUnavailable>,
+    turnCut: boolean,
+  ) =>
+    Effect.gen(function* () {
+      if (stopping === "awaitAnswer") return !isShuttingDown();
+      const turn = rt.turn;
+      if (
+        stopping !== undefined ||
+        (rt.restartedMachine === undefined && rt.lostMachine === undefined) ||
+        Exit.isFailure(exit) ||
+        !turnCut ||
+        turn === undefined ||
+        rt.closing ||
+        isShuttingDown() ||
+        rt.stopAsked === turn.id ||
+        rt.stopAtBoundary === turn.id ||
+        (yield* parked(store, rt))
+      )
+        return false;
+      return yield* holdCards(rt.threadId);
+    });
+
   const forExit = (
     rt: Runtime,
     stopping: Runtime["stopping"],
@@ -114,12 +141,25 @@ export const makeSessionContinuations = (
     turnCut: boolean,
   ) =>
     Effect.gen(function* () {
+      const waits = yield* onlyWaitsForAnswer(rt, stopping, exit, turnCut);
+      if (waits) {
+        yield* Effect.logInfo("a session ended while its turn waits for an answer").pipe(
+          Effect.annotateLogs({
+            threadId: rt.threadId,
+            machine: rt.restartedMachine ?? rt.lostMachine,
+          }),
+        );
+        rt.restartedMachine = undefined;
+        rt.machineMoved = undefined;
+        rt.lostMachine = undefined;
+      }
       const restart = yield* machineRestartPlan(rt, stopping, exit, turnCut);
       if (restart?.kind === "fail") rt.endedReason = restart.reason;
       const lostMachine =
         restart === undefined && stopping === undefined ? rt.lostMachine : undefined;
       rt.lostMachine = undefined;
       const killed =
+        !waits &&
         restart === undefined &&
         lostMachine === undefined &&
         stopping === undefined &&
@@ -135,6 +175,9 @@ export const makeSessionContinuations = (
         rt.endedReason =
           killed + " Gram already continued after a session interruption in the last hour.";
       return {
+        waitedFor: waits
+          ? new Set((yield* store.listRequests(rt.threadId)).map(({ toolUseId }) => toolUseId))
+          : undefined,
         restart,
         lostMachine,
         killed,

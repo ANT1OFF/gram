@@ -19,7 +19,7 @@ import {
   WorkerState,
   WorkerQuestion,
   WorkerQuiet,
-  type WorkspaceId,
+  WorkspaceId,
   MergeHoldAtSpawn,
   OwnWords,
 } from "@gram/contracts";
@@ -39,6 +39,7 @@ const SnapshotEntry = Schema.Struct({
   interface: Schema.optionalKey(Schema.String),
   overlapsWith: Schema.Array(Schema.String),
   actionKey: Schema.optionalKey(Schema.String),
+  actNow: Schema.optionalKey(Schema.Array(Schema.String)),
   reportKey: Schema.optionalKey(Schema.String),
   turnEnds: Schema.optionalKey(Schema.Int),
   quietKey: Schema.optionalKey(Schema.String),
@@ -62,6 +63,7 @@ export const storedSnapshot = (snapshot: DigestSnapshot): typeof Snapshot.Type =
           worktreeMissing,
           atWork,
           actionKey,
+          actNow,
           reportKey,
           ...entry
         },
@@ -71,6 +73,7 @@ export const storedSnapshot = (snapshot: DigestSnapshot): typeof Snapshot.Type =
           ...entry,
           ...(agent === undefined ? {} : { agent }),
           ...(actionKey === undefined ? {} : { actionKey }),
+          ...(actNow === undefined ? {} : { actNow }),
           ...(reportKey === undefined ? {} : { reportKey }),
           ...(contract === undefined ? {} : { interface: contract }),
           ...(turnEnds === undefined ? {} : { turnEnds }),
@@ -324,7 +327,12 @@ export const StoredWorkerQuestion = Schema.Struct({
    * notice goes to the worker as theirs, a retry included, never as the server's own work. Absent
    * for a decision the server made, and in records written before this was kept.
    */
-  closedFor: Schema.optionalKey(Schema.Struct({ person: Schema.optionalKey(Schema.String) })),
+  closedFor: Schema.optionalKey(
+    Schema.Struct({
+      person: Schema.optionalKey(Schema.String),
+      workspaceId: Schema.optionalKey(WorkspaceId),
+    }),
+  ),
   /**
    * Whose words closed it: the orchestrator thread's own agent's, or a person's, wherever they wrote
    * them. Absent where nobody can tell, and in records written before this was kept.

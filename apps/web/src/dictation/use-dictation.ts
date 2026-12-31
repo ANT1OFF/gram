@@ -201,6 +201,7 @@ export function useDictation(
 
   const target = useRef(rememberedTarget(api));
   const dictation = useRef<Dictation | undefined>(undefined);
+  const pressedBeforeItWasMade = useRef<DictationTarget | undefined>(undefined);
   const [fetch, setFetch] = useState<SpeechFetch>();
   const fetching = useRef<
     { readonly abort: AbortController; models: readonly SpeechModelId[] } | undefined
@@ -332,6 +333,9 @@ export function useDictation(
       },
     );
     dictation.current = created;
+    const pressed = pressedBeforeItWasMade.current;
+    pressedBeforeItWasMade.current = undefined;
+    if (pressed !== undefined) void created.start(pressed);
     return () => {
       gone = true;
       startGenerationForLatePreflights.current += 1;
@@ -359,10 +363,12 @@ export function useDictation(
       performance,
       mode,
     };
-    void dictation.current?.start(wanted);
+    if (dictation.current !== undefined) void dictation.current.start(wanted);
+    else if (bridge !== undefined) pressedBeforeItWasMade.current = wanted;
   };
   const stop = () => {
     startGenerationForLatePreflights.current += 1;
+    pressedBeforeItWasMade.current = undefined;
     const holding = fetchAwaitingConfirm.current?.holdsStart === true;
     fetchAwaitingConfirm.current = undefined;
     if (!holding) return dictation.current?.stop();
@@ -425,6 +431,7 @@ export function useDictation(
     stop,
     cancel: () => {
       startGenerationForLatePreflights.current += 1;
+      pressedBeforeItWasMade.current = undefined;
       fetchAwaitingConfirm.current = undefined;
       dictation.current?.cancel();
     },

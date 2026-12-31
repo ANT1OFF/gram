@@ -11,7 +11,9 @@ import { DETACHED_GRACE_MS } from "../host/dial.ts";
 import { LocalHostProcess } from "../host/local-process.ts";
 import { CutAtBootRecord } from "./cut-at-boot.ts";
 import { ContinuationBudget } from "./continuation-budget.ts";
+import { KeptAnswersRecord } from "./kept-cards.ts";
 import { OutwardTurns } from "./outward-turns.ts";
+import { defined } from "../defined.ts";
 import type { HostSessionsConnection } from "../host/protocol.ts";
 import type { CostSession } from "./cost-ledger.ts";
 import type { KeepHooks, KeepSessions, KeptSession } from "./kept-session.ts";
@@ -38,6 +40,10 @@ export interface KeptSessionsShape {
    * session is a new one.
    */
   readonly giveUp: (threadId: ThreadId) => Effect.Effect<void>;
+  readonly trackBackground?: (
+    threadId: ThreadId,
+    read: () => KeptSession["background"],
+  ) => KeptSession["background"];
   /** Where the count of a survivor's cost stood at the last event it confirmed. */
   readonly costAt: (threadId: ThreadId) => CostSession | undefined;
   /** Notes where it stands for a session kept here, recorded with the next event it confirms. */
@@ -109,15 +115,27 @@ const recordedIn = (
   save: () => void,
   progressDue: () => boolean,
 ) => {
+  const background = new Map<ThreadId, () => KeptSession["background"]>();
   const costs = new Map<ThreadId, CostSession>();
   for (const [threadId, { cost }] of live) if (cost !== undefined) costs.set(threadId, cost);
   return {
+    trackBackground: (id: ThreadId, read: () => KeptSession["background"]) => {
+      background.set(id, read);
+      return live.get(id)?.background;
+    },
     record: (kept: KeptSession) => {
       const same = live.get(kept.threadId);
-      if (same?.handle !== kept.handle) costs.delete(kept.threadId);
-      else if (same.confirmed === kept.confirmed) return;
+      if (same?.handle !== kept.handle) {
+        costs.delete(kept.threadId);
+        background.delete(kept.threadId);
+      } else if (same.confirmed === kept.confirmed) return;
       const cost = costs.get(kept.threadId);
-      live.set(kept.threadId, { ...kept, ...(cost === undefined ? {} : { cost }) });
+      const work = background.get(kept.threadId)?.();
+      live.set(kept.threadId, {
+        ...kept,
+        ...(work === undefined ? {} : { background: work }),
+        ...(cost === undefined ? {} : { cost }),
+      });
       save();
     },
     progress: (threadId: ThreadId, handle: string, handled: number) => {
@@ -130,6 +148,7 @@ const recordedIn = (
       if (live.get(threadId)?.handle !== handle) return;
       live.delete(threadId);
       costs.delete(threadId);
+      background.delete(threadId);
       save();
     },
     costAt: (threadId: ThreadId) => live.get(threadId)?.cost,
@@ -175,12 +194,16 @@ export const makeKeptSessions = (
       } catch (_unwritableAGramOpenedAfterThisOneFindsNothing) {}
     };
     save();
-    const { record, progress, forget, costAt, noteCost } = recordedIn(live, save, () => {
-      const now = performance.now();
-      if (!detaching && now < progressSaveAt) return false;
-      progressSaveAt = now + PROGRESS_SAVE_MS;
-      return true;
-    });
+    const { record, progress, forget, costAt, noteCost, trackBackground } = recordedIn(
+      live,
+      save,
+      () => {
+        const now = performance.now();
+        if (!detaching && now < progressSaveAt) return false;
+        progressSaveAt = now + PROGRESS_SAVE_MS;
+        return true;
+      },
+    );
     const discard = (threadId: ThreadId) =>
       Effect.suspend(() => {
         const kept = live.get(threadId);
@@ -207,10 +230,19 @@ export const makeKeptSessions = (
       giveUp: (threadId) =>
         Effect.suspend(() => (untaken.has(threadId) ? discard(threadId) : Effect.void)),
       costAt,
+      trackBackground,
       noteCost,
       recorded: () => live.size,
     } satisfies KeptSessionsShape;
   });
+
+/** Where a Gram's state is kept when not on its own disk, so that a Gram that dies leaves it whole. */
+export interface KeptSessionsStore {
+  /** When the Gram before this one was last heard of; absent when it stopped in order. */
+  readonly diedAt?: number;
+  /** Waits until the record as it is now is kept. */
+  readonly settled: Effect.Effect<void>;
+}
 
 const readOwner = (file: string): string | undefined => {
   try {
@@ -240,21 +272,26 @@ const readLeftSessions = (file: string): ReadonlyArray<LeftSession> => {
  * dial in. Which of them are still there is only known then: a session its machine no longer has,
  * or whose machine doesn't come back, ends as it does after any dropped connection.
  *
- * Only a Gram that stopped in order leaves survivors: a running one's record says of none when it
- * was left, so a Gram that dies leaves none. A session whose machine hasn't dialled in when this
+ * Without a store of its state, only a Gram that stopped in order leaves survivors: a running one's
+ * record says of none when it was left, so a Gram that dies leaves none. With one (`store`), every
+ * session of a Gram that died is a survivor, left when that Gram was last heard of. A session whose machine hasn't dialled in when this
  * Gram stops too keeps the time it was first left, so restarts don't put off its end.
  * A session discarded here is left to its machine's host, which ends one nobody follows.
  *
  * A Gram that another one started over the same `file` has replaced while it still ran leaves the
  * record to that one, which took none of its sessions up, and ends them itself as it stops.
  */
-export const makeMachineKeptSessions = (file: string): Effect.Effect<KeptSessionsShape> =>
+export const makeMachineKeptSessions = (
+  file: string,
+  store?: KeptSessionsStore,
+): Effect.Effect<KeptSessionsShape> =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock;
     const now = clock.currentTimeMillisUnsafe();
     const leftAt = new Map<ThreadId, number>();
     const live = new Map<ThreadId, KeptSession>();
-    for (const { leftAt: at, ...kept } of readLeftSessions(file)) {
+    for (const { leftAt: recorded, ...kept } of readLeftSessions(file)) {
+      const at = recorded ?? store?.diedAt;
       if (typeof at !== "number" || now < at || now - at >= DETACHED_GRACE_MS) continue;
       live.set(kept.threadId, kept);
       leftAt.set(kept.threadId, at);
@@ -277,14 +314,25 @@ export const makeMachineKeptSessions = (file: string): Effect.Effect<KeptSession
       const at = detachedAt;
       const all = [...live.values()];
       write(
-        at === undefined ? all : all.map((k) => ({ ...k, leftAt: leftAt.get(k.threadId) ?? at })),
+        at === undefined
+          ? running(all)
+          : all.map((k) => ({ ...k, leftAt: leftAt.get(k.threadId) ?? at })),
       );
     };
-    write([...live.values()]);
-    const { record, progress, forget, costAt, noteCost } = recordedIn(
+    const running = (all: ReadonlyArray<KeptSession>): ReadonlyArray<LeftSession> =>
+      store === undefined ? all : all.map((k) => defined({ ...k, leftAt: leftAt.get(k.threadId) }));
+    write(running([...live.values()]));
+    let progressSaveAt = 0;
+    const { record, progress, forget, costAt, noteCost, trackBackground } = recordedIn(
       live,
       save,
-      () => detachedAt !== undefined,
+      () => {
+        if (detachedAt !== undefined) return true;
+        const at = performance.now();
+        if (store === undefined || at < progressSaveAt) return false;
+        progressSaveAt = at + PROGRESS_SAVE_MS;
+        return true;
+      },
     );
     const discard = (threadId: ThreadId) =>
       Effect.sync(() => {
@@ -308,6 +356,7 @@ export const makeMachineKeptSessions = (file: string): Effect.Effect<KeptSession
         progress,
         forget,
         detaching: () => detachedAt !== undefined,
+        ...(store === undefined ? {} : { saved: store.settled }),
       },
       detach: () => {
         if (detachedAt !== undefined || replaced()) return;
@@ -318,31 +367,35 @@ export const makeMachineKeptSessions = (file: string): Effect.Effect<KeptSession
       giveUp: (threadId) =>
         Effect.suspend(() => (untaken.has(threadId) ? discard(threadId) : Effect.void)),
       costAt,
+      trackBackground,
       noteCost,
       recorded: () => (replaced() ? 0 : live.size),
     } satisfies KeptSessionsShape;
   });
 
 /**
- * The turns a boot closed (`CutAtBootRecord`), the continuation budget (`ContinuationBudget`) and
- * what each open turn did outwardly (`OutwardTurns`), kept in `dataDir` whenever the database is a
+ * The turns a boot closed (`CutAtBootRecord`), the answers to cards that outlived one
+ * (`KeptAnswersRecord`), the continuation budget (`ContinuationBudget`) and what each open turn did outwardly (`OutwardTurns`), kept in `dataDir` whenever the database is a
  * file; for an in-memory database, whose threads don't outlive the run either, nothing recorded and
  * a budget for this run.
  */
 export const bootRecords = (
   dataDir: string,
   databaseFile: string,
-): Layer.Layer<CutAtBootRecord | ContinuationBudget | OutwardTurns> =>
+  store?: KeptSessionsStore,
+): Layer.Layer<CutAtBootRecord | ContinuationBudget | OutwardTurns | KeptAnswersRecord> =>
   databaseFile === ":memory:"
     ? Layer.mergeAll(
         Layer.succeed(CutAtBootRecord, CutAtBootRecord.off),
         Layer.sync(ContinuationBudget, ContinuationBudget.inMemory),
         Layer.sync(OutwardTurns, OutwardTurns.off),
+        Layer.sync(KeptAnswersRecord, KeptAnswersRecord.inMemory),
       )
     : Layer.mergeAll(
         CutAtBootRecord.layer(dataDir),
         ContinuationBudget.layer(dataDir),
         OutwardTurns.layer(dataDir),
+        KeptAnswersRecord.layer(dataDir, store?.settled),
       );
 
 export class KeptSessions extends Context.Service<KeptSessions, KeptSessionsShape>()(
@@ -364,8 +417,9 @@ export class KeptSessions extends Context.Service<KeptSessions, KeptSessionsShap
     keptTerminals: string | undefined,
     databaseFile: string,
     headless = false,
+    store?: KeptSessionsStore,
   ): Layer.Layer<
-    KeptSessions | CutAtBootRecord | ContinuationBudget | OutwardTurns,
+    KeptSessions | CutAtBootRecord | ContinuationBudget | OutwardTurns | KeptAnswersRecord,
     never,
     LocalHostProcess
   > {
@@ -375,10 +429,10 @@ export class KeptSessions extends Context.Service<KeptSessions, KeptSessionsShap
         : headless && databaseFile !== ":memory:"
           ? Layer.effect(
               KeptSessions,
-              makeMachineKeptSessions(join(dataDir, "remote-access", "sessions.json")),
+              makeMachineKeptSessions(join(dataDir, "remote-access", "sessions.json"), store),
             )
           : Layer.succeed(KeptSessions, off),
-      bootRecords(dataDir, databaseFile),
+      bootRecords(dataDir, databaseFile, store),
     );
   }
 

@@ -3,6 +3,7 @@ import { create } from "zustand";
 interface FoldedRoots {
   readonly byThread: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly toggle: (threadId: string, root: string) => void;
+  readonly unfold: (threadId: string, root: string) => void;
 }
 
 /**
@@ -17,4 +18,11 @@ export const useFoldedRoots = create<FoldedRoots>()((set) => ({
       const next = folded.includes(root) ? folded.filter((p) => p !== root) : [...folded, root];
       return { byThread: { ...s.byThread, [threadId]: next } };
     }),
+  unfold: (threadId, root) =>
+    set((s) => ({
+      byThread: {
+        ...s.byThread,
+        [threadId]: (s.byThread[threadId] ?? []).filter((path) => path !== root),
+      },
+    })),
 }));

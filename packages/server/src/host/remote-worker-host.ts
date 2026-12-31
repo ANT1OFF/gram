@@ -71,20 +71,18 @@ import { cutHostText } from "./stop.ts";
 
 const checkedPlaces = (machine: Machine, places: HostThreadPlaces): HostThreadPlaces => ({
   ...places,
-  make: (threadId, files) =>
+  make: (threadId, files, options) =>
     places
-      .make(threadId, files)
+      .make(threadId, files, options)
       .pipe(
         Effect.flatMap((made) =>
           ownThreadFolder(made.path, threadId)
             ? Effect.succeed(made)
-            : places
-                .remove(threadId)
-                .pipe(
-                  Effect.andThen(
-                    Effect.fail(new InvalidState({ message: implausible(machine, made.path) })),
-                  ),
+            : (options?.keep === true ? Effect.void : places.remove(threadId)).pipe(
+                Effect.andThen(
+                  Effect.fail(new InvalidState({ message: implausible(machine, made.path) })),
                 ),
+              ),
         ),
       ),
 });
@@ -117,7 +115,12 @@ export interface Machine {
   /** Why a thread's session mustn't open there now, asked as it goes (`followingSessions`). */
   readonly admit?: (threadId: ThreadId) => string | undefined;
   /** The thread's folder `cwd` there was made again for a person (`folderMadeAgain`). */
-  readonly madeAgain?: (thread: Thread, cwd: string) => Effect.Effect<void>;
+  readonly madeAgain?: (thread: Thread, cwd: string, afresh: boolean) => Effect.Effect<void>;
+  /**
+   * Asked before a new worktree is made there; what it answers is told the folder once it is. A
+   * folder made while the machine's resume runs has nothing to be put back (`openInNewFolders`).
+   */
+  readonly making?: () => (cwd: string) => void;
 }
 
 const offline = (machine: Machine) => `${machine.name} is offline.`;
@@ -147,6 +150,8 @@ const noTerminals = (machine: Machine): Terminals => ({
   subscribe: (terminalId) => Stream.fail(new NotFound({ entity: "terminal", id: terminalId })),
   snapshot: () => Effect.succeed([]),
 });
+
+const PRUNE_WAIT = "30 seconds";
 
 const ownCheckouts = (thread: Thread, machine: Machine) =>
   [thread.checkout, ...(thread.extraCheckouts ?? [])].filter(
@@ -266,11 +271,13 @@ export const machineCheckouts = (
           };
           return main;
         }
+        const made = machine.making?.();
         const created = yield* connection.worktrees
           .create({
             repoPath,
             branch: request.branch,
             ...(request.base === undefined ? {} : { base: request.base }),
+            ...(request.fromOrigin === undefined ? {} : { fromOrigin: request.fromOrigin }),
             ...(request.untrusted === true ? { untrusted: true } : {}),
             openCheckouts,
           })
@@ -311,6 +318,7 @@ export const machineCheckouts = (
                 worktreeSetup: created.checkout.worktreeSetup,
               }),
         };
+        if (!created.reused) yield* Effect.try(() => made?.(checkout.path)).pipe(Effect.ignore);
         return checkout;
       }),
     checkRelease: (thread, options) =>
@@ -322,9 +330,19 @@ export const machineCheckouts = (
     release: (thread, options) =>
       Effect.gen(function* () {
         const removal = options.removeWorktree;
-        if (removal === undefined) return;
+        const own = ownCheckouts(thread, machine);
+        const prune = Effect.forEach(
+          new Set(own.map(repoOf)),
+          (repo) =>
+            (connection.checkpoints?.prune(repo, thread.id) ?? Effect.void).pipe(
+              Effect.timeout(PRUNE_WAIT),
+              Effect.ignore,
+            ),
+          { discard: true },
+        );
+        if (removal === undefined) return yield* prune;
         const used = yield* others(thread);
-        for (const [index, target] of ownCheckouts(thread, machine).entries()) {
+        for (const [index, target] of own.entries()) {
           if (target.kind !== "worktree") continue;
           if (!removal.force) yield* refuseDirty(target);
           yield* connection.worktrees
@@ -345,10 +363,11 @@ export const machineCheckouts = (
               ),
             );
         }
+        yield* prune;
       }),
     discard: (checkout) =>
       Effect.gen(function* () {
-        if (checkout.kind !== "worktree") return;
+        if (checkout.kind !== "worktree" || checkout.worktreeSetup === undefined) return;
         const open = heldCheckoutPaths(onMachine(yield* deps.threads, machine));
         yield* connection.worktrees
           .remove({
@@ -370,9 +389,9 @@ export const machineCheckouts = (
           );
       }),
     present: (path) => connection.git.present(path),
-    restore: (thread, fromPr) =>
+    restore: (thread, fromPr, afresh) =>
       Effect.flatMap(others(thread), (openCheckouts) =>
-        restoreOnMachine(machine, connection, { thread, fromPr, openCheckouts }),
+        restoreOnMachine(machine, connection, { thread, fromPr, afresh, openCheckouts }),
       ),
   };
 };
@@ -565,6 +584,7 @@ export const machineWorkerHost = (
       shared: connection.shared,
       loopback: connection.loopback,
       openPorts: connection.openPorts,
+      checkpoints: connection.checkpoints,
     };
   });
 
@@ -730,8 +750,12 @@ export const machineHosts = (
               (remote.stops.resuming(id) && !remote.stops.isThreadBack(id, threadId)
                 ? "That machine's threads are being put back."
                 : undefined),
-            madeAgain: (thread: Thread, cwd: string) =>
-              folderMadeAgain(remote.stops, id, thread, cwd, connection.git.present),
+            madeAgain: (thread: Thread, cwd: string, afresh: boolean) =>
+              folderMadeAgain(remote.stops, id, thread, { cwd, afresh }, connection.git.present),
+            making: () => {
+              const generation = remote.stops.generation(id);
+              return (cwd: string) => remote.stops.folderDone(id, cwd, generation);
+            },
           };
           const host = yield* machineWorkerHost(machine, connection, deps).pipe(
             Scope.provide(scope),

@@ -236,7 +236,7 @@ export interface ThreadsApi {
    * Recreates the thread's worktree deleted outside Gram, on its branch; with `fromPr`, a
    * branch gone from the repo and `origin` comes back from its PR's head.
    */
-  restoreWorktree(threadId: ThreadId, fromPr?: boolean): Promise<RestoreWorktreeResult>;
+  restoreWorktree(threadId: ThreadId, from?: "pr" | "default"): Promise<RestoreWorktreeResult>;
   /** The last closed threads, newest first, each marked with what changed since. */
   listClosedThreads(): Promise<readonly ClosedThread[]>;
   /**

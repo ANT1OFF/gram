@@ -1,0 +1,514 @@
+{
+  "agents": ["claude", "codex", "opencode", "grok", "antigravity", "copilot"],
+  "ignoredByDefault": [
+    "bun.lock",
+    "bun.lockb",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "Cargo.lock",
+    "Gemfile.lock",
+    "poetry.lock",
+    "uv.lock",
+    "Pipfile.lock",
+    "composer.lock",
+    "mix.lock",
+    "Package.resolved"
+  ],
+  "narrowed": [
+    {
+      "what": "no limits",
+      "charter": {
+        "autonomy": "full",
+        "sendWork": true
+      },
+      "limits": {},
+      "narrowed": []
+    },
+    {
+      "what": "an autonomy never written down",
+      "charter": {},
+      "limits": {
+        "autonomy": "supervised"
+      },
+      "narrowed": ["autonomy"]
+    },
+    {
+      "what": "an autonomy already lower",
+      "charter": {
+        "autonomy": "supervised"
+      },
+      "limits": {
+        "autonomy": "publish"
+      },
+      "narrowed": []
+    },
+    {
+      "what": "default under plan",
+      "charter": {
+        "workerMode": "default"
+      },
+      "limits": {
+        "workerMode": "plan"
+      },
+      "narrowed": ["workerMode"]
+    },
+    {
+      "what": "plan under default",
+      "charter": {
+        "workerMode": "plan"
+      },
+      "limits": {
+        "workerMode": "default"
+      },
+      "narrowed": []
+    },
+    {
+      "what": "acceptEdits under default",
+      "charter": {
+        "workerMode": "acceptEdits"
+      },
+      "limits": {
+        "workerMode": "default"
+      },
+      "narrowed": ["workerMode"]
+    },
+    {
+      "what": "default under acceptEdits",
+      "charter": {
+        "workerMode": "default"
+      },
+      "limits": {
+        "workerMode": "acceptEdits"
+      },
+      "narrowed": []
+    },
+    {
+      "what": "auto under acceptEdits",
+      "charter": {
+        "workerMode": "auto"
+      },
+      "limits": {
+        "workerMode": "acceptEdits"
+      },
+      "narrowed": ["workerMode"]
+    },
+    {
+      "what": "acceptEdits under auto",
+      "charter": {
+        "workerMode": "acceptEdits"
+      },
+      "limits": {
+        "workerMode": "auto"
+      },
+      "narrowed": []
+    },
+    {
+      "what": "dontAsk under auto",
+      "charter": {
+        "workerMode": "dontAsk"
+      },
+      "limits": {
+        "workerMode": "auto"
+      },
+      "narrowed": ["workerMode"]
+    },
+    {
+      "what": "auto under dontAsk",
+      "charter": {
+        "workerMode": "auto"
+      },
+      "limits": {
+        "workerMode": "dontAsk"
+      },
+      "narrowed": []
+    },
+    {
+      "what": "bypassPermissions under dontAsk",
+      "charter": {
+        "workerMode": "bypassPermissions"
+      },
+      "limits": {
+        "workerMode": "dontAsk"
+      },
+      "narrowed": ["workerMode"]
+    },
+    {
+      "what": "dontAsk under bypassPermissions",
+      "charter": {
+        "workerMode": "dontAsk"
+      },
+      "limits": {
+        "workerMode": "bypassPermissions"
+      },
+      "narrowed": []
+    },
+    {
+      "what": "a worker mode left to settings",
+      "charter": {},
+      "limits": {
+        "workerMode": "dontAsk"
+      },
+      "narrowed": ["workerMode"]
+    },
+    {
+      "what": "a worker mode left to settings, under the freest",
+      "charter": {},
+      "limits": {
+        "workerMode": "bypassPermissions"
+      },
+      "narrowed": []
+    },
+    {
+      "what": "sending work",
+      "charter": {
+        "sendWork": true
+      },
+      "limits": {
+        "sendWork": false
+      },
+      "narrowed": ["sendWork"]
+    },
+    {
+      "what": "every connector",
+      "charter": {},
+      "limits": {
+        "connectors": {
+          "allow": ["linear"]
+        }
+      },
+      "narrowed": ["connectors"]
+    },
+    {
+      "what": "connectors denied one by one",
+      "charter": {
+        "connectors": {
+          "deny": ["mail"]
+        }
+      },
+      "limits": {
+        "connectors": {
+          "allow": ["linear"]
+        }
+      },
+      "narrowed": ["connectors"]
+    },
+    {
+      "what": "a connector's name in another case",
+      "charter": {
+        "connectors": {
+          "allow": ["Linear"]
+        }
+      },
+      "limits": {
+        "connectors": {
+          "allow": ["linear"]
+        }
+      },
+      "narrowed": ["connectors"]
+    },
+    {
+      "what": "an address a pattern lets in",
+      "charter": {
+        "connectors": {
+          "allow": ["https://a.example.com/mcp"]
+        }
+      },
+      "limits": {
+        "connectors": {
+          "allow": ["https://*.example.com/mcp"]
+        }
+      },
+      "narrowed": []
+    },
+    {
+      "what": "an address no pattern lets in",
+      "charter": {
+        "connectors": {
+          "allow": ["https://a.example.org/mcp"]
+        }
+      },
+      "limits": {
+        "connectors": {
+          "allow": ["https://*.example.com/mcp"]
+        }
+      },
+      "narrowed": ["connectors"]
+    },
+    {
+      "what": "a pattern under an address",
+      "charter": {
+        "connectors": {
+          "allow": ["https://*.example.com/mcp"]
+        }
+      },
+      "limits": {
+        "connectors": {
+          "allow": ["https://a.example.com/mcp"]
+        }
+      },
+      "narrowed": ["connectors"]
+    },
+    {
+      "what": "a merge review never written down",
+      "charter": {},
+      "limits": {
+        "mergeReviewPolicy": "automatic"
+      },
+      "narrowed": []
+    },
+    {
+      "what": "merge review",
+      "charter": {
+        "mergeReviewPolicy": "solo"
+      },
+      "limits": {
+        "mergeReviewPolicy": "automatic"
+      },
+      "narrowed": ["mergeReviewPolicy"]
+    },
+    {
+      "what": "a repository's own review under the general limit",
+      "charter": {
+        "repoMergeReviewPolicies": [
+          {
+            "repo": "acme/api",
+            "policy": "solo"
+          }
+        ]
+      },
+      "limits": {
+        "mergeReviewPolicy": "bot"
+      },
+      "narrowed": ["repoMergeReviewPolicies"]
+    },
+    {
+      "what": "a repository's own review already closer",
+      "charter": {
+        "repoMergeReviewPolicies": [
+          {
+            "repo": "acme/api",
+            "policy": "bot"
+          }
+        ]
+      },
+      "limits": {
+        "mergeReviewPolicy": "automatic"
+      },
+      "narrowed": []
+    },
+    {
+      "what": "a repository named in another case",
+      "charter": {
+        "repoMergeReviewPolicies": [
+          {
+            "repo": "Acme/api",
+            "policy": "solo"
+          }
+        ]
+      },
+      "limits": {
+        "mergeReviewPolicy": "solo",
+        "repoMergeReviewPolicies": {
+          "acme/API": "automatic"
+        }
+      },
+      "narrowed": ["repoMergeReviewPolicies"]
+    },
+    {
+      "what": "a repository the project doesn't name",
+      "charter": {
+        "mergeReviewPolicy": "solo"
+      },
+      "limits": {
+        "repoMergeReviewPolicies": {
+          "acme/api": "automatic"
+        }
+      },
+      "narrowed": ["repoMergeReviewPolicies"]
+    },
+    {
+      "what": "a repository the general limit covers",
+      "charter": {
+        "mergeReviewPolicy": "solo"
+      },
+      "limits": {
+        "mergeReviewPolicy": "bot",
+        "repoMergeReviewPolicies": {
+          "acme/api": "automatic"
+        }
+      },
+      "narrowed": ["mergeReviewPolicy"]
+    },
+    {
+      "what": "a site in another case",
+      "charter": {
+        "browserSites": ["GitHub.com"]
+      },
+      "limits": {
+        "browserSites": ["github.com"]
+      },
+      "narrowed": []
+    },
+    {
+      "what": "a site too many",
+      "charter": {
+        "browserSites": ["github.com", "evil.example"]
+      },
+      "limits": {
+        "browserSites": ["github.com"]
+      },
+      "narrowed": ["browserSites"]
+    },
+    {
+      "what": "an entry that names no site",
+      "charter": {
+        "browserSites": ["github.com", "https://evil.example/"]
+      },
+      "limits": {
+        "browserSites": ["github.com"]
+      },
+      "narrowed": []
+    },
+    {
+      "what": "no list of sites",
+      "charter": {
+        "browserSites": []
+      },
+      "limits": {
+        "browserSites": ["github.com"]
+      },
+      "narrowed": ["browserSites"]
+    },
+    {
+      "what": "an app in another case",
+      "charter": {
+        "browserApps": ["com.apple.safari"]
+      },
+      "limits": {
+        "browserApps": ["com.apple.Safari"]
+      },
+      "narrowed": ["browserApps"]
+    },
+    {
+      "what": "the lockfiles ignored by default",
+      "charter": {},
+      "limits": {
+        "overlapIgnorePaths": ["bun.lock"]
+      },
+      "narrowed": ["overlapIgnorePaths"]
+    },
+    {
+      "what": "lockfiles, all allowed",
+      "charter": {},
+      "limits": {
+        "overlapIgnorePaths": [
+          "bun.lock",
+          "bun.lockb",
+          "package-lock.json",
+          "npm-shrinkwrap.json",
+          "yarn.lock",
+          "pnpm-lock.yaml",
+          "Cargo.lock",
+          "Gemfile.lock",
+          "poetry.lock",
+          "uv.lock",
+          "Pipfile.lock",
+          "composer.lock",
+          "mix.lock",
+          "Package.resolved"
+        ]
+      },
+      "narrowed": []
+    },
+    {
+      "what": "a file by its name anywhere",
+      "charter": {
+        "overlapIgnorePaths": ["apps/web/bun.lock"]
+      },
+      "limits": {
+        "overlapIgnorePaths": ["bun.lock"]
+      },
+      "narrowed": []
+    }
+  ],
+  "workerModels": [
+    {
+      "model": {
+        "agent": "claude",
+        "model": "opus"
+      },
+      "taken": true
+    },
+    {
+      "model": {
+        "agent": "codex",
+        "model": "gpt",
+        "profileId": "p1",
+        "variant": "xhigh",
+        "speed": "fast",
+        "useFor": "Reviews.",
+        "default": true
+      },
+      "taken": true
+    },
+    {
+      "model": {
+        "tier": "lead"
+      },
+      "taken": true
+    },
+    {
+      "model": {
+        "tier": "top",
+        "agent": "claude",
+        "variant": "high"
+      },
+      "taken": true
+    },
+    {
+      "model": {
+        "model": "opus"
+      },
+      "taken": false
+    },
+    {
+      "model": {
+        "agent": "gemini",
+        "model": "pro"
+      },
+      "taken": false
+    },
+    {
+      "model": {
+        "agent": "claude",
+        "model": "opus",
+        "secret": "x"
+      },
+      "taken": false
+    },
+    {
+      "model": {
+        "tier": "top",
+        "variant": "max"
+      },
+      "taken": false
+    },
+    {
+      "model": {
+        "tier": "top",
+        "agent": "grok"
+      },
+      "taken": false
+    },
+    {
+      "model": {
+        "agent": "claude",
+        "model": "opus",
+        "useFor": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "taken": false
+    }
+  ]
+}

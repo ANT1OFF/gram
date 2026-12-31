@@ -351,7 +351,7 @@ export const workspaceAppToolsLayer = (options: SettingsToolsOptions = {}) =>
               rows: [
                 {
                   key: "workspace.autonomy",
-                  label: "Autonomy",
+                  label: "Pushes and merges",
                   before: null,
                   after: autonomyText(autonomyOf(charter)),
                 },
@@ -647,7 +647,7 @@ export const workspaceAppToolsLayer = (options: SettingsToolsOptions = {}) =>
               });
               rows.push({
                 key: "workspace.autonomy",
-                label: "Autonomy",
+                label: "Pushes and merges",
                 before: autonomyText(autonomyOf(charter)),
                 after: autonomyText(input.autonomy),
               });

@@ -21,9 +21,12 @@ const world = (options: {
   readonly flush?: Effect.Effect<number | undefined>;
   /** What its host names in its hello; one that counts what runs detached on it when left out. */
   readonly features?: ReadonlyArray<string>;
+  /** Whether a spawn holds a seat there. */
+  readonly spawning?: boolean;
 }) => {
   const stops = makeStopMarks();
   const cancelled: string[] = [];
+  const asked: string[] = [];
   const deps = {
     hosts: {
       connection: () =>
@@ -31,12 +34,14 @@ const world = (options: {
           hello: { capabilities: [], features: options.features ?? ["stop-detached"] },
           stop: {
             cancel: Effect.sync(() => void cancelled.push("cancel")),
-            prepare: () =>
-              Effect.map(options.answer ?? Effect.succeed({ idle: true }), (said) => ({
+            prepare: () => {
+              asked.push("prepare");
+              return Effect.map(options.answer ?? Effect.succeed({ idle: true }), (said) => ({
                 ...said,
                 busy: IDLE,
                 kept: [],
-              })),
+              }));
+            },
           },
         }),
       stops,
@@ -44,8 +49,9 @@ const world = (options: {
     store: { listThreads: Effect.succeed(THREADS) },
     runtimes: { restSession: () => Effect.succeed("rested") },
     ...(options.flush === undefined ? {} : { sharedFlush: () => options.flush! }),
+    ...(options.spawning === undefined ? {} : { spawning: () => options.spawning! }),
   } as unknown as StopResumeDeps;
-  return { deps, stops, cancelled };
+  return { deps, stops, cancelled, asked };
 };
 
 describe("readying a machine to stop, not forced", () => {
@@ -99,6 +105,20 @@ describe("readying a machine to stop, not forced", () => {
         expect(yield* prepareStop(deps, MACHINE)).toMatchObject({ idle: true, idleChecked: true });
         expect(stops.holding(MACHINE)).toBe(true);
       }),
+  );
+
+  it.effect("is no idle while a worker is on its way to it, and its host isn't asked", () =>
+    Effect.gen(function* () {
+      const { deps, stops, asked } = world({ flush: Effect.succeed(0), spawning: true });
+      expect(yield* prepareStop(deps, MACHINE)).toMatchObject({
+        idle: false,
+        note: "A worker is on its way to it.",
+      });
+      expect(asked).toEqual([]);
+      expect(stops.holding(MACHINE)).toBe(false);
+      // A forced stop goes on whatever comes.
+      expect((yield* prepareStop(deps, MACHINE, { force: true })).idle).toBe(true);
+    }),
   );
 
   it.effect("says nothing checked of a host that can't count what runs detached on it", () =>

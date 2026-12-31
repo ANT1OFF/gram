@@ -1,6 +1,8 @@
 import * as fs from "node:fs";
 import { devNull } from "node:os";
 import * as nodePath from "node:path";
+import { fileURLToPath } from "node:url";
+import { isUnreviewed } from "./git-config-keys.ts";
 import { tryRealPathSync } from "./paths.ts";
 
 export interface ConfigEntry {
@@ -57,10 +59,9 @@ export const neutralValue = (key: string, value: string | undefined): string | u
     return value === undefined || BOOLEAN.test(value) ? undefined : "false";
   if (k === "core.sshcommand") return "ssh";
   if (k === "core.editor" || k === "sequence.editor") return ":";
-  if (k === "core.pager" || /^pager\..+$/.test(k)) return "cat";
+  if (k === "core.pager" || k.startsWith("pager.")) return "cat";
   if (
     k === "core.askpass" ||
-    k === "core.gitproxy" ||
     k === "core.alternaterefscommand" ||
     k === "interactive.difffilter" ||
     k === "gpg.ssh.defaultkeycommand"
@@ -69,24 +70,45 @@ export const neutralValue = (key: string, value: string | undefined): string | u
   if (k === "gpg.program" || k === "gpg.openpgp.program") return "gpg";
   if (k === "gpg.x509.program") return "gpgsm";
   if (k === "gpg.ssh.program") return "ssh-keygen";
-  if (k === "credential.helper" || /^credential\..+\.helper$/.test(k)) return "";
-  if (/^filter\..+\.(?:clean|smudge|process)$/.test(k)) return "";
-  if (/^filter\..+\.required$/.test(k)) return "false";
-  if (/^diff\..+\.textconv$/.test(k)) return "cat";
-  if (/^merge\..+\.driver$/.test(k)) return "false";
-  if (/^remote\..+\.uploadpack$/.test(k)) return "git-upload-pack";
-  if (/^remote\..+\.receivepack$/.test(k)) return "git-receive-pack";
-  if (/^trailer\..+\.(?:cmd|command)$/.test(k)) return "true";
-  if (/^(?:difftool|mergetool)\..+\.cmd$/.test(k)) return "false";
-  if (/^lfs\.customtransfer\..+\.path$/.test(k)) return "false";
+  if (k === "credential.helper" || /^credential\..*\.helper$/s.test(k)) return "";
+  if (/^filter\..*\.(?:clean|smudge|process)$/s.test(k)) return "";
+  if (/^filter\..*\.required$/s.test(k)) return "false";
+  if (/^diff\..*\.textconv$/s.test(k)) return "cat";
+  if (/^merge\..*\.driver$/s.test(k)) return "false";
+  if (/^trailer\..*\.(?:cmd|command)$/s.test(k)) return "true";
+  if (/^(?:difftool|mergetool)\..*\.cmd$/s.test(k)) return "false";
+  if (/^lfs\.customtransfer\..*\.path$/s.test(k)) return "false";
   if (k === "lfs.standalonetransferagent") return "";
-  if (/^lfs\.extension\..+\.(?:clean|smudge)$/.test(k)) return "cat";
-  if (/^submodule\..+\.update$/.test(k))
+  if (/^lfs\.extension\..*\.(?:clean|smudge)$/s.test(k)) return "cat";
+  if (/^submodule\..*\.update$/s.test(k))
     return value !== undefined && value.startsWith("!") ? "checkout" : undefined;
   return undefined;
 };
 
-const OWN_TLS = /^http\.(?:.+\.)?(?:sslcainfo|sslcapath|sslcert|sslkey|pinnedpubkey)$/;
+const switchedOff = (
+  key: string,
+  value: string | undefined,
+): ReadonlyArray<readonly [string, string]> => {
+  const k = key.toLowerCase();
+  if (k === "gc.recentobjectshook")
+    return [
+      ["gc.auto", "0"],
+      ["maintenance.auto", "false"],
+    ];
+  if (/^hook\..*\.(?:command|event)$/s.test(k))
+    return [[`${key.slice(0, key.lastIndexOf("."))}.enabled`, "false"]];
+  if (k === "core.gitproxy") return [["protocol.git.allow", "never"]];
+  if (
+    (/^remote\..*\.uploadpack$/s.test(k) && value !== "git-upload-pack") ||
+    (/^remote\..*\.receivepack$/s.test(k) && value !== "git-receive-pack")
+  )
+    return [["protocol.file.allow", "never"]];
+  return [];
+};
+
+const PLAIN_VALUE = /^(?:true|false|yes|no|on|off|-?\d+[kmg]?)?$/i;
+
+const OWN_TLS = /^http\.(?:.*\.)?(?:sslcainfo|sslcapath|sslcert|sslkey|pinnedpubkey)$/s;
 
 const httpKey = (key: string): { readonly url?: string; readonly name: string } | undefined => {
   const match = /^http\.(?:(.+)\.)?([^.]+)$/.exec(key);
@@ -163,12 +185,40 @@ export const pinnedTransport = (
 
 const isExternalDiff = (key: string): boolean => {
   const k = key.toLowerCase();
-  return k === "diff.external" || /^diff\..+\.command$/.test(k);
+  return k === "diff.external" || /^diff\..*\.command$/s.test(k);
 };
 
-const isInclude = (key: string): boolean => {
-  const k = key.toLowerCase();
-  return k === "include.path" || /^includeif\..+\.path$/.test(k);
+const isConditionalInclude = (key: string): boolean =>
+  /^includeif\..*\.path$/s.test(key.toLowerCase());
+
+const isInclude = (key: string): boolean =>
+  key.toLowerCase() === "include.path" || isConditionalInclude(key);
+
+/** Whether the repository itself includes a file only sometimes (`includeIf.<condition>.path`). */
+export const includesOnCondition = (entries: ReadonlyArray<ConfigEntry>): boolean =>
+  entries.some((entry) => REPO_SCOPES.has(entry.scope) && isConditionalInclude(entry.key));
+
+/**
+ * The files `entries`, read from the config file `file`, include, whatever a condition says now: a
+ * git Gram starts may start another in a new worktree, on another branch, where it holds.
+ * `undefined` when one is named in a way only git can follow (`~user/`, `%(prefix)/`).
+ */
+export const includedFiles = (
+  file: string,
+  entries: ReadonlyArray<ConfigEntry>,
+  home: string,
+): ReadonlyArray<string> | undefined => {
+  const files: Array<string> = [];
+  for (const { key, value } of entries) {
+    if (!isInclude(key) || value === undefined || value === "") continue;
+    if (/^(?:~[^/]|%\()/.test(value)) return undefined;
+    files.push(
+      value.startsWith("~/")
+        ? nodePath.join(home, value.slice(2))
+        : nodePath.resolve(nodePath.dirname(file), value),
+    );
+  }
+  return files;
 };
 
 const ALWAYS: ReadonlyArray<readonly [string, string]> = [
@@ -202,6 +252,16 @@ export interface Guard {
    * `sslCert`, `sslKey`, `pinnedPubkey`), which no value can neutralise: an empty one breaks TLS.
    */
   readonly ownTls?: boolean;
+  /**
+   * Program keys whose name isn't UTF-8 text, so that no pair can name them, and remotes' URLs
+   * that hold a line break, which git's own list of them (`git remote get-url`) can't tell apart.
+   */
+  readonly unnameable?: ReadonlyArray<string>;
+  /**
+   * Keys the repository gives more than a number or a yes or no that Gram hasn't reviewed
+   * (`isUnreviewed`). One the installed git reads might name a program.
+   */
+  readonly unreviewed?: ReadonlyArray<string>;
   /** The user's own `http.*` entries (system, global, command), for `pinnedTransport`. */
   readonly userHttp?: ReadonlyArray<ConfigEntry>;
 }
@@ -214,8 +274,15 @@ export const redirectedBy = (guard: Guard, url: string): boolean =>
 
 /**
  * The guard for one listing: the repository's program keys, put back to the user's values or off.
- * `nested` is what its submodules' own config files hold, as local entries: a git that does start
- * inside one inherits these pairs, which win over that config too.
+ * `nested` is what else a git started from this one may read, as local entries: its submodules' and
+ * other worktrees' own config files, and what is included on a condition. It inherits these pairs,
+ * which win over that config too.
+ *
+ * Some keys no later value takes back: git runs every value it lists (`gc.recentObjectsHook`), or
+ * the first (`core.gitProxy`, a remote's `uploadpack` and `receivepack`), or whatever the user's
+ * own value (`hook.<name>.event`). What would start such a program is switched off instead:
+ * automatic gc, that hook, `git://`, or remotes that are folders on this computer (over any other
+ * transport the remote's own machine runs the pack program).
  */
 export const guardFor = (
   entries: ReadonlyArray<ConfigEntry>,
@@ -227,6 +294,8 @@ export const guardFor = (
   const handled = new Set<string>();
   const prefixes: Array<string> = [];
   const remotes: Array<string> = [];
+  const unnameable: Array<string> = [];
+  const unreviewed = new Set<string>();
   let ownTls = false;
   handled.add("core.fsmonitor");
   pairs.push(["core.fsmonitor", "false"]);
@@ -244,12 +313,20 @@ export const guardFor = (
     if (!REPO_SCOPES.has(entry.scope)) continue;
     if (isInclude(entry.key)) includes = true;
     if (OWN_TLS.test(entry.key.toLowerCase())) ownTls = true;
-    if (/^url\..+\.(?:insteadof|pushinsteadof)$/.test(entry.key) && entry.value !== undefined)
+    if (/^url\..*\.(?:insteadof|pushinsteadof)$/s.test(entry.key) && entry.value !== undefined)
       prefixes.push(entry.value);
-    const remote = /^remote\.(.+)\.[^.]+$/.exec(entry.key)?.[1];
+    const remote = /^remote\.(.+)\.[^.]+$/s.exec(entry.key)?.[1];
     if (remote !== undefined) remotes.push(remote);
     if (isExternalDiff(entry.key)) noExtDiff = true;
     const neutral = neutralValue(entry.key, entry.value);
+    const off = switchedOff(entry.key, entry.value);
+    pairs.push(...off);
+    if ((neutral !== undefined || off.length > 0) && entry.key.includes("\uFFFD"))
+      unnameable.push(entry.key);
+    if (/^remote\..*\.(?:push)?url$/s.test(entry.key) && entry.value?.includes("\n") === true)
+      unnameable.push(entry.key);
+    if (isUnreviewed(entry.key) && entry.value !== undefined && !PLAIN_VALUE.test(entry.value))
+      unreviewed.add(entry.key);
     if (neutral === undefined || handled.has(entry.key)) continue;
     handled.add(entry.key);
     pairs.push([entry.key, neutral]);
@@ -261,7 +338,46 @@ export const guardFor = (
   const userHttp = entries.filter(
     (entry) => !REPO_SCOPES.has(entry.scope) && entry.key.toLowerCase().startsWith("http."),
   );
-  return { pairs, noExtDiff, includes, redirects: { prefixes, remotes }, ownTls, userHttp };
+  return {
+    pairs,
+    noExtDiff,
+    includes,
+    redirects: { prefixes, remotes },
+    ownTls,
+    unnameable,
+    unreviewed: [...unreviewed],
+    userHttp,
+  };
+};
+
+const shellWord = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * The receive-pack command for a push to a folder on this computer, whose own config and hooks git
+ * would otherwise follow: it takes none of the pushing git's settings, so they are named again.
+ */
+export const guardedReceivePack = (pairs: ReadonlyArray<readonly [string, string]>): string =>
+  [
+    `GIT_CONFIG_COUNT=${pairs.length}`,
+    ...pairs.flatMap(([key, value], i) => [
+      `GIT_CONFIG_KEY_${i}=${shellWord(key)}`,
+      `GIT_CONFIG_VALUE_${i}=${shellWord(value)}`,
+    ]),
+    "git-receive-pack",
+  ].join(" ");
+
+/** The folder a remote's URL names on this computer, as git tells one, or `undefined`. */
+export const localRemotePath = (url: string): string | undefined => {
+  if (/^file:\/\//i.test(url)) {
+    try {
+      return fileURLToPath(url);
+    } catch {
+      return url.slice("file://".length);
+    }
+  }
+  if (/^[a-z][a-z0-9+.-]*:(?:\/\/|:)/i.test(url)) return undefined;
+  if (process.platform === "win32" && /^[a-z]:/i.test(url)) return url;
+  return /^[^/]*:/.test(url) ? undefined : url;
 };
 
 /** `env` with `pairs` as the next `GIT_CONFIG_*` entries after any already set. */
@@ -401,6 +517,20 @@ export const nestedCommonDir = (gitDir: string): string | undefined => {
   return named === "" ? undefined : nodePath.resolve(gitDir, named);
 };
 
+/** The config files the repository's linked worktrees each have of their own, where one does. */
+export const worktreeConfigFiles = (commonDir: string): ReadonlyArray<string> => {
+  const folder = nodePath.join(commonDir, "worktrees");
+  let names: ReadonlyArray<string>;
+  try {
+    names = fs.readdirSync(folder);
+  } catch {
+    return [];
+  }
+  return names
+    .map((name) => nodePath.join(folder, name, "config.worktree"))
+    .filter((path) => fs.existsSync(path));
+};
+
 /** A submodule git folder's config files, in the order git reads them. */
 export const submoduleConfigFiles = (gitDir: string): ReadonlyArray<string> => [
   nodePath.join(gitDir, "config"),
@@ -470,6 +600,7 @@ export const discoverySignature = (
     markConfigOf(nested);
   }
   for (const path of gitlinkDotGits) markFollowed(path);
+  for (const path of worktreeConfigFiles(commonDir)) markFollowed(path);
   const submodules = submoduleGitDirs(commonDir);
   if (submodules === undefined) parts.push("submodules:too-many");
   else for (const sub of submodules) markConfigOf(sub);

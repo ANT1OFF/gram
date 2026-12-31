@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqlClient } from "../platform/unstable.ts";
+import { clonedTestStore } from "./test-database.ts";
 import { ThreadStore } from "./thread-store.ts";
 import { anotherPersonWrote, othersWrote, wordsOfMessage } from "./thread-words.ts";
 
@@ -42,7 +43,7 @@ const make = (id: ThreadId, more: Partial<Thread> = {}) =>
   });
 
 const withStore = <A, E>(effect: Effect.Effect<A, E, ThreadStore | SqlClient.SqlClient>) =>
-  effect.pipe(Effect.provide(ThreadStore.layerSqlite(":memory:").pipe(Layer.orDie)));
+  effect.pipe(Effect.provide(clonedTestStore.pipe(Layer.orDie)));
 
 describe("whose words a message brings", () => {
   it.each([

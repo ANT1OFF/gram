@@ -196,12 +196,19 @@ export function createFilesMock(world: MockWorld): FilesApi & FilesMockControls 
     },
     fsSearch: async (threadId, query, options = {}) => {
       await world.delay(30);
-      return searchMockFiles(thread(threadId).checkout.path, query, options);
+      const { root = thread(threadId).checkout.path, ...asked } = options;
+      if (!checkoutRoots(thread(threadId)).includes(root))
+        throw invalid(`${root} isn't one of this thread's folders`);
+      return searchMockFiles(root, query, asked);
     },
     fsFiles: async (target) => {
       await world.delay(20);
       return listMockFileNames(
-        "threadId" in target ? effectiveCheckout(thread(target.threadId)).path : target.path,
+        "threadId" in target
+          ? target.path === undefined
+            ? effectiveCheckout(thread(target.threadId)).path
+            : threadPath(target.path, target.threadId)
+          : target.path,
       );
     },
     projectVocabulary: async (threadId) => {

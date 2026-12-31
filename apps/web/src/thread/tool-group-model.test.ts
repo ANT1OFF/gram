@@ -102,11 +102,31 @@ describe("toolRuns", () => {
     expect(toolRuns(parts).starts.get(1)).toEqual([parts[1], parts[2]]);
   });
 
-  it("keeps a subagent's card out of a run, and lets it split one", () => {
-    const parts = [tool("Read"), tool("Task"), tool("Read"), tool("Bash")];
+  it("folds subagents among themselves, a lone one too, and never with other calls", () => {
+    const parts = [
+      tool("Read"),
+      tool("Task"),
+      tool("Read"),
+      tool("Bash"),
+      tool("Agent"),
+      tool("Agent"),
+    ];
     const { starts, absorbed } = toolRuns(parts);
+    expect([...starts.keys()]).toEqual([1, 2, 4]);
+    expect(starts.get(4)).toEqual([parts[4], parts[5]]);
+    expect([...absorbed]).toEqual([3, 5]);
+  });
+
+  it("folds only the subagents of a reply still under way", () => {
+    const parts = [tool("Read"), tool("Bash"), tool("Agent"), tool("Agent")];
+    const { starts, absorbed } = toolRuns(parts, undefined, undefined, true);
     expect([...starts.keys()]).toEqual([2]);
     expect([...absorbed]).toEqual([3]);
+  });
+
+  it("leaves a subagent that a closed fold holds apart as its own card", () => {
+    const { starts } = toolRuns([tool("Agent"), tool("Agent")], new Set([0]));
+    expect([...starts.keys()]).toEqual([1]);
   });
 });
 
@@ -308,6 +328,21 @@ describe("turnFolds", () => {
     const parts = [text("a"), text("final"), chapter, tool("Bash")];
     const fold = turnFolds([user("u"), reply("r", parts)], false).get("r")!;
     expect([...fold.hidden]).toEqual([2, 3]);
+  });
+
+  it("keeps the subagents behind one bar together until the last is done", () => {
+    const thought = { type: "reasoning", text: "", state: "done" } as MessagePart;
+    const busy = { ...tool("Agent"), toolCallId: "busy" } as MessagePart;
+    const failed = { ...tool("Agent"), state: "output-error", errorText: "No" } as MessagePart;
+    const bar = [tool("Agent"), thought, busy, failed];
+    const parts = [tool("Bash"), tool("Read"), text("a"), ...bar, text("b")];
+    const turn = [user("u"), reply("r", parts)];
+    const during = turnFolds(turn, true, new Set(["busy"])).get("r")!;
+    expect([...during.hidden]).toEqual([0, 1, 2, 4]);
+    expect([...toolRuns(parts, during.apart).starts]).toEqual([[3, [parts[3], busy, failed]]]);
+    const after = turnFolds(turn, true).get("r")!;
+    expect([...after.hidden]).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(after.apart.has(6)).toBe(true);
   });
 
   it("has no row for a turn with nothing to fold", () => {

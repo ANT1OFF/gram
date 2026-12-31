@@ -44,7 +44,8 @@ const LIST_MAX = 20;
 const entry = (mode: string, oid: string): Entry | undefined =>
   /^0+$/.test(mode) ? undefined : { mode, oid };
 
-const parseRaw = (stdout: string): ReadonlyArray<Change> => {
+/** The entries of `git diff-tree -r -z --raw`. */
+export const parseRaw = (stdout: string): ReadonlyArray<Change> => {
   const fields = stdout.split("\0");
   const changes: Array<Change> = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
@@ -114,7 +115,8 @@ const kindOf = (abs: string): { readonly kind: FsKind; readonly stat?: fs.Stats 
   }
 };
 
-const ancestorsOf = (rel: string): ReadonlyArray<string> => {
+/** The folders above `rel`, outermost first. */
+export const ancestorsOf = (rel: string): ReadonlyArray<string> => {
   const parts = rel.split("/");
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
 };

@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type { SqlClient } from "../platform/unstable.ts";
 import { DAY_MS } from "../zone-time.ts";
+import { loadThreads, namingThreads, threadsStillLate } from "./late-loading.ts";
 import { pruneHistory } from "./history-prune.ts";
 import { readOffLoop } from "./read-worker.ts";
 
@@ -58,8 +59,28 @@ export const CLEANUP_READS: ReadonlyArray<string> = [
 const idsBut = (rows: ReadonlyArray<{ readonly id: string }>, not: ReadonlySet<string>) =>
   rows.map((row) => row.id).filter((id) => !not.has(id));
 
+const LATE_GONE = `SELECT value AS id FROM json_each(?) WHERE value ${NOT_CLOSED}`;
+
+const deleteOf =
+  (sql: SqlClient.SqlClient, { table, openKeeps }: (typeof BY_THREAD)[number]) =>
+  (gone: ReadonlyArray<string>) =>
+    gone.length === 0
+      ? Effect.void
+      : sql.unsafe(
+          `DELETE FROM ${table} WHERE thread_id IN (SELECT value FROM json_each(?))
+            AND ${goneIn("thread_id", openKeeps)}`,
+          [JSON.stringify(gone)],
+        );
+
 const cleanUpThreads = (sql: SqlClient.SqlClient, { startedAt, takenOut }: CleanUpBounds) =>
   Effect.gen(function* () {
+    const late = threadsStillLate(sql).filter(({ closed }) => closed);
+    if (late.length > 0) {
+      const ids = JSON.stringify(late.map(({ id }) => id));
+      const gone = idsBut(yield* sql.unsafe<{ id: string }>(LATE_GONE, [ids]), takenOut);
+      yield* loadThreads(sql, gone);
+      yield* deleteOf(sql, BY_THREAD[0])(gone);
+    }
     for (const each of BY_THREAD) {
       const query = threadsIn(each);
       let after = "";
@@ -69,12 +90,7 @@ const cleanUpThreads = (sql: SqlClient.SqlClient, { startedAt, takenOut }: Clean
           found.filter((row) => Number(row.gone) !== 0),
           takenOut,
         );
-        if (gone.length > 0)
-          yield* sql.unsafe(
-            `DELETE FROM ${each.table} WHERE thread_id IN (SELECT value FROM json_each(?))
-              AND ${goneIn("thread_id", each.openKeeps)}`,
-            [JSON.stringify(gone)],
-          );
+        yield* deleteOf(sql, each)(gone);
         const last = found.at(-1);
         if (last === undefined || found.length < THREADS_AT_ONCE) break;
         after = last.id;
@@ -87,7 +103,7 @@ const cleanUpThreads = (sql: SqlClient.SqlClient, { startedAt, takenOut }: Clean
           AND at < ? AND ${goneIn("thread_id", true)}`,
         [JSON.stringify(reporting), startedAt],
       );
-  });
+  }).pipe(namingThreads);
 
 const cleanUpWaits = (sql: SqlClient.SqlClient, before: number) =>
   Effect.gen(function* () {

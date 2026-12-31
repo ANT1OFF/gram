@@ -25,6 +25,12 @@ export const CheckoutRequest = Schema.Union([
     kind: Schema.Literal("newWorktree"),
     branch: Schema.String,
     base: Schema.optionalKey(Schema.String),
+    /**
+     * `branch` is one `origin` has, to go on with from its commit there (`takeUpOriginBranch`), and
+     * `base` is `origin/<branch>`. A machine older than this answers with another base. `ifThere`:
+     * a new branch where `origin` has none of that name, and never `origin`'s default.
+     */
+    fromOrigin: Schema.optionalKey(Schema.Literals([true, "ifThere"])),
     /** The branch is someone else's (`Checkout.untrusted`); only ever narrows what is copied in. */
     untrusted: Schema.optionalKey(Schema.Boolean),
     /**

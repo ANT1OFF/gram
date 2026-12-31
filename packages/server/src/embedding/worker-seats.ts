@@ -134,6 +134,7 @@ const KnownSeatRefusal = Schema.Literals([
   "other_orchestrator",
   "environment_mismatch",
   "released",
+  "pausing",
 ]);
 const isKnownSeatRefusal = Schema.is(KnownSeatRefusal);
 

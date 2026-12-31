@@ -1,5 +1,6 @@
 import { DEFAULT_LOCAL_CHECK_TIMEOUT_MS, type InspectedWorktreeHook } from "@gram/contracts";
 import { hostServes, type HostCheckResult } from "@gram/contracts/host";
+import { unservedReason } from "../host/commands-none.ts";
 import { randomUUID } from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -100,7 +101,10 @@ export const runMachineCheck = ({
       const checks = connection.value.checks;
       if (checks === undefined)
         return failed(
-          `${name}'s gram-host is older than this Gram and runs no local checks; run the install command there again to update it`,
+          unservedReason(
+            connection.value.hello,
+            `${name}'s gram-host is older than this Gram and runs no local checks; run the install command there again to update it`,
+          ),
           "unstartable",
         );
       if (

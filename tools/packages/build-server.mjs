@@ -44,8 +44,7 @@ const folderOf = (name, from) => {
 const manifestIn = (folder) => JSON.parse(readFileSync(join(folder, "package.json"), "utf8"));
 const users = ["git", "server", "agents"].map((folder) => join(root, "packages", folder));
 const installed = installedClosure({
-  names: [...NATIVE, ...standaloneServer.beside(process.platform, process.arch)],
-  alone: standaloneServer.alone,
+  names: NATIVE,
   from: users,
   folderOf,
   manifestIn,

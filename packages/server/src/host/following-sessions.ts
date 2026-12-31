@@ -177,6 +177,13 @@ export const followingSessions = (
           );
         }),
       ),
+    startWaits: (handle) =>
+      Stream.unwrap(
+        current.pipe(
+          Effect.map((live) => live.sessions.startWaits?.(handle) ?? Stream.empty),
+          Effect.orElseSucceed(() => Stream.empty),
+        ),
+      ),
     replaced: (handle) => {
       const disk = disks.get(handle);
       return disk?.opened !== undefined && disk.seen !== undefined && disk.opened !== disk.seen;

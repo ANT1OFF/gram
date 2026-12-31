@@ -4,6 +4,7 @@ import {
   OrchestratorCharter,
   RoutineId,
   routineNameKey,
+  sameValue,
   type ThreadId,
   WorkspaceRoutine,
   type WorkspaceState,
@@ -15,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { mayReachThread, NOT_YOUR_MACHINE, ownersOf, RoutedFor } from "../host/ownership.ts";
+import { mayChangeWorkspace, NOT_YOUR_WORKSPACE } from "../host/workspace-owner.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import type { Actor } from "../http/fronted-identity.ts";
 import { Orchestration } from "../orchestration/service.ts";
@@ -24,14 +26,26 @@ import { actorEventsOf } from "../rpc/actor-guard.ts";
 import { answer, EmbedInbound, refusal, type EmbedAnswer } from "./inbound.ts";
 import { ActingPerson } from "./person.ts";
 import { ONLY_READS, privacyOfWorkspace, readerMay, readerMayWorkspace } from "./readable-by.ts";
+import { makeStartParts, remotesOf } from "./start-parts.ts";
 import { personOf } from "./thread-messages.ts";
+import { describeWorkspace } from "./workspace-description.ts";
 
 const Text = Schema.NonEmptyString.check(Schema.isMaxLength(200));
 const Changes = Schema.Record(Schema.String, Schema.Unknown);
 
 /** What a person may change in a workspace from outside, by `action`. */
 export const WorkspaceControl = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("settings.change"), changes: Changes }),
+  Schema.Struct({
+    action: Schema.Literal("settings.change"),
+    changes: Changes,
+    was: Schema.optionalKey(Changes),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("workspace.change"),
+    name: Schema.optionalKey(Text),
+    addRepositories: Schema.optionalKey(Schema.Array(Schema.String)),
+    removeProjects: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
   Schema.Struct({ action: Schema.Literal("routine.save"), routine: Changes }),
   Schema.Struct({ action: Schema.Literal("routine.remove"), routine: Text }),
   Schema.Struct({ action: Schema.Literal("routine.run"), routine: Text }),
@@ -136,6 +150,7 @@ export const WorkspaceControlsInboundLive = Layer.effectDiscard(
     const machines = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts))?.machines;
     if (orchestration === undefined || routines === undefined) return;
     const ownerOf = ownersOf(machines);
+    const { projectsOf } = yield* makeStartParts;
 
     const visibleTo = (person: Actor) =>
       Effect.map(orchestration.listWorkspaces, (states) =>
@@ -147,33 +162,36 @@ export const WorkspaceControlsInboundLive = Layer.effectDiscard(
         ),
       );
 
-    const describe = (state: WorkspaceState) =>
+    const describe = describeWorkspace({ store, orchestration, routines });
+
+    const changedWorkspace = (
+      { workspace }: WorkspaceState,
+      control: Extract<WorkspaceControl, { readonly action: "workspace.change" }>,
+    ) =>
       Effect.gen(function* () {
-        const { workspace, charter } = state;
-        const { routines: _routines, heavyStepsSet: _set, ...settings } = charter;
-        const ledger = yield* orchestration.ledger(workspace.id);
-        const projects = yield* store.listProjects;
-        return {
+        const home = workspace.homeProjectId;
+        const gone = new Set(control.removeProjects);
+        if (gone.has(home)) return yield* invalid("The home repository can't be removed.");
+        for (const id of gone)
+          if (!workspace.projectIds.some((each) => each === id))
+            return yield* invalid("There is no such repository in this workspace.");
+        const remotes =
+          control.addRepositories === undefined || control.addRepositories.length === 0
+            ? undefined
+            : remotesOf(control.addRepositories);
+        if (typeof remotes === "string") return yield* invalid(remotes);
+        const added =
+          remotes === undefined
+            ? []
+            : yield* projectsOf(remotes).pipe(Effect.mapError(({ message }) => invalid(message)));
+        const kept = workspace.projectIds.filter((id) => id !== home && !gone.has(id));
+        return yield* orchestration.saveWorkspace({
           id: workspace.id,
-          name: workspace.name,
-          projects: workspace.projectIds.map((id) => ({
-            id,
-            name: projects.find((project) => project.id === id)?.name ?? id,
-            home: id === workspace.homeProjectId,
-          })),
-          ...(workspace.orchestratorThreadId === undefined
-            ? {}
-            : { orchestratorThreadId: workspace.orchestratorThreadId }),
-          paused: state.paused !== undefined,
-          settings,
-          routines: yield* routines.list(workspace.id),
-          features: ledger.features.map(({ feature }) => ({
-            feature,
-            ...(state.stages?.[feature] === undefined ? {} : { stage: state.stages[feature] }),
-            paused: state.pausedFeatures?.includes(feature) === true,
-          })),
-          heldBriefs: ledger.held ?? [],
-        };
+          name: control.name ?? workspace.name,
+          projectIds: [home, ...kept, ...added.map(({ id }) => id)],
+          homeProjectId: home,
+          expected: { name: workspace.name, projectIds: workspace.projectIds },
+        });
       });
 
     const changeOne = (state: WorkspaceState, control: WorkspaceControl) => {
@@ -196,7 +214,15 @@ export const WorkspaceControlsInboundLive = Layer.effectDiscard(
       };
       switch (control.action) {
         case "settings.change":
-          return charter((standing) => changedCharter(standing, control.changes));
+          return charter((standing) =>
+            Object.entries(control.was ?? {}).every(([key, value]) =>
+              sameValue({ ...standing, routines: undefined }[key] ?? null, value),
+            )
+              ? changedCharter(standing, control.changes)
+              : Effect.fail(invalid("This changed meanwhile. Look at it again and try once more.")),
+          );
+        case "workspace.change":
+          return changedWorkspace(state, control);
         case "routine.save":
           return charter((standing) => withSavedRoutine(standing, control.routine));
         case "routine.remove":
@@ -239,10 +265,17 @@ export const WorkspaceControlsInboundLive = Layer.effectDiscard(
         if (typeof person === "string") return refusal(400, person);
         const asked = body?.["workspaceId"];
         if (asked !== undefined && typeof asked !== "string")
-          return refusal(400, "`workspaceId` is a workspace's id");
+          return refusal(
+            400,
+            "`workspaceId` is the id of a workspace or of its orchestrator's thread",
+          );
         const visible = yield* visibleTo(person);
         const chosen =
-          asked === undefined ? visible : visible.filter((s) => s.workspace.id === asked);
+          asked === undefined
+            ? visible
+            : visible.filter(({ workspace }) =>
+                [workspace.id, workspace.orchestratorThreadId].some((id) => id === asked),
+              );
         const control = body?.["control"];
         if (control === undefined)
           return answer({ workspaces: yield* Effect.forEach(chosen, describe) });
@@ -257,6 +290,7 @@ export const WorkspaceControlsInboundLive = Layer.effectDiscard(
         const holder: ThreadId | undefined = state.workspace.orchestratorThreadId;
         if (holder !== undefined && !(yield* mayReachThread(store.getThread, ownerOf, holder)))
           return refusal(409, NOT_YOUR_MACHINE);
+        if (!(yield* mayChangeWorkspace(state))) return refusal(409, NOT_YOUR_WORKSPACE);
         yield* noteActed(store, person.id, { workspaceId: state.workspace.id });
         const change: Effect.Effect<unknown, InvalidState | NotFound> = changeOne(
           state,

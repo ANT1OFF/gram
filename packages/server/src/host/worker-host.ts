@@ -9,7 +9,8 @@ import {
   ThreadNotFound,
 } from "@gram/contracts";
 import type { HostJobsConnection } from "./jobs.ts";
-import type { HostHello } from "@gram/contracts/host";
+import { checkpointsOn, type HostCheckpoints } from "./checkpoints.ts";
+import type { HostFailed, HostHello } from "@gram/contracts/host";
 import { GitStateRuntime, Proc, Worktrees } from "@gram/git";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -145,6 +146,11 @@ export interface WorkerHost {
    * drives on this machine. Absent for this machine, and for a host whose build doesn't serve them.
    */
   readonly loopback?: HostLoopbackConnection | undefined;
+  /**
+   * The machine's checkouts' files, saved around each turn and put back for a branch or a rewind.
+   * Absent for a host whose build doesn't serve them, whose threads then have none.
+   */
+  readonly checkpoints?: HostCheckpoints<HostFailed | HostUnavailable> | undefined;
   /** Another machine's ports open for work in folders there; absent as `loopback` is. */
   readonly openPorts?: HostOpenPorts | undefined;
 }
@@ -157,6 +163,14 @@ export interface WorkerHostsShape {
    * machine's host lasts only as long as its connection, so look it up for each piece of work.
    */
   get(id: HostId): Effect.Effect<WorkerHost, HostUnavailable>;
+  /** `get`, waiting for a stopped machine to be started for the thread as its session does. */
+  awaited(id: HostId, threadId: ThreadId): Effect.Effect<WorkerHost, HostUnavailable>;
+  /**
+   * Waits as opening the thread's session does, for the machine it is on by then. Whatever the
+   * session is given from its machine is read after this: before, a machine that is still being
+   * started has nothing to give.
+   */
+  sessionReady(threadId: ThreadId): Effect.Effect<void, HostUnavailable>;
   /**
    * Every thread's work wherever it is placed, as one host: each call goes to the machine of the
    * thread, checkout or folder it is about (`placedHost`). This machine's host where no thread can
@@ -202,6 +216,10 @@ const WAKE_LOOK = "500 millis";
 /** What a session is told whose machine was removed for good. */
 export const MACHINE_FORGOTTEN =
   "The machine this thread ran on was removed, so it can't go on there. Start a new thread to carry on.";
+
+/** What a thread says whose machine was removed for good before what is queued was delivered. */
+export const MACHINE_REMOVED_UNSENT =
+  "The machine this thread ran on was removed before the messages still queued here were delivered. They won't be sent by themselves. Start a new thread to carry on.";
 
 /** What a session is told that may not have its machine started (`Thread.startsNoMachine`). */
 export const MACHINE_NOT_STARTED =
@@ -484,10 +502,13 @@ export class WorkerHosts extends Context.Service<WorkerHosts, WorkerHostsShape>(
     return WorkerHosts.of({
       local,
       get,
+      awaited: (id, threadId) =>
+        byId.has(id) || sessionMachines === undefined ? get(id) : sessionMachines(id, threadId),
       of: (record) => get(hostOf(record)),
       placed: store === undefined && headless === undefined ? local : placed,
       machine: placed.machine,
       placeOf: placed.placeOf,
+      sessionReady: placed.sessionReady,
       ...(headless === undefined ? {} : { headless }),
       ownerOf,
       paired: (id) => byId.has(id) || pairedMachine(id),
@@ -523,6 +544,7 @@ export class WorkerHosts extends Context.Service<WorkerHosts, WorkerHostsShape>(
       const store = Option.getOrUndefined(yield* Effect.serviceOption(ThreadStore));
       const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
       const embedding = Option.getOrUndefined(yield* Effect.serviceOption(Embedding));
+      const proc = Option.getOrUndefined(yield* Effect.serviceOption(Proc));
       const headless =
         config?.headless === true
           ? headlessPlacement(
@@ -540,6 +562,7 @@ export class WorkerHosts extends Context.Service<WorkerHosts, WorkerHostsShape>(
         terminals: yield* HostTerminals,
         ports: { scan: parts.scan },
         process: parts.hello,
+        ...(proc === undefined ? {} : { checkpoints: checkpointsOn(proc) }),
       };
       return WorkerHosts.fromHosts(
         headless === undefined ? local : headlessLocal(local),
@@ -602,6 +625,7 @@ export class WorkerHosts extends Context.Service<WorkerHosts, WorkerHostsShape>(
           git: yield* optional(GitStateRuntime, "git state"),
           files: proc === undefined ? missing<HostFiles>("files") : filesOn(proc),
           terminals: yield* optional(HostTerminals, "terminals"),
+          ...(proc === undefined ? {} : { checkpoints: checkpointsOn(proc) }),
           ports:
             proc === undefined
               ? { scan: Effect.die(new Error("This test's host has no port scan.")) }

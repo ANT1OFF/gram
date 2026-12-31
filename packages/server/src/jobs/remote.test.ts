@@ -288,6 +288,46 @@ describe("a joined machine job", () => {
       });
     }).pipe(Effect.scoped),
   );
+  it.live("starts a solo thread's command in its own checkout, and not a read-only session's", () =>
+    Effect.gen(function* () {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "gram-solo-job-")));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => rmSync(root, { recursive: true, force: true })),
+      );
+      const gate = folderGate({
+        home: root,
+        hostHome: join(root, "host"),
+        hostRepos: join(root, "repos"),
+        agentHomes: [],
+      });
+      const agent = yield* scriptedAgent("claude", "host");
+      const sessions = yield* sessionsOnHost(() => Effect.succeed(agent.host));
+      const jobs = yield* jobsOn(sessions, gate, []);
+      const solo = { threadId, agent: "claude", cwd: root, audience: "plain" } as const;
+      const run = (handle: string) => ({ ...request, id: randomUUID(), root, handle });
+      yield* sessions.open({ ...solo, handle: "solo" });
+      const own = run("solo");
+      yield* jobs.start(own);
+      expect(yield* jobs.wait(own)).toMatchObject({ state: "exited", code: 0 });
+
+      const confined = { threadId: ThreadId.make("confined"), handle: "confined" };
+      const lead = { threadId: ThreadId.make("lead"), handle: "lead" };
+      yield* sessions.open({ ...solo, ...confined, confineWrites: true });
+      yield* sessions.open({ ...solo, ...lead, audience: "orchestrator" });
+      for (const refused of [
+        { ...run("confined"), ...confined },
+        { ...run("lead"), ...lead },
+        { ...run("solo"), threadId: ThreadId.make("other") },
+        { ...run("solo"), root: join(root, "repos") },
+      ])
+        expect(yield* Effect.flip(jobs.start(refused))).toBeInstanceOf(HostFailed);
+      // Watching a process that already runs stays a worker's.
+      const scope = (adopting: boolean) =>
+        sessions.workerJobScope!("solo", threadId, root, adopting);
+      yield* scope(false);
+      expect(yield* Effect.flip(scope(true))).toBeInstanceOf(HostFailed);
+    }).pipe(Effect.scoped),
+  );
   it.live(
     "ties launch to the live worker and its checkout and retains only that worker's result",
     () =>

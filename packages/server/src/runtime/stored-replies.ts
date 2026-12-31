@@ -48,7 +48,6 @@ export const makeStoredReplies = ({
           inFlight.stands = true;
         }
         const rev = yield* persist(rt, inFlight);
-        inFlight.unsaved = false;
         if (stands) yield* publishFeed(rt, { type: "message", message, rev });
       }
     });

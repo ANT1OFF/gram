@@ -12,6 +12,7 @@ import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import { UPKEEP_FRESH_MS } from "../host/status-check.ts";
 import { cancelStop, prepareStop, readyOnGoing, resumeOwedMachines } from "../host/stop-resume.ts";
 import { startThreadChanges } from "../host/thread-changes.ts";
+import { startThreadOutlines } from "../host/thread-outline.ts";
 import { startUnsavedNotices } from "../host/unsaved-notices.ts";
 import { startWipKeeper } from "../host/wip-keeper.ts";
 import { Orchestration } from "../orchestration/service.ts";
@@ -32,20 +33,25 @@ export type MachineUpkeepDeps = Parameters<typeof startWipKeeper>[0] &
 /**
  * What looks after joined machines beside the routes, for as long as the scope lasts: their
  * threads' work kept while they work (`startWipKeeper`) and what it changed kept in the object
- * store (`startThreadChanges`), a machine readied as its host says it goes
- * (`readyOnGoing`), the machines owed a resume resumed (`resumeOwedMachines`), and, in the desktop
+ * store (`startThreadChanges`) beside what a message to them can name (`startThreadOutlines`), a
+ * machine readied as its host says it goes (`readyOnGoing`), the machines owed a resume resumed (`resumeOwedMachines`), and, in the desktop
  * app, the hosted worker machines their provider asks to move moved (`startMovingAsked`).
  */
 export const startMachineUpkeep = (deps: MachineUpkeepDeps) =>
   Effect.gen(function* () {
-    yield* startThreadChanges({
-      stops: deps.hosts.stops,
-      store: deps.store,
-      objects: yield* ObjectStore,
-    });
+    const objects = yield* ObjectStore;
+    yield* startThreadChanges({ stops: deps.hosts.stops, store: deps.store, objects });
     const hub = yield* Effect.serviceOption(EventHub);
-    if (Option.isSome(hub))
+    if (Option.isSome(hub)) {
+      yield* startThreadOutlines({
+        hosts: deps.hosts,
+        store: deps.store,
+        runtimes: deps.runtimes,
+        objects,
+        hub: hub.value,
+      });
       yield* startUnsavedNotices({ stops: deps.hosts.stops, store: deps.store, hub: hub.value });
+    }
     yield* startWipKeeper(deps);
     const off = deps.hosts.onGoing(readyOnGoing(deps));
     yield* Effect.addFinalizer(() => Effect.sync(off));

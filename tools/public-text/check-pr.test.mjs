@@ -50,6 +50,14 @@ describe("public text", () => {
     expect(issues("zorbletonclient and zorble ton")).toEqual([]);
   });
 
+  it("keeps the first match after repeated words and a large vocabulary", () => {
+    const prefix = "word WORD ".repeat(100) + Array.from({ length: 9000 }, (_, i) => i).join(" ");
+    expect(names.indexIn(prefix)).toBe(-1);
+    const text = prefix + " Zorbleton and zorbleton";
+    expect(names.indexIn(text)).toBe(prefix.length + 1);
+    expect(names.indexIn("Zorbleton")).toBe(0);
+  });
+
   it("flags a boot URL carrying a launch token, and passes its placeholders", () => {
     // Assembled here so this file holds no token-shaped literal: 64 hex digits, as a launch has.
     const token = "0123456789abcdef".repeat(4);

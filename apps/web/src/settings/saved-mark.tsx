@@ -1,8 +1,7 @@
-import { AnimatePresence } from "motion/react";
-import * as m from "motion/react-m";
 import { useSyncExternalStore, type SyntheticEvent } from "react";
 
-import { DrawnCheck, useMotionLevel } from "@/motion";
+import { DrawnCheck } from "@/motion/drawn-check";
+import { useMotionLevel } from "@/motion/level";
 
 let touched: { row: string; at: number } | undefined;
 
@@ -10,6 +9,8 @@ const TOUCH_WINDOW_MS = 5000;
 
 /** How long "Saved" stays. */
 export const SAVED_SHOW_MS = 1600;
+
+const FADE_MS = 200;
 
 let saved: { row: string; seq: number } | undefined;
 let seq = 0;
@@ -69,40 +70,39 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-function useSavedSeq(row: string): number | undefined {
+function useSaved(row: string) {
   return useSyncExternalStore(
     subscribe,
-    () => (saved?.row === row ? saved.seq : undefined),
+    () => (saved?.row === row ? saved : undefined),
     () => undefined,
   );
 }
+
+const fadeInAndOut = (mark: HTMLElement | null) => {
+  const fade = FADE_MS / SAVED_SHOW_MS;
+  mark?.animate?.({ opacity: [0, 1, 1, 0], offset: [0, fade, 1 - fade, 1] }, SAVED_SHOW_MS);
+};
 
 /**
  * A brief ✓ Saved beside a setting whose change was just stored. The check draws itself under Full
  * motion, fades in under Reduced and simply shows under Off; it fades out the same way.
  */
 export function SavedMark({ row }: { row: string }) {
-  const shown = useSavedSeq(row);
+  const shown = useSaved(row);
   const level = useMotionLevel();
-  const fade = level === "off" ? 0 : 0.2;
   return (
     <span aria-live="polite" className="inline-flex">
-      <AnimatePresence initial={false}>
-        {shown !== undefined && (
-          <m.span
-            key={shown}
-            data-testid="setting-saved"
-            className="inline-flex items-center gap-0.5 text-meta text-success-text"
-            initial={{ opacity: level === "off" ? 1 : 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: fade }}
-          >
-            <DrawnCheck className="size-icon-row" />
-            Saved
-          </m.span>
-        )}
-      </AnimatePresence>
+      {shown !== undefined && (
+        <span
+          key={shown.seq}
+          ref={level === "off" ? undefined : fadeInAndOut}
+          data-testid="setting-saved"
+          className="inline-flex items-center gap-0.5 text-meta text-success-text"
+        >
+          <DrawnCheck className="size-icon-row" />
+          Saved
+        </span>
+      )}
     </span>
   );
 }

@@ -31,7 +31,7 @@ import {
 } from "./test-harness.ts";
 
 const ANTIGRAVITY = { agent: "antigravity", model: "fake-opus" } as const;
-const FULL_ONLY = /Antigravity runs as a worker only at Full autonomy/;
+const FULL_ONLY = /Antigravity runs as a worker only with pushes and merges set to Allow/;
 
 /** The sessions opened for `threadId` under any outward gate. */
 const gatedOpens = (threadId: ThreadId) =>
@@ -96,7 +96,7 @@ describe.skipIf(!hasGit).each([
               homeProjectId: project.id,
             } as const;
             const charter = { ...DEFAULT_CHARTER, autonomy, orchestratorModel: model };
-            const why = autonomy === "full" ? /host's policy/ : /Full autonomy/;
+            const why = autonomy === "full" ? /host's policy/ : /pushes and merges set to Allow/;
             expect(
               (yield* Effect.flip(service.saveWorkspace({ ...base, charter }))).message,
             ).toMatch(why);
@@ -214,7 +214,7 @@ describe.skipIf(!hasGit).each([
               (yield* Effect.flip(
                 service.setCharter(target.workspaceId, { ...saved.charter, autonomy: level }),
               )).message,
-            ).toContain("Full autonomy");
+            ).toContain("pushes and merges set to Allow");
           }
         }),
       ),
@@ -262,13 +262,13 @@ describe.skipIf(!hasGit).each([
             target: { workspaceId },
             orchestrator: model,
           });
-          expect((yield* Effect.flip(preview)).message).toContain("Full autonomy");
+          expect((yield* Effect.flip(preview)).message).toContain("pushes and merges set to Allow");
           const move = orchestration.handoff(workspaceId, "user", model, {
             fresh: true,
             checkpoint: false,
           });
           expect((yield* Effect.flip(move)).message).toMatch(
-            /Full autonomy.*outward approval gate/,
+            /pushes and merges set to Allow.*outward approval gate/,
           );
           yield* atAutonomy(thread, "full", {
             workerModels: [{ agent: "claude", model: "fake-opus", default: true }],

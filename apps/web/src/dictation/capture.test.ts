@@ -89,7 +89,21 @@ const fakeWebAudio = async () => {
   const graph: { processor?: Processor; port?: ThreadPort; connected: boolean } = {
     connected: false,
   };
-  const track = { stop: vi.fn(), readyState: "live" };
+  const ended = new Set<() => void>();
+  const track = {
+    stop: vi.fn(),
+    readyState: "live",
+    addEventListener: (type: string, listener: () => void) => {
+      if (type === "ended") ended.add(listener);
+    },
+    /** The device goes away, which `stop` never says: a page's own stop fires no `ended`. */
+    unplug: () => {
+      track.readyState = "ended";
+      const listeners = [...ended];
+      ended.clear();
+      for (const listener of listeners) listener();
+    },
+  };
   const getUserMedia = vi.fn(async () => ({
     getTracks: () => [track],
     getAudioTracks: () => [track],
@@ -325,6 +339,67 @@ describe("the microphone", () => {
     await expect(microphone.start(() => {})).rejects.toMatchObject({ name: "NotFoundError" });
     await expect(microphone.start(() => {})).resolves.toBeDefined();
     expect(getUserMedia).toHaveBeenCalledTimes(2);
+  });
+
+  it("ends a dictation whose microphone goes away with a word about it, keeping what was heard", async () => {
+    const { graph, track, context } = await fakeWebAudio();
+    const session = hearingPort();
+    let say: ((event: MessageEvent) => void) | undefined;
+    const commits: string[] = [];
+    const dictation = createDictation(
+      {
+        open: async () => ({
+          ok: true,
+          port: { ...session.port, addEventListener: (_type, listener) => (say = listener) },
+        }),
+        startCapture: createMicrophone().start,
+        newSessionId: () => "s1",
+      },
+      { onState: () => {}, onPartial: () => {}, onCommit: (text) => commits.push(text) },
+    );
+    await dictation.start({ modelId: "m" });
+    await vi.advanceTimersByTimeAsync(HOP_MS);
+    await render(graph.processor!, 2.5, 0.5);
+    track.unplug();
+    await vi.advanceTimersByTimeAsync(FLUSH_TIMEOUT_MS);
+
+    expect(session.sent.at(-1)).toEqual({ type: "stop" });
+    expect(session.heard().length).toBeGreaterThanOrEqual(2.5 * 1600);
+    say?.({ data: { type: "final", text: "Half a thought", reason: "stop" } } as MessageEvent);
+    expect(commits).toEqual(["Half a thought"]);
+    expect(dictation.state()).toEqual({
+      phase: "error",
+      code: "microphone-unavailable",
+      message: "The microphone was disconnected.",
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(context.running).toBe(false);
+  });
+
+  it("lets go of a ready microphone that goes away, and opens another for the next press", async () => {
+    const { graph, track, getUserMedia, context } = await fakeWebAudio();
+    const microphone = createMicrophone();
+    microphone.keepReady(true);
+    microphone.ready();
+    await vi.advanceTimersByTimeAsync(2 * HOP_MS);
+    await render(graph.processor!, 2, 0.9);
+    track.unplug();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(context.running).toBe(false);
+
+    track.readyState = "live";
+    const heard: Float32Array[] = [];
+    const lost = vi.fn();
+    const capture = await microphone.start((samples) => heard.push(samples), lost);
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(heard).toEqual([]);
+    expect(lost).not.toHaveBeenCalled();
+
+    track.unplug();
+    expect(lost).toHaveBeenCalledOnce();
+    capture.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(context.running).toBe(false);
   });
 
   it("opens nothing to keep ready unless the setting is on", async () => {

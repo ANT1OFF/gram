@@ -190,8 +190,13 @@ export const threadsRpc = ({ client, connection }: RpcContext): ThreadsApi => {
     threadSetReviewMonitor: (threadId, enabled) =>
       run(client["thread.setReviewMonitor"]({ threadId, enabled })),
     closeThread: (threadId, options = {}) => run(client["thread.close"]({ threadId, ...options })),
-    restoreWorktree: (threadId, fromPr) =>
-      run(client["thread.restoreWorktree"]({ threadId, ...(fromPr === true ? { fromPr } : {}) })),
+    restoreWorktree: (threadId, from) =>
+      run(
+        client["thread.restoreWorktree"]({
+          threadId,
+          ...(from === "pr" ? { fromPr: true } : from === "default" ? { afresh: true } : {}),
+        }),
+      ),
     listClosedThreads: () => run(client["threads.closed.list"](undefined)),
     reopenClosedThread: () => run(client["threads.closed.reopen"](undefined)),
     pendingPermissions: (threadId) => run(client["worktree.pendingPermissions"]({ threadId })),

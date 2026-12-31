@@ -38,8 +38,10 @@ const folders = (
     steps?: number;
     every?: Duration.Input;
     slowWrites?: (path: string) => boolean;
+    disk?: () => string;
   } = {},
 ) => {
+  const disk = options.disk;
   const plain = sharedOnHost(join(dir, "host"));
   const shared = {
     ...plain,
@@ -50,11 +52,17 @@ const folders = (
   };
   const get = (id: HostId) =>
     id === REMOTE
-      ? Effect.succeed({ id, shared } as unknown as WorkerHost)
+      ? Effect.sync(
+          () =>
+            ({
+              id,
+              shared: disk === undefined ? shared : sharedOnHost(join(dir, disk())),
+            }) as unknown as WorkerHost,
+        )
       : Effect.fail(new HostUnavailable({ hostId: id, message: "away" }));
   return makeSharedFolders(
     join(dir, "data"),
-    { get },
+    { get, ...(disk === undefined ? {} : { disk }) },
     options.every ?? "1 hour",
     { round: "10 seconds", firstCopy: "10 seconds" },
     { steps: options.steps ?? 200, within: "20 seconds" },
@@ -343,4 +351,121 @@ describe("a report from another machine", () => {
       ),
     );
   });
+});
+
+const atAWorkedFolder = (
+  check: (
+    f: Effect.Success<ReturnType<typeof folders>>,
+    swap: () => void,
+    own: string,
+  ) => Effect.Effect<void, unknown>,
+) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        let disk = "disk-1";
+        const f = yield* folders({ disk: () => disk });
+        const own = (yield* f.folderOf(WS))!;
+        for (const name of ["a.md", "b.md", "c.md"]) yield* write(own, name, `file ${name}`);
+        yield* f.forSession(threadOn(REMOTE));
+        expect(yield* f.statusOf(threadOn(REMOTE))).toMatchObject({ files: 3, arrived: 3 });
+        yield* check(f, () => (disk = "disk-2"), own);
+      }),
+    ),
+  );
+
+const textOfA = (root: string) => Effect.promise(() => readFile(join(root, "a.md"), "utf8"));
+
+describe("a machine back on a new disk", () => {
+  it("is not said to hold what the old disk held", () =>
+    atAWorkedFolder((f, swap) =>
+      Effect.gen(function* () {
+        swap();
+        const status = (yield* f.statusOf(threadOn(REMOTE)))!;
+        expect(status).toMatchObject({ files: 3, hostId: REMOTE });
+        expect(status.arrived).toBeUndefined();
+        expect(status.checkedAt).toBeUndefined();
+        expect(status.inStepAt).toBeUndefined();
+        expect(yield* f.arrival(threadOn(REMOTE), "a.md")).toMatchObject({ there: false });
+      }),
+    ));
+
+  it("is brought a named file before newer ones, and isn't complete until all are there", () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          let disk = "disk-1";
+          const f = yield* folders({ disk: () => disk, steps: 1 });
+          const own = (yield* f.folderOf(WS))!;
+          for (const [n, name] of ["new.md", "mid.md", "old.md"].entries())
+            yield* write(own, name, `file ${name}`, 10 + n * 100);
+          yield* f.forSession(threadOn(REMOTE));
+          const { inStep } = (yield* f.placesOf(threadOn(REMOTE)))!;
+          yield* inStep;
+          yield* inStep;
+          expect((yield* f.statusOf(threadOn(REMOTE)))!.inStepAt).toBeTypeOf("number");
+          disk = "disk-2";
+          yield* f.pin(threadOn(REMOTE), ["old.md"]);
+          yield* (yield* f.placesOf(threadOn(REMOTE)))!.inStep;
+          expect(yield* f.arrival(threadOn(REMOTE), "old.md")).toMatchObject({ there: true });
+          expect(yield* f.arrival(threadOn(REMOTE), "new.md")).toMatchObject({ there: false });
+          const status = (yield* f.statusOf(threadOn(REMOTE)))!;
+          expect(status).toMatchObject({ files: 3, arrived: 1, owedDown: 2 });
+          expect(status.inStepAt).toBeUndefined();
+        }),
+      ),
+    ));
+
+  it("is brought the file shared_get names before it answers here, and deletes nothing", () =>
+    atAWorkedFolder((f, swap, own) =>
+      Effect.gen(function* () {
+        swap();
+        const tools = sharedFolderTools(store, f, "20 millis");
+        expect(yield* call(tools, "shared_get", { paths: ["a.md"] })).toEqual({
+          files: [{ path: "<shared>/a.md", here: true, sha256: sha("file a.md") }],
+        });
+        expect(yield* textOfA(join(dir, "disk-2", WS))).toBe("file a.md");
+        expect(yield* textOfA(own)).toBe("file a.md");
+        expect(yield* f.statusOf(threadOn(REMOTE))).toMatchObject({ files: 3, arrived: 3 });
+      }),
+    ));
+});
+
+it("never says a file is here that is gone from the caller's folder", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const f = yield* folders({ every: "1 hour" });
+        const own = (yield* f.folderOf(WS))!;
+        yield* write(own, "a.md", "one");
+        yield* write(own, "b.md", "two");
+        const mirror = (yield* f.forSession(threadOn(REMOTE)))!;
+        expect(yield* f.arrival(threadOn(REMOTE), "a.md")).toMatchObject({ there: true });
+        yield* Effect.promise(() => rm(join(mirror, "a.md")));
+        expect(yield* f.arrival(threadOn(REMOTE), "a.md")).toMatchObject({ there: false });
+      }),
+    ),
+  );
+});
+
+it("takes an emptied folder for a loss, however few files it held", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const f = yield* folders({ every: "1 hour" });
+        const own = (yield* f.folderOf(WS))!;
+        for (const name of ["a.md", "b.md", "c.md"]) yield* write(own, name, `file ${name}`);
+        const mirror = (yield* f.forSession(threadOn(REMOTE)))!;
+        yield* Effect.promise(() =>
+          Promise.all(["a.md", "b.md", "c.md"].map((name) => rm(join(mirror, name)))),
+        );
+        yield* (yield* f.placesOf(threadOn(REMOTE)))!.inStep;
+        for (const root of [own, mirror])
+          expect(yield* Effect.promise(() => readFile(join(root, "c.md"), "utf8"))).toBe(
+            "file c.md",
+          );
+        expect(yield* f.statusOf(threadOn(REMOTE))).toMatchObject({ refused: true, arrived: 3 });
+      }),
+    ),
+  );
 });

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import { FS_RESOLVE_LIMIT, type Thread, type ThreadId } from "@gram/contracts";
+import {
+  FS_RESOLVE_LIMIT,
+  type GramUIMessage,
+  MESSAGE_USER,
+  type Thread,
+  type ThreadId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
@@ -31,20 +37,57 @@ const fixture = Effect.gen(function* () {
     lastActivityAt: 1,
   } as unknown as Thread);
   const reads: Array<string> = [];
-  const writes = makeWrittenPaths({
-    feedRevision: store.feedRevision,
-    messageTextsAfter: (id, after, limit) =>
-      store
-        .messageTextsAfter(id, after, limit)
-        .pipe(Effect.tap((page) => Effect.sync(() => reads.push(...page.map((m) => m.id))))),
-  });
-  return { store, reads, writes };
+  const live: Array<GramUIMessage> = [];
+  const writes = makeWrittenPaths(
+    {
+      feedRevision: store.feedRevision,
+      messageTextsAfter: (id, after, limit) =>
+        store
+          .messageTextsAfter(id, after, limit)
+          .pipe(Effect.tap((page) => Effect.sync(() => reads.push(...page.map((m) => m.id))))),
+    },
+    () => Effect.sync(() => live),
+  );
+  return { store, reads, writes, live };
 });
 
 const withStore = <A, E>(effect: Effect.Effect<A, E, ThreadStore>) =>
   effect.pipe(Effect.provide(ThreadStore.layerSqlite(":memory:").pipe(Layer.orDie)));
 
 describe("makeWrittenPaths", () => {
+  it.effect("counts what a reply still being written says", () =>
+    withStore(
+      Effect.gen(function* () {
+        const { writes, live } = yield* fixture;
+        expect(yield* writes(threadId, "/out/now.md")).toBe(false);
+        live.push({
+          id: "live",
+          role: "assistant",
+          parts: [{ type: "text", text: "See `/out/now.md`" }],
+        });
+        expect(yield* writes(threadId, "/out/now.md")).toBe(true);
+        expect(yield* writes(threadId, "/other/now.md")).toBe(false);
+        live.push({
+          id: "sent",
+          role: "assistant",
+          parts: [
+            { type: "text", text: "[r](/out/my%20report.md)" },
+            {
+              type: "dynamic-tool",
+              toolName: MESSAGE_USER,
+              toolCallId: "c",
+              state: "output-available",
+              input: { text: "See `/out/sent.md`" },
+              output: {},
+            },
+          ],
+        });
+        expect(yield* writes(threadId, "/out/my report.md")).toBe(true);
+        expect(yield* writes(threadId, "/out/sent.md")).toBe(true);
+      }),
+    ),
+  );
+
   it.effect("reads each message once for a whole call's paths, then only what changed", () =>
     withStore(
       Effect.gen(function* () {

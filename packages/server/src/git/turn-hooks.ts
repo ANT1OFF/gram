@@ -33,8 +33,9 @@ export const GitTurnHooksLive = Layer.effect(
     return {
       onTurnStart: (threadId, turnId, cwd) => snapshot(cwd, threadId, turnId),
       onTurnEnd: (threadId, turnId, cwd, _reason, touchedRemote) =>
-        snapshot(cwd, threadId, endCheckpointId(turnId)).pipe(
-          Effect.andThen(refresh.request(cwd, touchedRemote)),
+        Effect.andThen(
+          refresh.request(cwd, touchedRemote),
+          snapshot(cwd, threadId, endCheckpointId(turnId)),
         ),
       onRemoteCommand: (_threadId, cwd) => refresh.request(cwd, true, { expectChange: true }),
       onFilesChanged: (_threadId, cwd) => refresh.request(cwd, false),

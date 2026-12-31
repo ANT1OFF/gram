@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import * as Effect from "effect/Effect";
@@ -32,7 +32,8 @@ export const companionThreads = (dataDir: string) =>
           ids.push(id);
           ids.splice(0, Math.max(0, ids.length - MAX));
           await mkdir(dirname(file), { recursive: true });
-          await writeFile(file, JSON.stringify(ids));
+          await writeFile(`${file}.tmp`, JSON.stringify(ids));
+          await rename(`${file}.tmp`, file);
         }),
     };
   });

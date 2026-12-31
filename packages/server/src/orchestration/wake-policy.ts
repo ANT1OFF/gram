@@ -65,21 +65,46 @@ const openPrsOf = (worker: WorkerLedgerEntry): ReadonlyArray<Pr> =>
     ...(worker.alsoIn ?? []).flatMap((repo) => [repo.pr, ...(repo.morePrs ?? [])]),
   ].filter((pr): pr is Pr => pr?.state === "open");
 
+const conflictKey = (pr: Pr) => `conflict:${pr.repo}#${pr.number}`;
+
+const conflictUnread = (pr: Pr): boolean =>
+  pr.mergeState === undefined || pr.mergeState === "UNKNOWN";
+
+/**
+ * What a worker waits on that the orchestrator is told of at once: each request on the user, each
+ * verified conflict and each dependency closed unmerged. `before` is what it was when last told: a
+ * conflict in it stands while GitHub works the merge state out again, which it does after every
+ * push to the base.
+ */
+export const actNowKeys = (
+  worker: WorkerLedgerEntry,
+  before: ReadonlyArray<string> = [],
+): ReadonlyArray<string> => [
+  ...worker.pendingRequests.map((request) => `request:${request.requestId ?? request.kind}`),
+  ...openPrsOf(worker).flatMap((pr) => [
+    ...(pr.mergeState === "DIRTY" || (conflictUnread(pr) && before.includes(conflictKey(pr)))
+      ? [conflictKey(pr)]
+      : []),
+    ...(pr.dependsOn ?? [])
+      .filter((dependency) => dependency.state === "closed")
+      .map((dependency) => `closed:${dependency.repo}#${dependency.number}`),
+  ]),
+];
+
 /**
  * A change in what a worker waits on, by what it now is. A request on the user, a verified
- * conflict and a dependency closed unmerged are `now`. Failing checks and requested changes are the worker's to fix, and its own
+ * conflict and a dependency closed unmerged are `now`, once: one the last digest told of
+ * (`told`, its `actNowKeys`) isn't news because something else about the worker moved. Failing checks and requested changes are the worker's to fix, and its own
  * monitor wakes it: `later`, or `now` with `checks`. Anything else (checks pending or passing, a
  * hold, a dependency, a review in flight, a merge state) is `none`, or `later` with `checks`.
  */
 export const actionUrgency = (
   worker: WorkerLedgerEntry,
   also: ReadonlySet<DigestWakeAlso>,
+  told: ReadonlyArray<string> = [],
 ): Urgency => {
-  if (worker.pendingRequests.length > 0) return "now";
+  if (actNowKeys(worker, told).some((key) => !told.includes(key))) return "now";
   const prs = openPrsOf(worker);
-  if (prs.some((pr) => pr.mergeState === "DIRTY")) return "now";
-  if (prs.some((pr) => (pr.dependsOn ?? []).some((dependency) => dependency.state === "closed")))
-    return "now";
   const toFix = prs.some(
     (pr) =>
       pr.checks?.startsWith("failing") === true ||

@@ -395,10 +395,11 @@ describe("DiffPanel", () => {
         }
         observe() {
           const report = () =>
-            this.callback([{ contentRect: { width } } as ResizeObserverEntry], this as never);
+            this.callback([{ contentRect: { width } } as ResizeObserverEntry], this);
           observers.push(report);
           report();
         }
+        unobserve() {}
         disconnect() {}
       },
     );

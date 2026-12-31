@@ -85,9 +85,10 @@ export interface AgentLoginImport {
 
 /**
  * How long Gram gives an import, from sending it to its last answer, every wait and retry
- * included: the server ends an attempt at 140 seconds.
+ * included. A server may check the login on a machine it first has to start, and ends an attempt
+ * with no result itself, before this.
  */
-export const AGENT_LOGIN_FOLLOW_MS = 150_000;
+export const AGENT_LOGIN_FOLLOW_MS = 500_000;
 /** How often it asks. */
 export const AGENT_LOGIN_POLL_MS = 2_000;
 /** The most an import's body may be. */

@@ -43,15 +43,23 @@ const fit = (win: BrowserWindow, wanted: number) => {
   if (height !== fitting) win.setContentSize(width, fitting);
 };
 
+export interface AskWindow extends AskSurface {
+  /** Whether it would open: not from the moment a quit begins. */
+  readonly opens: () => boolean;
+  /** A quit was called off: it opens again. */
+  readonly stayed: () => void;
+}
+
 /** The ask, drawn in a window of its own that never takes the person's focus. */
-export const makeAskWindow = (options: AskWindowOptions): AskSurface => {
+export const makeAskWindow = (options: AskWindowOptions): AskWindow => {
   let win: BrowserWindow | undefined;
   let loaded: Promise<void> | undefined;
   const drawn = new WeakMap<BrowserWindow, string>();
   let quitting = false;
-  app.once("before-quit", () => {
+  const quits = () => {
     quitting = true;
-  });
+  };
+  app.once("before-quit", quits);
 
   const open = (): { win: BrowserWindow; loaded: Promise<void> } => {
     if (quitting) throw new Error("The app is quitting.");
@@ -122,6 +130,12 @@ export const makeAskWindow = (options: AskWindowOptions): AskSurface => {
     },
     hide: () => {
       if (win !== undefined && !win.isDestroyed()) win.hide();
+    },
+    opens: () => !quitting,
+    stayed: () => {
+      if (!quitting) return;
+      quitting = false;
+      app.once("before-quit", quits);
     },
   };
 };

@@ -170,6 +170,24 @@ const worker = (name: string) => ({
   threadId: ThreadId.make(`invented-worker-${name}`),
   audience: "worker" as const,
 });
+const plain = (name: string) => ({
+  ...options,
+  threadId: ThreadId.make(`invented-plain-${name}`),
+  audience: "plain" as const,
+});
+const pidsOf = (f: ReturnType<typeof fixture>, method: string) =>
+  f
+    .log()
+    .filter((row) => row.msg.method === method)
+    .map((row) => row.pid);
+const isRunning = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 /** Subscribes now, so the returned wait sees the server's exit even if it comes first. */
 const exitOf = (server: CodexServer) =>
   Effect.gen(function* () {
@@ -291,6 +309,131 @@ describe.skipIf(process.platform === "win32")("Codex provider thread ownership",
       ),
     );
   }
+
+  it.live("a rested thread takes its next message while another thread stays at work", () =>
+    withHost((f) =>
+      Effect.gen(function* () {
+        const host = yield* CodexHost;
+        const restedScope = yield* sessionScope;
+        const rested = yield* host
+          .open(plain("rested"))
+          .pipe(Effect.provideService(Scope.Scope, restedScope));
+        const id = yield* identity(rested);
+        const busy = yield* host.open(plain("busy"));
+        const busyId = yield* identity(busy);
+        yield* closeScope(restedScope);
+
+        const resumed = yield* host.open({ ...plain("rested"), resumeId: id });
+        expect(yield* identity(resumed)).toBe(id);
+        yield* resumed.send({ text: "the next message" });
+        yield* busy.send({ text: "still at work" });
+
+        const log = f.log();
+        const pidOf = (method: string, threadId: string) =>
+          log.find((row) => row.msg.method === method && row.msg.params?.threadId === threadId)
+            ?.pid;
+        const openedBy = (threadId: string) => log.find((row) => row.msg.opened === threadId)?.pid;
+        // The busy thread kept its app-server; the rested one's writer was gone before its resume.
+        expect(pidOf("turn/start", busyId)).toBe(openedBy(busyId));
+        expect(pidOf("thread/resume", id)).not.toBe(openedBy(id));
+        expect(log.some((row) => row.msg.released === id)).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("a rejected fork leaves no app-server of its own running", () =>
+    withHost((f) =>
+      Effect.gen(function* () {
+        const host = yield* CodexHost;
+        for (const attempt of ["one", "two", "three"]) {
+          const error = yield* host
+            .open({ ...plain(attempt), resumeId: "invented-missing", fork: true })
+            .pipe(Effect.scoped, Effect.flip);
+          expect(error.message).toContain("no rollout found");
+        }
+        const pids = new Set(pidsOf(f, "thread/fork"));
+        expect(pids.size).toBe(3);
+        expect([...pids].filter(isRunning)).toEqual([]);
+      }),
+    ),
+  );
+
+  it.live("a connector sign-in inside one thread reaches every open thread's app-server", () =>
+    withHost((f) =>
+      Effect.gen(function* () {
+        const host = yield* CodexHost;
+        const servers = yield* CodexServers;
+        const id = yield* identity(yield* host.open(plain("signing-in")));
+        const other = yield* host.open(plain("other"));
+        yield* identity(other);
+        const closedScope = yield* sessionScope;
+        yield* host.open(plain("closed")).pipe(Effect.provideService(Scope.Scope, closedScope));
+        yield* closeScope(closedScope);
+        const signingIn = yield* servers.acquire(undefined, "user", plain("signing-in").threadId);
+        yield* control(signingIn, "sign-in", id);
+
+        const [first, second] = pidsOf(f, "thread/start");
+        yield* Effect.sleep(10).pipe(
+          Effect.repeat({ until: () => pidsOf(f, "config/mcpServer/reload").length >= 2 }),
+          Effect.timeoutOption("1 second"),
+        );
+        expect(pidsOf(f, "config/mcpServer/reload").toSorted()).toEqual([first, second].toSorted());
+        expect(pidsOf(f, "turn/interrupt")).toEqual([]);
+        yield* other.send({ text: "still open" });
+      }),
+    ),
+  );
+
+  it.live("a connector sign-in leaves threads on another home alone", () =>
+    withHost((f) =>
+      Effect.gen(function* () {
+        const host = yield* CodexHost;
+        const servers = yield* CodexServers;
+        yield* host.open({ ...plain("gateway"), codexHome: "gateway" });
+        const id = yield* identity(yield* host.open(plain("signing-in")));
+        const [, signingInPid] = pidsOf(f, "thread/start");
+        const gateway = yield* servers.acquire(undefined, "gateway", plain("gateway").threadId);
+        const signingIn = yield* servers.acquire(undefined, "user", plain("signing-in").threadId);
+        yield* control(signingIn, "sign-in", id);
+        yield* Effect.sleep(10).pipe(
+          Effect.repeat({
+            until: () => pidsOf(f, "config/mcpServer/reload").includes(signingInPid!),
+          }),
+          Effect.timeout("2 seconds"),
+        );
+        // Answered in order, so a reload sent to the gateway's app-server is in the log by now.
+        yield* control(gateway, "barrier");
+        expect(pidsOf(f, "config/mcpServer/reload")).toEqual([signingInPid]);
+      }),
+    ),
+  );
+
+  it.live("a cancelled wait for the previous app-server leaves no new one running", () =>
+    withHost((f) =>
+      Effect.gen(function* () {
+        const host = yield* CodexHost;
+        const { first, sibling } = yield* heldPair;
+        const [ownerPid] = pidsOf(f, "thread/start");
+        yield* closeScope(first.scope);
+        const waiting = yield* Deferred.make<void>();
+        const opening = yield* host
+          .open({
+            ...plain("restarted"),
+            resumeId: first.id,
+            waitForPreviousSession: {
+              onWait: Deferred.succeed(waiting, undefined).pipe(Effect.asVoid),
+            },
+          })
+          .pipe(Effect.scoped, Effect.forkScoped);
+        yield* Deferred.await(waiting);
+        yield* Fiber.interrupt(opening);
+        const started = pidsOf(f, "initialize");
+        expect(started).toHaveLength(2);
+        expect(started.filter(isRunning)).toEqual([ownerPid]);
+        yield* sibling.session.send({ text: "still held" });
+      }),
+    ),
+  );
 
   it.live("counts multiple Gram scopes on one thread across retirement", () =>
     withHost((f) =>

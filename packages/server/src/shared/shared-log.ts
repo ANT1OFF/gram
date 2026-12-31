@@ -1,14 +1,15 @@
 import {
   effectiveCheckout,
-  HostId,
+  type HostId,
   hostOf,
   isLocalHost,
   type Thread,
-  ThreadId,
+  type ThreadId,
   type WorkspaceId,
 } from "@gram/contracts";
-import * as Effect from "effect/Effect";
-import type { SqlClient, SqlError } from "../platform/unstable.ts";
+import type * as Effect from "effect/Effect";
+import type { SqlError } from "../platform/unstable.ts";
+import { sharedWorkspaceOf } from "./shared-workspace.ts";
 
 /**
  * Which agent tool made a change, when one did: `rm` and `archive` delete, `restore` writes an
@@ -16,7 +17,8 @@ import type { SqlClient, SqlError } from "../platform/unstable.ts";
  */
 export type SharedCause = "rm" | "archive" | "restore";
 
-const isCause = (value: string | null): value is SharedCause =>
+/** Whether `value` names one of the tools that make a change. */
+export const isCause = (value: string | null): value is SharedCause =>
   value === "rm" || value === "archive" || value === "restore";
 
 /** One change in a workspace's shared folder, as the control plane's log keeps it. */
@@ -53,7 +55,7 @@ export const soleThreadOf = (
   workspaceId: WorkspaceId,
 ): ThreadId | undefined => {
   const there = threads.filter((thread) => {
-    if (thread.workspaceId !== workspaceId || thread.role === "dream") return false;
+    if (sharedWorkspaceOf(thread) !== workspaceId || thread.role === "dream") return false;
     if (thread.completedAt !== undefined) return false;
     const checkout = effectiveCheckout(thread);
     return hostId === undefined
@@ -81,35 +83,7 @@ export interface SharedToolDelete {
 /** A change to log: everything but its number, which the log gives it. */
 export type SharedChange = Omit<SharedVersion, "seq">;
 
-interface Row {
-  readonly seq: number;
-  readonly path: string;
-  readonly sha256: string | null;
-  readonly size: number;
-  readonly at: number;
-  readonly host_id: string | null;
-  readonly thread_id: string | null;
-  readonly conflict: number;
-  readonly refused: number;
-  readonly kept: number;
-  readonly cause: string | null;
-}
-
-const versionOf = (row: Row): SharedVersion => ({
-  seq: Number(row.seq),
-  path: row.path,
-  sha256: row.sha256 ?? undefined,
-  size: Number(row.size),
-  at: Number(row.at),
-  hostId: row.host_id === null ? undefined : HostId.make(row.host_id),
-  threadId: row.thread_id === null ? undefined : ThreadId.make(row.thread_id),
-  conflict: Number(row.conflict) !== 0,
-  refused: Number(row.refused) !== 0,
-  kept: Number(row.kept) !== 0,
-  ...(isCause(row.cause) ? { cause: row.cause } : {}),
-});
-
-/** The `shared_log` table's queries. */
+/** The log of what changed in each workspace's shared folder, as the store keeps it. */
 export interface SharedLog {
   /**
    * Logs `change` as the workspace's next version and answers its number, or `undefined` when the
@@ -184,136 +158,28 @@ export interface SharedLog {
   ) => Effect.Effect<ReadonlyArray<SharedVersion>, SqlError>;
   /** Whether the workspace is still there to log for. */
   readonly alive: (workspaceId: WorkspaceId) => Effect.Effect<boolean, SqlError>;
+  /** The workspaces with entries, removed ones too. */
+  readonly workspaces: Effect.Effect<ReadonlyArray<WorkspaceId>, SqlError>;
+  /** The workspaces there are that have no entry. */
+  readonly unlogged: Effect.Effect<ReadonlyArray<WorkspaceId>, SqlError>;
+  /** The entries after version `seq`, oldest first, at most `limit`. */
+  readonly after: (
+    workspaceId: WorkspaceId,
+    seq: number,
+    limit: number,
+  ) => Effect.Effect<ReadonlyArray<SharedVersion>, SqlError>;
+  /** The hashes with an entry marked kept and their sizes, those a file has now first. */
+  readonly keptBodies: (
+    workspaceId: WorkspaceId,
+  ) => Effect.Effect<ReadonlyArray<{ readonly sha256: string; readonly size: number }>, SqlError>;
+  /** Changes whenever an entry is added, or a body is kept or dropped. */
+  readonly mark: (workspaceId: WorkspaceId) => Effect.Effect<string, SqlError>;
+  /** Puts `versions` in place of every entry after `after`, numbers included. */
+  readonly bringBack: (
+    workspaceId: WorkspaceId,
+    after: number,
+    versions: ReadonlyArray<SharedVersion>,
+  ) => Effect.Effect<void, SqlError>;
+  /** Runs `effect` as one write that has survived a power loss once it returns. Not to be nested. */
+  readonly durably: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | SqlError, R>;
 }
-
-export const sharedLog = (sql: SqlClient.SqlClient): SharedLog => ({
-  append: (workspaceId, change) =>
-    sql<{ seq: number }>`INSERT INTO shared_log
-        (workspace_id, seq, path, sha256, size, at, host_id, thread_id, conflict, refused, kept,
-          cause)
-      SELECT ${workspaceId}, next, ${change.path}, ${change.sha256 ?? null}, ${change.size},
-        ${change.at}, ${change.hostId ?? null}, ${change.threadId ?? null},
-        ${change.conflict ? 1 : 0}, ${change.refused ? 1 : 0}, ${change.kept ? 1 : 0},
-        ${change.cause ?? null}
-      FROM (SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM shared_log
-        WHERE workspace_id = ${workspaceId})
-      WHERE EXISTS (SELECT 1 FROM workspaces WHERE id = ${workspaceId})
-      RETURNING seq`.pipe(Effect.map(([row]) => (row === undefined ? undefined : Number(row.seq)))),
-  kept: (workspaceId, sha256) =>
-    sql`UPDATE shared_log SET kept = 1
-      WHERE workspace_id = ${workspaceId} AND sha256 = ${sha256} AND kept = 0`.pipe(Effect.asVoid),
-  earlier: (workspaceId, archivedLonger = 0) =>
-    sql<{ sha256: string; replaced: number }>`SELECT sha256,
-        MAX(replaced + CASE WHEN by = 'archive' THEN ${archivedLonger} ELSE 0 END) AS replaced
-      FROM (SELECT sha256, LEAD(at) OVER (PARTITION BY path ORDER BY seq) AS replaced,
-          LEAD(cause) OVER (PARTITION BY path ORDER BY seq) AS by
-        FROM shared_log WHERE workspace_id = ${workspaceId})
-      WHERE sha256 IS NOT NULL
-      GROUP BY sha256
-      HAVING COUNT(replaced) = COUNT(*)
-      ORDER BY 2, sha256`.pipe(
-      Effect.map((rows) =>
-        rows.map((row) => ({ sha256: row.sha256, replaced: Number(row.replaced) })),
-      ),
-    ),
-  dropped: (workspaceId, sha256s) =>
-    sql`UPDATE shared_log SET kept = 0
-      WHERE workspace_id = ${workspaceId} AND kept = 1
-        AND sha256 IN (SELECT value FROM json_each(${JSON.stringify(sha256s)}))`.pipe(
-      Effect.asVoid,
-    ),
-  claimed: (workspaceId) =>
-    sql<{ sha256: string }>`SELECT DISTINCT sha256 FROM shared_log
-      WHERE workspace_id = ${workspaceId} AND kept = 1 AND sha256 IS NOT NULL`.pipe(
-      Effect.map((rows) => rows.map((row) => row.sha256)),
-    ),
-  latest: (workspaceId) =>
-    sql<Row>`SELECT MAX(seq) AS seq, path, sha256, size, at, host_id, thread_id, conflict, refused,
-        kept, cause
-      FROM shared_log WHERE workspace_id = ${workspaceId} GROUP BY path`.pipe(
-      Effect.map((rows) => new Map(rows.map((row) => [row.path, versionOf(row)]))),
-    ),
-  tombstones: (workspaceId) =>
-    sql<{
-      path: string;
-      sha256: string | null;
-      earlier: string;
-    }>`SELECT stone.path, (SELECT body.sha256 FROM shared_log
-          AS body WHERE body.workspace_id = ${workspaceId} AND body.path = stone.path
-          AND body.seq < stone.seq AND body.sha256 IS NOT NULL ORDER BY body.seq DESC LIMIT 1)
-          AS sha256,
-        (SELECT json_group_array(sha256) FROM (SELECT old.sha256 FROM shared_log AS old
-          WHERE old.workspace_id = ${workspaceId} AND old.path = stone.path
-            AND old.seq < stone.seq AND old.sha256 IS NOT NULL AND old.kept = 1
-          GROUP BY old.sha256 ORDER BY MAX(old.seq) DESC LIMIT ${SHARED_EARLIER_NAMED + 1}))
-          AS earlier
-      FROM shared_log AS stone
-        JOIN (SELECT path, MAX(seq) AS seq FROM shared_log WHERE workspace_id = ${workspaceId}
-          GROUP BY path) AS last ON last.path = stone.path AND last.seq = stone.seq
-      WHERE stone.workspace_id = ${workspaceId} AND stone.sha256 IS NULL
-        AND stone.cause IN ('rm', 'archive')`.pipe(
-      Effect.map(
-        (rows) =>
-          new Map(
-            rows.flatMap((row) => {
-              const removed = row.sha256;
-              if (removed === null) return [];
-              const kept: unknown = JSON.parse(row.earlier);
-              const earlier = (Array.isArray(kept) ? kept : []).filter(
-                (sha256): sha256 is string => typeof sha256 === "string" && sha256 !== removed,
-              );
-              return [[row.path, { removed, earlier }] as const];
-            }),
-          ),
-      ),
-    ),
-  lastBodies: (workspaceId) =>
-    sql<Row>`SELECT MAX(seq) AS seq, path, sha256, size, at, host_id, thread_id, conflict, refused,
-        kept, cause
-      FROM shared_log WHERE workspace_id = ${workspaceId} AND sha256 IS NOT NULL
-      GROUP BY path`.pipe(
-      Effect.map((rows) => new Map(rows.map((row) => [row.path, versionOf(row)]))),
-    ),
-  versionCounts: (workspaceId, paths) =>
-    sql<{ path: string; versions: number }>`SELECT path, COUNT(sha256) AS versions
-      FROM shared_log WHERE workspace_id = ${workspaceId}
-        AND path IN (SELECT value FROM json_each(${JSON.stringify(paths)}))
-      GROUP BY path`.pipe(
-      Effect.map((rows) => new Map(rows.map((row) => [row.path, Number(row.versions)]))),
-    ),
-  historyPage: (workspaceId, path, offset, limit) =>
-    Effect.all([
-      sql<Row>`SELECT seq, path, sha256, size, at, host_id, thread_id, conflict, refused, kept,
-          cause
-        FROM shared_log WHERE workspace_id = ${workspaceId} AND path = ${path}
-        ORDER BY seq DESC LIMIT ${limit} OFFSET ${offset}`,
-      sql<{ total: number }>`SELECT COUNT(*) AS total FROM shared_log
-        WHERE workspace_id = ${workspaceId} AND path = ${path}`,
-    ]).pipe(
-      Effect.map(([rows, [count]]) => ({
-        entries: rows.map(versionOf),
-        total: Number(count?.total ?? 0),
-      })),
-    ),
-  read: (workspaceId, path, at) =>
-    sql`INSERT INTO shared_reads (workspace_id, path, at)
-      SELECT ${workspaceId}, ${path}, ${at}
-      WHERE EXISTS (SELECT 1 FROM workspaces WHERE id = ${workspaceId})
-      ON CONFLICT (workspace_id, path) DO UPDATE SET at = MAX(at, excluded.at)`.pipe(Effect.asVoid),
-  reads: (workspaceId) =>
-    sql<{ path: string; at: number }>`SELECT path, at FROM shared_reads
-      WHERE workspace_id = ${workspaceId}`.pipe(
-      Effect.map((rows) => new Map(rows.map((row) => [row.path, Number(row.at)]))),
-    ),
-  last: (workspaceId) =>
-    sql<{ seq: number | null }>`SELECT MAX(seq) AS seq FROM shared_log
-      WHERE workspace_id = ${workspaceId}`.pipe(Effect.map(([row]) => Number(row?.seq ?? 0))),
-  history: (workspaceId, path) =>
-    sql<Row>`SELECT seq, path, sha256, size, at, host_id, thread_id, conflict, refused, kept, cause
-      FROM shared_log WHERE workspace_id = ${workspaceId} AND path = ${path}
-      ORDER BY seq`.pipe(Effect.map((rows) => rows.map(versionOf))),
-  alive: (workspaceId) =>
-    sql<{ one: number }>`SELECT 1 AS one FROM workspaces WHERE id = ${workspaceId}`.pipe(
-      Effect.map((rows) => rows.length > 0),
-    ),
-});

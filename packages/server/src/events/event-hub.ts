@@ -63,6 +63,12 @@ export const isThreadRemoved = (
 export type OwnEvent =
   | { readonly type: "message.settled"; readonly threadId: ThreadId; readonly messageId: string }
   | { readonly type: "messages.replaced"; readonly threadId: ThreadId }
+  | {
+      /** A rewind took these messages out of the thread for good. */
+      readonly type: "messages.removed";
+      readonly threadId: ThreadId;
+      readonly ids: ReadonlyArray<string>;
+    }
   | { readonly type: "turn.leftCut"; readonly threadId: ThreadId }
   | {
       readonly type: "sideChat.used";
@@ -77,6 +83,7 @@ export type OwnEvent =
 const OWN_TYPES: ReadonlySet<string> = new Set([
   "message.settled",
   "messages.replaced",
+  "messages.removed",
   "turn.leftCut",
   "sideChat.used",
 ]);

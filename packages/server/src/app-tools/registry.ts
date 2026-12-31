@@ -4,9 +4,9 @@ import {
   effectiveCheckout,
   NotFound,
   TaskId,
-  type AppToolClass,
   type TaskChipData,
   type ThreadId,
+  WorkspaceId,
   agentTitle,
   sendsReplies,
 } from "@gram/contracts";
@@ -36,7 +36,12 @@ import { inputLengthProblem } from "./input.ts";
 import { DecisionHook, REFUSAL_FOR_AGENT } from "../embedding/decision-hook.ts";
 import { ASKED_ALREADY, notifyRepeatsAsk } from "../embedding/ask-notices.ts";
 import { ServerConfig } from "../config.ts";
-import { RoutedFor, threadOwner } from "../host/ownership.ts";
+import { agentCallerOf, type Caller, RoutedFor } from "../host/ownership.ts";
+import {
+  mayActOnThread,
+  mayChangeWorkspaceAt,
+  NOT_YOUR_WORKSPACE,
+} from "../host/workspace-owner.ts";
 import {
   anyPrivate,
   currentReader,
@@ -57,6 +62,7 @@ import { savedOutputTool } from "./saved-output.ts";
 import { dreamFileTools } from "./dream-tools.ts";
 import { SharedFolders } from "../shared/shared-folders.ts";
 import { sendFileTool, sharedFolderTools, sharedManageTools } from "./file-tools.ts";
+import { HELD_APP_TOOLS } from "./held-tools.ts";
 import { sentFromMachinesHere } from "./sent-from-machines.ts";
 import { threadPlacesHere } from "../preview/places.ts";
 import { setPlanTool } from "./plan-tool.ts";
@@ -69,6 +75,7 @@ import { moveToWorktreeTool } from "./worktree-tools.ts";
 import { forThread } from "../embedding/gh-thread.ts";
 import { type PendingCard, pendingCardsOf } from "./pending-cards.ts";
 import { type ApprovalGate, makeApprovalGate, plainCardText } from "./approval-gate.ts";
+import { allowedWithoutApproval, approvalFor } from "./approval-rule.ts";
 import {
   atStake,
   cardRefused,
@@ -76,6 +83,7 @@ import {
   offStake,
   type RecordDecision,
 } from "./merge-decisions.ts";
+import { OnlyAsItIsNow } from "../runtime/kept-cards.ts";
 
 export { defineAppTool, type AppToolDefinition } from "./definition.ts";
 export {
@@ -85,38 +93,6 @@ export {
   type ApprovalGate,
   type ReviewWriteClaims,
 } from "./approval-gate.ts";
-
-/**
- * Safety classes: *read* and *self* tools run without a card, *crossThread* tools need
- * approval that may be remembered for the session, and *outward* tools need approval every time.
- * *outwardGated* tools raise their own card, so the registry lets them through.
- */
-export const allowedWithoutApproval = (toolClass: AppToolClass): boolean =>
-  toolClass === "read" || toolClass === "self" || toolClass === "outwardGated";
-
-/**
- * What one call needs: no card, the card its class always raises (`class`), or a card the tool
- * asked for on this one call (`forced`).
- */
-export type ApprovalVerdict = "none" | "class" | "forced";
-
-/**
- * The per-call approval rule, for every binding with a gate. A tool's
- * own `needsApproval` answer wins over its class in either direction, and its `true` is that call's
- * card alone, which no mode or earlier answer lifts. The exception is an *outward* call, which
- * keeps its class's card whatever that answer is, because merging, closing and deleting are not
- * delegated by the charter. The only thing that lifts an outward card is the separate, explicit
- * `delegatedAtFullAutonomy`, and it lifts nothing else: on any other class it is not read.
- */
-export const approvalFor = (
-  toolClass: AppToolClass,
-  needsApproval: boolean | undefined,
-  delegatedAtFullAutonomy = false,
-): ApprovalVerdict => {
-  if (toolClass === "outward") return delegatedAtFullAutonomy ? "none" : "class";
-  if (needsApproval === undefined) return allowedWithoutApproval(toolClass) ? "none" : "class";
-  return needsApproval ? "forced" : "none";
-};
 
 const boundFor = (definition: AppToolDefinition, audience: ToolAudience): boolean =>
   audience === "dream"
@@ -151,19 +127,21 @@ export const WRITES_STAY_PRIVATE =
 const inputDocuments = new WeakMap<Schema.Top, ReturnType<typeof Schema.toJsonSchemaDocument>>();
 
 const asLineage = <A, E, R>(
-  lineage: ((threadId: ThreadId) => Effect.Effect<string | undefined>) | undefined,
+  lineage: ((threadId: ThreadId) => Effect.Effect<Caller>) | undefined,
   threadId: ThreadId,
   call: Effect.Effect<A, E, R>,
 ) =>
-  Effect.flatMap(lineage === undefined ? Effect.succeed(undefined) : lineage(threadId), (person) =>
-    call.pipe(
-      Effect.provideService(RoutedFor, { person }),
-      Effect.provideService(ReadingAs, {
-        subject: readableByOf(threadId),
-        fromThread: true,
-        thread: threadId,
-      }),
-    ),
+  Effect.flatMap(
+    lineage === undefined ? Effect.succeed({ person: undefined }) : lineage(threadId),
+    (caller) =>
+      call.pipe(
+        Effect.provideService(RoutedFor, caller),
+        Effect.provideService(ReadingAs, {
+          subject: readableByOf(threadId),
+          fromThread: true,
+          thread: threadId,
+        }),
+      ),
   );
 
 /**
@@ -185,9 +163,10 @@ export const bindAppTools = (
   threadId: ThreadId,
   gate?: ApprovalGate,
   guard?: ActionGuard,
-  lineage?: (threadId: ThreadId) => Effect.Effect<string | undefined>,
+  lineage?: (threadId: ThreadId) => Effect.Effect<Caller>,
   foldersOf?: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>,
   recordDecision?: RecordDecision,
+  mayActOnAllNamed?: (named: unknown) => Effect.Effect<boolean>,
 ): ReadonlyArray<AppTool> =>
   definitions.toSorted(byToolName).map((definition) => {
     const { descriptor } = definition;
@@ -300,17 +279,19 @@ export const bindAppTools = (
                 ),
                 Effect.catchCause(() => Effect.succeed(undefined)),
               );
-        const asking = gate.approve(
-          threadId,
-          descriptor,
-          shown,
-          description,
-          verdict === "forced",
-          {},
-          why,
-          title,
-          definition.approvalReach ?? "anyone",
-        );
+        const asking = gate
+          .approve(
+            threadId,
+            descriptor,
+            shown,
+            description,
+            verdict === "forced",
+            {},
+            why,
+            title,
+            definition.approvalReach ?? "anyone",
+          )
+          .pipe(Effect.provideService(OnlyAsItIsNow, cardDetails !== undefined));
         const moot = shared?.moot;
         const settled =
           moot === undefined
@@ -463,6 +444,16 @@ export const bindAppTools = (
                   message: "unknown path",
                 });
             }
+            if (
+              mayActOnAllNamed !== undefined &&
+              descriptor.class !== "read" &&
+              descriptor.class !== "self" &&
+              !(yield* mayActOnAllNamed(decoded))
+            )
+              return yield* new AppToolError({
+                tool: descriptor.name,
+                message: NOT_YOUR_WORKSPACE,
+              });
             const target = yield* resolve(decoded);
             const decides = definition.mergeDecisionOf?.(threadId, target);
             const decision =
@@ -543,7 +534,7 @@ export interface AppToolRegistryShape extends AppToolRegistryPort {
   ): ReadonlyArray<AppTool>;
   /** Who `threadId` is to the tools, for a transport that has only the thread id to go on. */
   audienceOf(threadId: ThreadId): Effect.Effect<ToolAudience>;
-  /** The registry a thread's tools are bound from: `replying` where its profile says so. */
+  /** The registry a thread's tools are bound from: `replying` and `held` where its profile says so. */
   boundFor(threadId: ThreadId): Effect.Effect<Pick<AppToolRegistryShape, "forTransport">>;
 }
 
@@ -570,10 +561,15 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
       const hosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
       const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
       const lineage = (threadId: ThreadId) =>
-        store.getThread(threadId).pipe(
-          Effect.map((thread) => threadOwner(hosts?.ownerOf ?? (() => undefined), thread)),
-          Effect.orElseSucceed(() => undefined),
-        );
+        agentCallerOf(store.getThread, hosts?.ownerOf ?? (() => undefined), threadId);
+      const mayActOnAllNamed = (named: unknown) =>
+        Effect.gen(function* () {
+          for (const threadId of threadsMentioned(named))
+            if (!(yield* mayActOnThread(store, threadId))) return false;
+          for (const workspaceId of workspacesMentioned(named))
+            if (!(yield* mayChangeWorkspaceAt(store, WorkspaceId.make(workspaceId)))) return false;
+          return true;
+        });
       const foldersOf = (threadId: ThreadId) =>
         store.getThread(threadId).pipe(
           Effect.map((thread) => [
@@ -667,7 +663,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
           name: "spawn_task",
           class: "self",
           description:
-            "Offer a follow-up task as a chip; the user can start it as a new thread with the prompt. " +
+            "Offer a follow-up task as a chip; the user can start it as a new thread with the prompt, which must stand alone. " +
             whereTaskStarts,
         },
         audience: ["plain", "worker"],
@@ -758,7 +754,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
           name: "notify_user",
           class: "self",
           description:
-            "Raise a desktop notification for the user from this thread: `title` is the line they see, `body` an optional detail, and `kind` how it is marked (`needsInput`, `done`, `error`, default `info`). It returns at once and carries no answer back; a question goes to your question tool.",
+            "Raise a desktop notification for the user from this thread: `title` is the line they see, `body` an optional detail, and `kind` how it is marked (`needsInput`, `done`, `error`, default `info`). Only for what is worth interrupting them for. It returns at once and carries no answer back; a question goes to your question tool.",
         },
         input: Schema.Struct({
           title: Schema.NonEmptyString,
@@ -814,9 +810,15 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
       });
       const bindings = (
         replies: boolean,
+        held = false,
       ): Pick<AppToolRegistryShape, "forThread" | "forTransport" | "forSession"> => {
         const offered = (all: ReadonlyArray<AppToolDefinition>, audience: ToolAudience) =>
-          all.filter((d) => boundFor(d, audience) && (replies || d.replies !== true));
+          all.filter(
+            (d) =>
+              boundFor(d, audience) &&
+              (replies || d.replies !== true) &&
+              (!held || HELD_APP_TOOLS.has(d.descriptor.name)),
+          );
         return {
           forThread: (threadId, audience = "plain") =>
             bindAppTools(
@@ -826,6 +828,8 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
               undefined,
               lineage,
               foldersOf,
+              undefined,
+              mayActOnAllNamed,
             ),
           forTransport: (threadId, audience = "plain", localAntigravity = false) =>
             bindAppTools(
@@ -839,6 +843,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
               lineage,
               foldersOf,
               store.recordPrMergeDecision,
+              mayActOnAllNamed,
             ),
           forSession: (threadId, audience = "plain") =>
             bindAppTools(
@@ -849,10 +854,13 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
               lineage,
               foldersOf,
               store.recordPrMergeDecision,
+              mayActOnAllNamed,
             ),
         };
       };
-      const replying = bindings(true);
+      const heldReplying = bindings(true, true);
+      const held = bindings(false, true);
+      const replying = { ...bindings(true), held: heldReplying };
       const registry: AppToolRegistryShape = AppToolRegistry.of({
         definitions,
         register: (added) =>
@@ -870,10 +878,15 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
           }),
         ...bindings(false),
         replying,
+        held,
         boundFor: (threadId) =>
           store.getThread(threadId).pipe(
-            Effect.map((thread) => (sendsReplies(thread) ? replying : registry)),
-            Effect.orElseSucceed(() => registry),
+            Effect.map((thread) => {
+              const answers = sendsReplies(thread);
+              if (thread.profile?.commands === "none") return answers ? heldReplying : held;
+              return answers ? replying : registry;
+            }),
+            Effect.orElseSucceed(() => held),
           ),
         audienceOf: runtimes.audienceOf,
       });

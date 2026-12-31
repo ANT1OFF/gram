@@ -105,23 +105,14 @@ const envWord = (
 const ON_WORDS = new Set(["1", "true", "yes", "on"]);
 const OFF_WORDS = new Set(["0", "false", "no", "off"]);
 
-const anthropicHost = (url: string): boolean => {
-  try {
-    return new URL(url).hostname === "api.anthropic.com";
-  } catch {
-    return false;
-  }
-};
-
 /**
  * Whether a `claude` child started with `env` defers MCP tool schemas behind tool search rather
- * than loading every one up front, as Claude Code 2.1.293 decides it from its environment.
+ * than loading every one up front, as Claude Code 2.1.358 decides it from its environment.
  * `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` keeps it off whatever else is set. `ENABLE_TOOL_SEARCH`
- * set to `false` (or `auto:100`) turns it off, and any other value on. Unset, it is on unless
- * `ANTHROPIC_BASE_URL` points away from Anthropic's API, as a gateway profile's does, since most
- * proxies don't forward `tool_reference` blocks. Only the env is read: an `env` block in the
- * user's Claude settings, a model older than the 4.5 generation or an Azure Foundry deployment can
- * keep it off too.
+ * set to `false` (or `auto:100`) turns it off, and any other value on. Unset, it is on, behind
+ * another `ANTHROPIC_BASE_URL` too: where a proxy refuses the request, Claude Code sends it again
+ * with every tool in full. Only the env is read: an `env` block in the user's Claude settings or an
+ * older Claude Code can keep it off too.
  */
 export const toolSearchOn = (
   env: Readonly<Record<string, string | undefined>>,
@@ -135,8 +126,7 @@ export const toolSearchOn = (
     const threshold = /^auto:(.*)$/.exec(setting)?.[1];
     return threshold === undefined || !(Number.parseFloat(threshold) >= 100);
   }
-  const base = read("ANTHROPIC_BASE_URL");
-  return base === "" || anthropicHost(base);
+  return true;
 };
 
 const TOKEN_CHILD_STRIP_EXACT = new Set([

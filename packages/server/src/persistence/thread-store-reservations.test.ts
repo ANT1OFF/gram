@@ -6,6 +6,7 @@ import type { Thread, ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { promoteExtraPr } from "../git/extra-prs.ts";
+import { clonedTestStore } from "./test-database.ts";
 import { ThreadStore } from "./thread-store.ts";
 
 const pr = { repo: "acme/app", number: 12 };
@@ -41,7 +42,7 @@ const thread = (id: string, projectId: string, overrides: Partial<Thread> = {}):
   }) as Thread;
 
 const withStore = <A, E>(effect: Effect.Effect<A, E, ThreadStore>) =>
-  effect.pipe(Effect.provide(ThreadStore.layerSqlite(":memory:").pipe(Layer.orDie)));
+  effect.pipe(Effect.provide(clonedTestStore.pipe(Layer.orDie)));
 
 /** The binder at the followed-PR limit promotes #12, its reducer as `pr.promote` runs it. */
 const promote = (store: ThreadStore["Service"]) =>

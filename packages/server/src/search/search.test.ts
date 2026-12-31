@@ -5,33 +5,27 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { MigrationsLayer } from "../persistence/migrations.ts";
+import type { ServerRecords } from "../persistence/server-records.ts";
+import { clonedTestDatabase } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { SqlClient } from "../platform/unstable.ts";
 import { sqliteProbe } from "../perf/sqlite-probe.ts";
-import { CATCH_UP_BATCH, catchUpSearch } from "./catch-up.ts";
+import { CATCH_UP_BATCH, catchUpSearch } from "../persistence/search-catch-up.ts";
 import { searchHandlers } from "./handler.ts";
-import { parseSnippet, searchThreads, toMatchQuery } from "./search.ts";
-
-const tempDb = Effect.gen(function* () {
-  const dir = mkdtempSync(join(tmpdir(), "gram-search-"));
-  yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
-  return join(dir, "gram.db");
-});
+import { parseSnippet, searchThreads, toMatchQuery } from "../persistence/search.ts";
 
 /** Opens the database at `file`, migrating it, for the length of `effect`. */
 const openDb = <A, E>(
   file: string,
-  effect: Effect.Effect<A, E, ThreadStore | SqlClient.SqlClient>,
+  effect: Effect.Effect<A, E, ThreadStore | ServerRecords | SqlClient.SqlClient>,
 ) => effect.pipe(Effect.provide(ThreadStore.layerSqlite(file).pipe(Layer.orDie)));
 
 /** A migrated database in a temp dir, removed when the test's scope closes. */
-const withDb = <A, E>(effect: Effect.Effect<A, E, ThreadStore | SqlClient.SqlClient>) =>
-  Effect.flatMap(tempDb, (file) => openDb(file, effect));
+const withDb = <A, E>(
+  effect: Effect.Effect<A, E, ThreadStore | ServerRecords | SqlClient.SqlClient>,
+) => Effect.flatMap(clonedTestDatabase, (file) => openDb(file, effect));
 
 /** The store without its startup sweep: what a crash leaves for the next start to find. */
 const openWithoutSweep = <A, E>(
@@ -82,18 +76,14 @@ const say = (
 
 const text = (value: string) => ({ type: "text", text: value });
 
-/** A save of a reply between two index refreshes, as the feed writer makes while it streams. */
+/** A save of a stored reply between two index refreshes, as the feed writer makes while it streams. */
 const stream = (threadId: ThreadId, id: string, value: string) =>
-  Effect.flatMap(ThreadStore, (store) =>
-    store.upsertMessage(
-      threadId,
-      { id, role: "assistant", parts: [text(value)] } as never,
-      undefined,
-      {
-        streaming: true,
-      },
-    ),
-  );
+  Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    yield* store.openMessage(threadId, (yield* store.getMessage(threadId, id))!);
+    const delta = { parts: [{ at: 0, part: text(value) }], metadata: {}, toolTimes: {} };
+    expect(yield* store.appendToMessage(threadId, id, delta)).toBe(true);
+  });
 
 /** The messages the index matches for `query`. */
 const indexed = (query: string) =>
@@ -106,7 +96,8 @@ const indexed = (query: string) =>
 
 /** The messages whose index row is behind. */
 const behind = Effect.flatMap(SqlClient.SqlClient, (sql) =>
-  sql<{ id: string }>`SELECT id FROM messages WHERE search_pending IS NOT NULL ORDER BY id`.pipe(
+  sql<{ id: string }>`SELECT m.id FROM messages m JOIN thread_messages v ON v.rowid = m.rowid
+    WHERE m.message -> '$.parts' <> v.message -> '$.parts' ORDER BY m.id`.pipe(
     Effect.map((rows) => rows.map((r) => r.id)),
   ),
 );
@@ -398,7 +389,7 @@ describe("a reply saved between index refreshes", () => {
 
   it.effect("is indexed with its newest text by the next start after a crash", () =>
     Effect.gen(function* () {
-      const file = yield* tempDb;
+      const file = yield* clonedTestDatabase;
       yield* openWithoutSweep(
         file,
         Effect.gen(function* () {
@@ -422,7 +413,7 @@ describe("a reply saved between index refreshes", () => {
 
   it.effect("is indexed by a write that leaves the mark as it was", () =>
     Effect.gen(function* () {
-      const file = yield* tempDb;
+      const file = yield* clonedTestDatabase;
       yield* openWithoutSweep(
         file,
         Effect.gen(function* () {
@@ -462,7 +453,7 @@ describe("a reply saved between index refreshes", () => {
           yield* stream(t1, `r${i}`, `part ${i} continued`);
         }
         expect(yield* behind).toHaveLength(2 * CATCH_UP_BATCH + 1);
-        expect(yield* catchUpSearch()).toBe(3);
+        expect(yield* Effect.flatten(catchUpSearch())).toBe(3);
         expect(yield* behind).toEqual([]);
         expect(yield* indexed("continued")).toHaveLength(2 * CATCH_UP_BATCH + 1);
       }),
@@ -471,7 +462,7 @@ describe("a reply saved between index refreshes", () => {
 
   it.live("keeps sweeping through a write lock held past the busy timeout", () =>
     Effect.gen(function* () {
-      const file = yield* tempDb;
+      const file = yield* clonedTestDatabase;
       yield* openWithoutSweep(
         file,
         Effect.gen(function* () {
@@ -485,7 +476,9 @@ describe("a reply saved between index refreshes", () => {
         // Another process holds the write lock, and the sweep's busy timeout is short.
         other.exec("BEGIN IMMEDIATE");
         yield* Effect.gen(function* () {
-          const sweep = yield* Effect.forkScoped(catchUpSearch(Schedule.spaced("20 millis")));
+          const sweep = yield* Effect.forkScoped(
+            Effect.flatten(catchUpSearch(Schedule.spaced("20 millis"))),
+          );
           yield* Effect.sleep("200 millis");
           expect(yield* behind).toEqual(["r1"]);
           other.exec("ROLLBACK");

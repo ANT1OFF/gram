@@ -23,6 +23,11 @@ export const SHUTDOWN_DEADLINE_MS = 8_000;
  * kills it, so this is its stop timeout, inside `docker stop`'s default 10 s and a pod's grace.
  */
 export const SIGNAL_STOP_DEADLINE_MS = 9_500;
+/**
+ * The same for a server that keeps its files in an object store, which sends what changed last as it
+ * stops: the deployment gives it a minute (docs/EMBEDDING.md, "An object store").
+ */
+export const STORED_STOP_DEADLINE_MS = 55_000;
 
 /** Whether `message` is main's request to shut down. */
 export const isShutdownRequest = (message: unknown): boolean =>

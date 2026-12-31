@@ -3,7 +3,6 @@ import { AgentRuntimeRpcs } from "./rpc/agent-runtime.ts";
 import { AppRpcs } from "./rpc/app.ts";
 import { BrowserViewRpcs } from "./rpc/browser-view.ts";
 import { ComposerRpcs } from "./rpc/composer.ts";
-import { ComputerViewRpcs } from "./rpc/computer-view.ts";
 import { ConnectorRpcs } from "./rpc/connectors.ts";
 import { DreamRpcs } from "./rpc/dreams.ts";
 import { FileRpcs } from "./rpc/files.ts";
@@ -26,7 +25,6 @@ export const GramRpcGroups: readonly [
   typeof AppRpcs,
   typeof BrowserViewRpcs,
   typeof ComposerRpcs,
-  typeof ComputerViewRpcs,
   typeof ConnectorRpcs,
   typeof DreamRpcs,
   typeof FileRpcs,
@@ -44,7 +42,6 @@ export const GramRpcGroups: readonly [
   AppRpcs,
   BrowserViewRpcs,
   ComposerRpcs,
-  ComputerViewRpcs,
   ConnectorRpcs,
   DreamRpcs,
   FileRpcs,
@@ -68,7 +65,6 @@ export * from "./rpc/agent-runtime.ts";
 export * from "./rpc/app.ts";
 export * from "./rpc/browser-view.ts";
 export * from "./rpc/composer.ts";
-export * from "./rpc/computer-view.ts";
 export * from "./rpc/connectors.ts";
 export * from "./rpc/dreams.ts";
 export * from "./rpc/files.ts";

@@ -14,7 +14,7 @@ import { it, expect } from "vitest";
 import { migrations, migratorOptions } from "../persistence/migrations.ts";
 import { SqlClient } from "../platform/unstable.ts";
 import { makeSharedStore, SHARED_STORE_QUEUE } from "./shared-store.ts";
-import { sharedLog } from "./shared-log.ts";
+import { sharedLog } from "../persistence/shared-log-rows.ts";
 import { sharedTree } from "./tree.ts";
 
 const REMOTE = HostId.make("machine-1");
@@ -36,7 +36,7 @@ for (const scenario of ["first copy", "A B A C", "A B C D"] as const)
         yield* sql`INSERT INTO workspaces (id, created_at, data) VALUES (${WS}, 1, '{}')`;
         const failures: string[] = [];
         const store = yield* makeSharedStore(join(dir, "data"), {
-          sql,
+          log: sharedLog(sql),
           threads: Effect.succeed([]),
           every: "1 hour",
           trouble: (_, kind, holds) =>

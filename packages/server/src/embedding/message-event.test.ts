@@ -94,6 +94,12 @@ describe("a stored message as the sink sends it", () => {
     expect("turnId" in event.data).toBe(false);
   });
 
+  it("says when the server's store has the message", () => {
+    const one = stored(message([{ type: "text", text: "hello" }]));
+    expect(messageEvent(where, one, 0, undefined, true).data["kept"]).toBe(true);
+    expect(messageEvent(where, one, 0).data).not.toHaveProperty("kept");
+  });
+
   it("cuts the largest tool results first, marks each, and keeps the text", () => {
     const text = "the answer ".repeat(2000);
     const one = message([

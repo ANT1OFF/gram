@@ -7,6 +7,7 @@ import type { HostId, SavedDiff, Thread, ThreadId, TurnId } from "@gram/contract
 import type { HostStopKept } from "@gram/contracts/host";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
 import * as TestClock from "effect/testing/TestClock";
 import type { RuntimeObserver } from "../runtime/runtime-observer.ts";
 import { cloneIdentityOf } from "./repos.ts";
@@ -79,6 +80,7 @@ const keeper = (
       saved: () => thread.savedWork,
       start: observer.onTurnStart!(THREAD, TURN),
       end: observer.onTurnEnd!(THREAD, end as never),
+      restored: observer.onFilesRestored!(THREAD),
     };
   });
 
@@ -96,6 +98,15 @@ describe("keeping a thread's work in progress", () => {
       // Each turn's keep came 5 s after it ended, inside the next turn.
       yield* TestClock.adjust("5 seconds");
       expect(calls.finished).toBe(6);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps at once what a rewind put back", () =>
+    Effect.gen(function* () {
+      const { calls, restored } = yield* keeper();
+      yield* restored;
+      yield* TestClock.adjust("1 millis");
+      expect(calls.finished).toBe(1);
     }).pipe(Effect.scoped),
   );
 
@@ -170,4 +181,49 @@ describe("keeping a thread's work in progress", () => {
       expect(saved()?.at).toBe(first!.at + 70_000);
     }).pipe(Effect.scoped),
   );
+
+  it.effect("warns of a refused push only once a save of the thread has reached the remote", () => {
+    const said: Array<unknown> = [];
+    let refuses = true;
+    return Effect.gen(function* () {
+      const { start, end } = yield* keeper({
+        answer: (request) =>
+          request.checkouts.map((checkout) =>
+            refuses
+              ? {
+                  ...checkout,
+                  pushed: false,
+                  note: "remote: This machine may read acme/widgets but not push to it.\nfatal: The requested URL returned error: 403",
+                }
+              : {
+                  ...checkout,
+                  ref: `refs/gram/wip/${checkout.threadId}`,
+                  commit: COMMIT,
+                  pushed: true,
+                  saved: SAVED,
+                },
+          ),
+      });
+      const turn = Effect.gen(function* () {
+        yield* start;
+        yield* end;
+        yield* TestClock.adjust("5 seconds");
+      });
+      yield* turn;
+      refuses = false;
+      yield* turn;
+      refuses = true;
+      yield* turn;
+      expect(said).toEqual([
+        "a thread's work in progress stays on its machine",
+        "a thread's work in progress was kept",
+        "a thread's work in progress wasn't kept",
+      ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Logger.layer([Logger.make(({ message }) => void said.push([message].flat()[0]))]),
+      ),
+    );
+  });
 });

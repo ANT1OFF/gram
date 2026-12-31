@@ -42,8 +42,8 @@ export interface DigestWaitingThread {
  * that starts fresh, a handoff's among them, remembers none of them) and otherwise those of a
  * `stale` thread, which the orchestrator should withdraw or keep, and since `since`, the digest
  * the orchestrator last took, the titles the user marked done, what they dismissed without doing
- * it, and what a worker withdrew itself (`orchestrator`, the digest's own thread, withdrew its own
- * and its workers' knowingly). `undefined` when there is nothing to say. `threads` holds each
+ * it, and what a worker withdrew itself or Gram did with its closed pull request (`orchestrator`,
+ * the digest's own thread, withdrew its own and its workers' knowingly, and has a note on Gram's). `undefined` when there is nothing to say. `threads` holds each
  * thread's items, open and resolved, oldest first. An older build's helper suggestion was never
  * the user's, so it is neither open nor done; what the helper resolved from the user's own words
  * counts as done by them.
@@ -74,8 +74,10 @@ export const digestWaiting = (input: {
           .toSorted((a, b) => a.item.resolvedAt! - b.item.resolvedAt!);
   const resolved = ended
     .filter(
-      ({ item }) =>
-        (item.resolvedBy === "user" || item.resolvedBy === "helper") &&
+      ({ threadId, item }) =>
+        (item.resolvedBy === "user" ||
+          item.resolvedBy === "helper" ||
+          (item.resolvedBy === "gram" && threadId !== input.orchestrator)) &&
         waitEndingOf(item) === "done",
     )
     .map(({ item }) => item.title);
@@ -92,7 +94,7 @@ export const digestWaiting = (input: {
   const withdrawn = endedAs(
     ended.filter(
       ({ threadId, item }) =>
-        item.resolvedBy === "agent" &&
+        (item.resolvedBy === "agent" || item.resolvedBy === "gram") &&
         waitEndingOf(item) === "withdrawn" &&
         threadId !== input.orchestrator &&
         item.resolverThread === undefined,

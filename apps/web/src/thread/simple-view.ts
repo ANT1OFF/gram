@@ -12,6 +12,7 @@ const LEFT_FOR_THEM: ReadonlySet<string> = new Set([
   "data-agent-error",
   "data-task-chip",
   "data-widget",
+  "data-number-goal",
   "data-mock",
   "data-doc",
   "data-worker-question",

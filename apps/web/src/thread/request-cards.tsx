@@ -16,6 +16,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Ellipsis,
   ShieldQuestion,
   SquareTerminal,
   MessageCircleQuestion,
@@ -41,7 +42,9 @@ import { useShallow } from "zustand/react/shallow";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { RecommendedTag } from "@/components/recommended-tag";
 import { Button } from "@/components/ui/button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { useEmbedShell } from "@/embed/store";
 import { formatKeys, useShortcut } from "@/keyboard/registry";
 import { ShortcutKbd } from "@/keyboard/use-shortcut-hint";
 import { focusIfConnected, focusLost } from "@/lib/use-return-focus";
@@ -51,7 +54,6 @@ import { Kbd, MoreText, SendAnswer } from "@/orchestration/ask-choices";
 import { answerKey, plainKeysReach, types } from "@/orchestration/ask-keys";
 import { answeredAmong, useAskStackStore } from "@/orchestration/ask-stack-store";
 import { useRequestRevealStore } from "@/stores/reveal";
-import { useThreadsStore } from "@/stores/threads";
 
 import {
   NO_CHOICE,
@@ -87,7 +89,7 @@ import { AlwaysRules } from "./always-rules";
 import { useApprovalSlots } from "./approval-slots";
 import { LazyAgentFormCard, usePreloadAgentFormCard } from "./lazy-agent-form-card";
 import { LazyDeviceAskCard } from "./lazy-device-ask-card";
-import { PlanModeChoice, planModesOf } from "./plan-modes";
+import { PlanModeChoice, PLAN_MODES } from "./plan-modes";
 import { RequestArrival } from "./request-arrival";
 import { approvalTitle, PLAN_TITLE, QUESTION_TITLE } from "./request-title";
 import { useRespond } from "./use-respond";
@@ -615,7 +617,7 @@ export function CardShell({
       tabIndex={compact ? undefined : -1}
       onKeyDown={onKeyDown}
       className={cn(
-        "border border-status-needs-mark/70 bg-card text-reading outline-none focus-visible:focus-ring",
+        "border border-edge-group bg-card text-reading outline-none focus-visible:focus-ring",
         compact
           ? "rounded-(--radius-md) p-2"
           : "flex max-h-[calc(var(--pane-height,100vh)*0.5)] flex-col rounded-(--radius-lg) p-3 shadow-(--shadow-raised) phone:max-h-none",
@@ -656,7 +658,7 @@ export function CardShell({
   );
   if (compact) return card;
   return (
-    <AttentionPulse active inset trigger={testId} className="rounded-(--radius-lg)">
+    <AttentionPulse active inset stays={false} trigger={testId} className="rounded-(--radius-lg)">
       {card}
     </AttentionPulse>
   );
@@ -1078,12 +1080,13 @@ export function ApprovalInput({ request }: { request: ApprovalRequest }) {
       )}
       <ApprovalCautions marks={plain.marks} caution={plain.caution} />
       {plain.said !== undefined && (
-        <MoreText
-          text={plain.said}
-          lines={2}
-          testId="approval-description"
-          className="mt-1.5 text-meta text-muted-foreground"
-        />
+        <div className="mt-2">
+          <MoreText text={plain.said} lines={2} testId="approval-description" />
+          <p className="text-meta text-muted-foreground">
+            <span className="font-medium text-warning">Not verified.</span> Only the agent says
+            this.
+          </p>
+        </div>
       )}
       <ApprovalDetailsFold details={wholeRequest(request)} open={hides} />
     </>
@@ -1153,16 +1156,17 @@ function AnswerableApproval({ threadId, request, active, canAnswer }: ApprovalCa
   const preview = useContext(AlwaysPreviewContext);
   const [confirming, setConfirming] = useState(preview && canAlways);
   const plain = plainTool;
+  const theirs = useEmbedShell((s) => s.approvals);
+  const receipt = (decision: "once" | "always" | "deny") => {
+    if (!plain) return undefined;
+    const own = approvalReceipt(request, decision);
+    if (theirs === undefined || decision === "always") return own;
+    return { ...own, label: (decision === "deny" ? theirs.deny : theirs.allow).done };
+  };
   const allow = (scope: "once" | "always") =>
-    void respond(
-      { kind: "approval", decision: "allow", scope },
-      plain ? approvalReceipt(request, scope) : undefined,
-    );
+    void respond({ kind: "approval", decision: "allow", scope }, receipt(scope));
   const deny = () =>
-    void respond(
-      { kind: "approval", decision: "deny", scope: "once" },
-      plain ? approvalReceipt(request, "deny") : undefined,
-    );
+    void respond({ kind: "approval", decision: "deny", scope: "once" }, receipt("deny"));
   const always = () => (confirming ? allow("always") : setConfirming(true));
 
   const cardRef = useRef<HTMLElement>(null);
@@ -1179,18 +1183,20 @@ function AnswerableApproval({ threadId, request, active, canAnswer }: ApprovalCa
   const mayAnswer = () => keysReach() && (canAnswer?.() ?? true);
   const hides = approvalHidesText(request);
   const withheld = request.allowWithheld !== undefined;
+  const focusAnswer = (testId: "approval-allow" | "approval-deny") =>
+    cardRef.current?.querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.focus();
 
   useShortcut(
     {
       id: "approval.allow",
-      keys: "1",
-      label: ALLOW_ONCE,
+      keys: theirs?.allow.keys ?? "1",
+      label: theirs?.allow.label ?? ALLOW_ONCE,
       group: "Thread",
       once: true,
       when: mayAnswer,
-      run: () => allow("once"),
+      run: () => (theirs === undefined ? allow("once") : focusAnswer("approval-allow")),
     },
-    active && pause === undefined && !hides && !withheld,
+    active && pause === undefined && !hides && !withheld && !(theirs !== undefined && confirming),
   );
   useShortcut(
     {
@@ -1202,19 +1208,19 @@ function AnswerableApproval({ threadId, request, active, canAnswer }: ApprovalCa
       once: true,
       run: always,
     },
-    active && pause === undefined && !hides,
+    active && pause === undefined && !hides && theirs === undefined,
   );
   useShortcut(
     {
       id: "approval.deny",
-      keys: "3",
-      label: DENY,
+      keys: theirs?.deny.keys ?? "3",
+      label: theirs?.deny.label ?? DENY,
       group: "Thread",
       once: true,
       when: mayAnswer,
-      run: deny,
+      run: () => (theirs === undefined ? deny() : focusAnswer("approval-deny")),
     },
-    active && pause === undefined,
+    active && pause === undefined && !(theirs !== undefined && confirming),
   );
 
   return (
@@ -1242,6 +1248,28 @@ function AnswerableApproval({ threadId, request, active, canAnswer }: ApprovalCa
               {pause.keep}
             </Button>
           </>
+        ) : theirs !== undefined && confirming ? (
+          <>
+            <PressScale>
+              <Button
+                size="sm"
+                data-testid="approval-always"
+                disabled={pending}
+                onClick={() => allow("always")}
+              >
+                {alwaysAllowLabel(rules.length)}
+              </Button>
+            </PressScale>
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="approval-always-back"
+              disabled={pending}
+              onClick={() => setConfirming(false)}
+            >
+              Back
+            </Button>
+          </>
         ) : (
           <>
             {!withheld && (
@@ -1260,12 +1288,12 @@ function AnswerableApproval({ threadId, request, active, canAnswer }: ApprovalCa
                         ? mcpServer.action === "replace"
                           ? "Replace server"
                           : "Add server"
-                        : ALLOW_ONCE}{" "}
+                        : (theirs?.allow.label ?? ALLOW_ONCE)}{" "}
                   {!hides && <CardKbd id="approval.allow" />}
                 </Button>
               </PressScale>
             )}
-            {canAlways && (
+            {canAlways && theirs === undefined && (
               <Button
                 size="sm"
                 variant="outline"
@@ -1291,14 +1319,35 @@ function AnswerableApproval({ threadId, request, active, canAnswer }: ApprovalCa
             )}
             <Button
               size="sm"
-              variant="ghost"
+              variant={theirs === undefined ? "ghost" : "outline"}
               data-testid="approval-deny"
               disabled={pending}
               onClick={deny}
               className="phone:border-border dark:phone:border-input"
             >
-              {DENY} <CardKbd id="approval.deny" />
+              {theirs?.deny.label ?? DENY} <CardKbd id="approval.deny" />
             </Button>
+            {canAlways && theirs !== undefined && (
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="More ways to answer"
+                      disabled={pending}
+                    />
+                  }
+                >
+                  <Ellipsis aria-hidden />
+                </MenuTrigger>
+                <MenuContent align="start">
+                  <MenuItem data-testid="approval-always" onClick={() => setConfirming(true)}>
+                    {alwaysAllowOpenLabel(rules.length)}
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+            )}
           </>
         )
       }
@@ -1338,7 +1387,13 @@ function AnswerableApproval({ threadId, request, active, canAnswer }: ApprovalCa
           Outside the workspace: {request.blockedPath}
         </p>
       )}
-      {canAlways && confirming && <AlwaysRules rules={rules} compact={compact} />}
+      {canAlways && confirming && (
+        <AlwaysRules
+          rules={rules}
+          compact={compact}
+          {...(theirs && { once: theirs.allow.label })}
+        />
+      )}
     </CardShell>
   );
 }
@@ -1562,7 +1617,6 @@ export function ChoiceList({
 
 export function PlanCard({ threadId, request }: { threadId: ThreadId; request: PlanRequest }) {
   const { respond, pending } = useRespond(threadId, request);
-  const modes = planModesOf(useThreadsStore((s) => s.byId[threadId]?.thread.model.agent));
   const inSheet = useContext(SheetContext);
   const [stage, setStage] = useState<"review" | "approve" | "reject">("review");
   const [mode, setMode] = useState<PermissionMode>("acceptEdits");
@@ -1591,7 +1645,7 @@ export function PlanCard({ threadId, request }: { threadId: ThreadId; request: P
               disabled={pending}
               onClick={() => void respond({ kind: "plan", decision: "approve", mode })}
             >
-              Start in {modes.find((m) => m.mode === mode)?.label}
+              Start in {PLAN_MODES.find((m) => m.mode === mode)?.label}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setStage("review")}>
               Back
@@ -1631,7 +1685,7 @@ export function PlanCard({ threadId, request }: { threadId: ThreadId; request: P
       {request.planFilePath && (
         <p className="mt-1 font-mono text-meta text-muted-foreground">{request.planFilePath}</p>
       )}
-      {stage === "approve" && <PlanModeChoice modes={modes} mode={mode} onChange={setMode} />}
+      {stage === "approve" && <PlanModeChoice mode={mode} onChange={setMode} />}
       {stage === "reject" && (
         <textarea
           aria-label="What should change?"

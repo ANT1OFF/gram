@@ -233,7 +233,7 @@ describe("the standalone server", () => {
     },
     "/r/node_modules/helper": { dependencies: { native: "1" } },
     "/r/node_modules/native-linux": {},
-    "/r/node_modules/alone": { dependencies: { "not-installed": "1" } },
+    "/r/node_modules/broken": { dependencies: { "not-installed": "1" } },
     "/r/node_modules/nests": { dependencies: { helper: "2" } },
     "/r/node_modules/nests/node_modules/helper": {},
   };
@@ -241,10 +241,9 @@ describe("the standalone server", () => {
     [`${from}/node_modules/${name}`, `/r/node_modules/${name}`].find((at) =>
       Object.hasOwn(packages, at),
     );
-  const closure = (names, alone) =>
+  const closure = (names) =>
     installedClosure({
       names,
-      alone: new Set(alone),
       from: ["/r/packages/a"],
       folderOf,
       manifestIn: (folder) => packages[folder],
@@ -270,12 +269,8 @@ describe("the standalone server", () => {
     ]);
   });
 
-  it("copies a package named alone without its dependencies", () => {
-    expect([...closure(["alone"], ["alone"]).keys()]).toEqual(["alone"]);
-  });
-
   it("refuses a missing dependency, and two versions of one package", () => {
-    expect(() => closure(["alone"])).toThrow(/not-installed isn't installed/);
+    expect(() => closure(["broken"])).toThrow(/not-installed isn't installed/);
     expect(() => closure(["native", "nests"])).toThrow(/helper is installed twice/);
   });
 });

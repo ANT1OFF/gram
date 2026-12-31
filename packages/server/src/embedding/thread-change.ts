@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { GitStatePublisher } from "../git/publisher.ts";
 import { mayReachThread, NOT_YOUR_MACHINE, ownersOf, RoutedFor } from "../host/ownership.ts";
+import { mayActOnThread, NOT_YOUR_WORKSPACE } from "../host/workspace-owner.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { actorEventsOf } from "../rpc/actor-guard.ts";
@@ -102,6 +103,7 @@ export const ThreadChangeInboundLive = Layer.effectDiscard(
           if (!readerMay(reader, readableByOf(id))) return refusal(409, ONLY_READS);
           if (!(yield* mayReachThread(store.getThread, ownerOf, id)))
             return refusal(409, NOT_YOUR_MACHINE);
+          if (!(yield* mayActOnThread(store, id))) return refusal(409, NOT_YOUR_WORKSPACE);
           if (decoded.value.title !== undefined)
             yield* noteActed(store, person.id, { threadId: id });
           yield* changeOne(thread, decoded.value);

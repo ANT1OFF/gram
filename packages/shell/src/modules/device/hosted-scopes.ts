@@ -13,7 +13,6 @@ export const HOSTED_SCOPES = [
   "workspaces:import",
   "workspaces:export",
   "threads:start",
-  "models",
   "machines:workers",
   "asks:mirror",
   "companion",
@@ -32,7 +31,6 @@ export const scopesAskedOf = (discovery: HostedDiscovery): ReadonlyArray<HostedS
       (scope !== "workspaces:import" || discovery.thread_import_endpoint !== undefined) &&
       (scope !== "workspaces:export" || givesThreads(discovery)) &&
       (scope !== "threads:start" || runsSentWork(discovery)) &&
-      (scope !== "models" || discovery.models_endpoint !== undefined) &&
       (scope !== "machines:workers" || startsWorkerMachines(discovery)) &&
       (scope !== "asks:mirror" || discovery.asks_endpoint !== undefined) &&
       (scope !== "companion" || keepsCompanion(discovery)) &&

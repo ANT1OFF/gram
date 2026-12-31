@@ -13,7 +13,7 @@ export const messageUserTool = defineAppTool({
     name: MESSAGE_USER_TOOL,
     class: "self",
     description:
-      "Send the person a message in this conversation, in Markdown. This is how you answer them: they may see nothing else you write. Set `more` when another message follows this one, such as a line that you've started, and leave it out on your answer.",
+      "Send the person a message in this conversation, in Markdown. This is how you answer them: they may see nothing else you write. Lead with the result or what you need from them, in plain sentences. Set `more` when another message follows this one, such as a line that you've started, and leave it out on your answer.",
   },
   replies: true,
   input: Schema.Struct({

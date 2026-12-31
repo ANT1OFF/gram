@@ -538,7 +538,10 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         yield* waitSent(orchestrator, 3);
         expect(session.sent[2]!.text).toMatch(/Housekeeping: .*"Mail trigger"/);
         yield* completeTurn(session);
-        expect((yield* outboxOf(workspaceId)).tidyNoted).toEqual([`archive:${a.thread.id}`]);
+        expect((yield* outboxOf(workspaceId)).tidyNoted).toEqual([
+          `archive:${a.thread.id}`,
+          "next:low",
+        ]);
 
         // Still true, and already said: the next digest, about another worker, leaves it out.
         yield* stopSilently(b.session);

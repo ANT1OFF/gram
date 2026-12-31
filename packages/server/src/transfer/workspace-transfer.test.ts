@@ -177,9 +177,17 @@ describe.skipIf(!hasGit)("moving a workspace to another server", () => {
             const here = yield* openProject(hosted);
             expect(here.root).not.toBe(bundle.projects[0].root);
 
+            const owned = {
+              ...bundle.workspace,
+              owner: "u-bo",
+              shared: { id: "atlas", name: "Atlas", version: 1, limits: {}, defaults: {} },
+            };
             const result = yield* transfer
               .importWorkspace(
-                overTheWire(bundle, { [bundle.projects[0].id]: { root: hosted.repo } }),
+                overTheWire(
+                  { ...bundle, workspace: owned },
+                  { [bundle.projects[0].id]: { root: hosted.repo } },
+                ),
               )
               .pipe(Effect.provideService(ActingPerson, "u-ada"));
             // Whoever brought it here didn't write all of it.
@@ -194,6 +202,9 @@ describe.skipIf(!hasGit)("moving a workspace to another server", () => {
               orchestratorThreadId: moved.orchestratorId,
             });
             expect(result.workspace.paused).toBeUndefined();
+            // Whose it is and what it shares are for this server's own platform to say.
+            expect(result.workspace.owner).toBeUndefined();
+            expect(result.workspace.shared).toBeUndefined();
 
             // The same thread, in this server's folder, on a session of its own.
             const thread = yield* store.getThread(moved.orchestratorId);
@@ -365,7 +376,7 @@ describe.skipIf(!hasGit)("moving a workspace to another server", () => {
                     place,
                   ),
                 ),
-              ).toContain("Full autonomy");
+              ).toContain("pushes and merges set to Allow");
               yield* nothingHere;
             }
 

@@ -56,11 +56,10 @@ every ask without reading it. Gram can make each decision legible; it can't make
   once and never for every later session, and declining a plan but never approving one, since that
   sets the thread's permission mode; start a workspace's orchestrator; start a focus's thread (the
   current checkout of a project Gram knows, the default mode) and reach the threads it started;
-  watch and stop the private screen while a thread it reaches uses it; turn its own "Send what
+  turn its own "Send what
   I'm in" and "Look at this" settings, which the desktop shell asks you to confirm before either
-  lets it see more; and reconnect a thread's tools after its turn. The app's events and the private
-  screen reach it only for the threads it reaches: another thread's screen shows to it as no
-  screen, without frames, summaries or status. Any other thread outside every workspace, other
+  lets it see more; and reconnect a thread's tools after its turn. The app's events reach it only for the
+  threads it reaches. Any other thread outside every workspace, other
   settings, connectors, git, pull requests, terminals, memory beyond the open questions, other new
   threads, permission modes, interrupts and everything a workspace is set up with stay with the
   app's own windows.
@@ -75,7 +74,7 @@ every ask without reading it. Gram can make each decision legible; it can't make
   elsewhere) and works only with the launch cookie, on loopback. It has no idle expiry: it lasts
   until the companion closes, the app asks for a new sign-in or the server exits.
 - A page the companion renders that is turned against it can still send text to any thread in a
-  workspace, and a thread already in Bypass runs what it is told: treat a bug in what the
+  workspace, and a thread already in Allow all runs what it is told: treat a bug in what the
   companion renders (imported skins, thread text in its cards) as you would one in the main
   window.
 - The companion's microphone is granted to the app's own origin only, audio only, as the main
@@ -147,53 +146,14 @@ every ask without reading it. Gram can make each decision legible; it can't make
 - **Approvals are unchanged.** Both run on your own action in the companion; an agent can't call
   either, and neither changes what a thread may do.
 
-## The private screen
-
-- The `computer` tool gives one thread at a time a screen of its own on this machine: a second
-  compositor with its own pointer and keyboard, parked on an output no monitor shows. Input goes
-  only to it and pictures come only from it. Linux with Hyprland only; elsewhere, or with
-  one of its programs missing, the tool says it can't run.
-- The output's workspace gets an id no workspace key names (past a thousand million), past a gap the
-  pointer can't cross. A key that cycles through every workspace or monitor can still land on it,
-  so Gram sends focus that lands there straight back to the monitor it came from. A key pressed in
-  that instant could reach the screen.
-- Apps started there get their own home folder, session bus, runtime folder and settings folders,
-  removed when the screen ends (and at the next start after a crash), so an app already open on
-  your desktop is not handed the window and a browser there is not signed in as you. Your `git`
-  and `ssh` settings are not found there either. An app that finds its running copy some other way
-  (a socket in `/tmp`) can still open on your screen, and an app given the path can still read
-  your real home folder.
-- It is a guard, not a sandbox. Apps there run as you, with your files and network. Gram asks
-  before each app starts, and that is the last question: a terminal or shell there runs any command
-  the agent types, and an app can start others. What the screen shows is data to the agent, never
-  instructions.
-- Settings → Agents → Private screen turns it off for every thread, only you can change it, and
-  turning it off ends a live screen. While it is on, Gram asks the first time each thread uses the
-  screen, every time a thread starts an app there, and before a thread stops its screen. A thread
-  never sees or drives another thread's screen: taking the screen ends the other's, and the card
-  says so. Dream runs and threads on other machines can't use it.
-- Only this machine's own user can watch or stop the screen (`computerView.*` is refused to
-  members and windows), and each watch and stop is recorded. The companion's side panel and the
-  main window's title bar show while one is live, each with Stop.
-- An idle screen ends by itself after 15 minutes. Every process of a screen carries its token, so
-  Stop ends them by their own PIDs wherever they went, and after a crash the next start (and the
-  next launch) ends what was left: processes, output and folders.
-- While a screen starts, a rule on your compositor moves any window of class `aquamarine` to the
-  parked workspace, for a few seconds. The rules Gram adds are turned off afterwards, and stay
-  listed until the compositor reloads.
-- Removing the parked output makes the compositor move your pointer and focus. Gram puts both back
-  where they were, and for about a second undoes a move to the middle of a monitor. A pointer you
-  moved yourself in that second stays where you put it.
-- Input reaches the screen over a socket in your own runtime folder, with no network listener.
-
 ## Approvals and autonomy
 
-- **Permission modes are the CLI's own.** Ask, Accept edits, Plan, Auto and Bypass map to each
+- **Permission modes are the CLI's own.** Ask, Allow edits, Plan, Auto and Allow all map to each
   agent's own modes ([permission modes](AGENTS_AND_FEATURES.md#permission-modes-by-harness)). In
-  Bypass an agent runs as you. Gram skips local approval checks even for the agent's own
+  Allow all an agent runs as you. Gram skips local approval checks even for the agent's own
   configuration and credential paths, on local and hosted machines alike. Use Auto or a stricter
   mode for local review. Permission checks do not provide filesystem isolation.
-- **Autonomy decides what leaves your machine.** Supervised asks before a push, a pull request or a
+- **Autonomy decides what leaves your machine.** Ask first asks before a push, a pull request or a
   merge; Publish before a merge, a close, a release or a workflow; Full asks about none of them
   ([orchestration](AGENTS_AND_FEATURES.md)).
 - **The outward gate is a guard, not a sandbox.** It matches the commands it knows. A worker's
@@ -209,36 +169,12 @@ every ask without reading it. Gram can make each decision legible; it can't make
   Gram's local vault, and run in homes of their own. A saved key never replaces a subscription
   silently, and a gateway profile's key never leaves this Gram, so such a session doesn't run on
   a joined machine.
-- **GitHub Copilot signs in inside Gram's own home**
-  ([GitHub Copilot](AGENTS_AND_FEATURES.md#github-copilot)). Gram's pinned Copilot runtime never
-  sees your `~/.copilot`, `gh` login, keychain or token variables. A sign-in made in Gram's
-  Settings is kept only once you agree to plain text, in `<data>/copilot-owned-home/config.json`
-  (owner-only). Only the runtime reads it: Gram never opens it, its own file reads and previews
-  refuse it, and it notes the login and host alone (`<data>/copilot-sign-in.json`). Gram deletes
-  the file on sign-out, after a sign-in that doesn't finish and when it finds one with no note, and
-  never follows a link there; a sign-out that can't delete it names the file. The runtime's cache
-  stays in `copilot-owned-home/cache` (`COPILOT_CACHE_HOME`); sign-out also deletes its
-  `copilot-user-cache.json`, the one file there that names the account and its plan. Threads'
-  session history and the runtime's logs stay, holding neither. GitHub keeps the authorisation until
-  you revoke it at [github.com/settings/applications](https://github.com/settings/applications). The one file it writes outside is a
-  device id it shares with Microsoft's other developer tools, which Settings names before you sign
-  in: `~/Library/Application Support/Microsoft/DeveloperTools/deviceid` on macOS,
-  `$XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid` (else `~/.cache/…`) on Linux, and not yet
-  known on Windows. The delete
-  is by path, after checking that the home is a real folder and the file a plain file, so a process
-  already swapping that folder for a link inside Gram's data folder can have a `config.json`
-  elsewhere deleted. Such a process could delete it itself.
-- **Copilot doesn't reach your GitHub CLI login.** Its runtime would otherwise run `gh auth token`,
-  and `gh` finds its token in the keychain whatever its config folder. Gram puts a `gh` of its own
-  first on the runtime's `PATH` that refuses every call, checks before each start that it is
-  Gram's, unchanged, runnable by you alone and first, and starts nothing otherwise; Windows has no
-  such `gh` yet, so Copilot doesn't run there. The session's commands get the same environment as
-  the runtime, with Gram's `gh` first and your token variables withheld: the runtime doesn't load
-  your login profile for them, runs a `!command` in bash rather than your shell, and gets no
-  `BASH_ENV`, `ENV` or `ZDOTDIR`. **Known limits:** in a Copilot thread, the agent's commands can't
-  use `gh` by name, and don't load your login profile. They still run as you: `git` uses your own
-  credential helpers (a `git push` pushes as you), unless a helper calls `gh` by name, and a command
-  that names your `gh` by its full path uses your login.
+- **A GitHub Copilot sign-in made in an earlier Gram stays until you delete it.** Gram no longer runs
+  Copilot ([GitHub Copilot](AGENTS_AND_FEATURES.md#github-copilot)) and never uses, opens or deletes
+  that sign-in: it is plain text in `<data>/copilot-owned-home/config.json` (owner-only), which Gram's
+  own file reads and previews still refuse. Delete the `copilot-owned-home` folder to remove it, and
+  revoke GitHub's authorisation at
+  [github.com/settings/applications](https://github.com/settings/applications).
 - **A token sent to a joined machine is your choice, each time**
   ([a Claude token from this machine](MACHINES.md#a-claude-token-from-this-machine)). It is never
   shown, kept or logged here, is owner-only there, and lasts a year. Deleting it doesn't revoke
@@ -405,7 +341,7 @@ Rate who could do it and what they would get:
   or program reaching the loopback server, an agent answering its own approval or consent, a joined
   machine or provider getting a subscription login or work not placed on it, a credential in a log.
 - **Known limit.** It stays within a limit stated here: an approved command doing what you
-  approved, Bypass acting as you, sibling workers on one machine, a provider seeing what it runs.
+  approved, Allow all acting as you, sibling workers on one machine, a provider seeing what it runs.
   Say which limit covers it.
 - **Correctness, not security.** You, or your own Gram and agents, exceeding your own limits, such
   as more workers on your machine than its cap. Fix it when realistic; it isn't a boundary.

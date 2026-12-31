@@ -15,6 +15,7 @@ import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 import { isAbsoluteRef, mayBeInRoots } from "@/thread/file-refs";
 
+import { useFilesAlone } from "./alone";
 import { FilePreview } from "./file-preview";
 import { FileTabs } from "./file-tabs";
 import { useFileRoots } from "./file-roots";
@@ -34,6 +35,9 @@ const inputCls =
   "h-7 w-full rounded-md border border-input bg-transparent ps-7 pe-2 text-meta outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 
 const CONTENTS_PREFIX = "?";
+
+const READS = ["fs.list", "fs.files", "fs.search"] as const;
+const READS_ALONE = [...READS, "fs.file", "fs.image", "thread.summary"] as const;
 
 /** From this width the tree sits beside the preview instead of above it. */
 export const SIDE_BY_SIDE_MIN = 720;
@@ -72,10 +76,12 @@ export function FilesPanel({
 }) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const thread = useThreadsStore((s) => s.byId[threadId]?.thread);
+  const alone = useFilesAlone();
+  const listed = useThreadsStore((s) => s.byId[threadId]?.thread);
+  const thread = alone?.thread ?? listed;
   const threadRoot = thread === undefined ? undefined : effectiveCheckout(thread).path;
   const root = rootOverride ?? threadRoot;
-  const extraRoots = useThreadsStore((s) => s.byId[threadId]?.thread.extraCheckouts);
+  const extraRoots = thread?.extraCheckouts;
   const treeRoots = useFileRoots(threadId, rootOverride === undefined ? root : undefined);
   const showHidden = useFilesStore((s) => s.showHidden);
   const filter = useFilesStore((s) => s.filter);
@@ -109,7 +115,7 @@ export function FilesPanel({
   const consumePanelTarget = useLayoutStore((s) => s.consumePanelTarget);
 
   useEffect(() => {
-    if (!request || request.threadId !== threadId || root === undefined) return;
+    if (alone || !request || request.threadId !== threadId || root === undefined) return;
     const relative = checkoutRelative(request.target, root);
     if (relative !== undefined) revealInFiles(threadId, root, `${root}/${relative}`);
     else if (isAbsoluteRef(request.target)) {
@@ -120,7 +126,7 @@ export function FilesPanel({
       );
     }
     consumePanelTarget("files", request.id);
-  }, [request, threadId, root, extraRoots, consumePanelTarget]);
+  }, [alone, request, threadId, root, extraRoots, consumePanelTarget]);
 
   if (root === undefined) return <PanelMessage loading>Loading the thread…</PanelMessage>;
   const previewRoot =
@@ -240,8 +246,8 @@ export function FilesPanel({
           aria-label="Refresh files"
           title="Refresh files"
           onClick={() => {
-            void queryClient.invalidateQueries({ queryKey: ["fs.list", threadId] });
-            void queryClient.invalidateQueries({ queryKey: ["fs.search", threadId] });
+            for (const read of alone ? READS_ALONE : READS)
+              void queryClient.invalidateQueries({ queryKey: [read, threadId] });
           }}
         >
           <RefreshCw />
@@ -257,7 +263,20 @@ export function FilesPanel({
             onRetry={() => void rootQuery.refetch()}
           />
         ) : rootQuery.status === "error" ? (
-          <PanelMessage>{filesProblem(rootQuery.error)}</PanelMessage>
+          <div className="flex flex-1 flex-col items-center">
+            <PanelMessage>{filesProblem(rootQuery.error)}</PanelMessage>
+            {alone && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={rootQuery.isFetching}
+                onClick={alone.onAgain ?? (() => void rootQuery.refetch())}
+              >
+                Try again
+              </Button>
+            )}
+          </div>
         ) : (
           <div
             data-testid="files-tree-pane"
@@ -273,6 +292,7 @@ export function FilesPanel({
             {contents ? (
               <FilesSearchResults
                 threadId={threadId}
+                roots={treeRoots}
                 search={search}
                 onOpen={(match) => openAt(threadId, match.path, match.line)}
                 onExit={() => searchRef.current?.focus()}

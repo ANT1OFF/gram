@@ -39,6 +39,15 @@ import { DeferredCallContext, DeferredOutput, OutputSourceContext } from "./defe
 import { shownMessageOf } from "./shown-message";
 import { isGramTool, toolLabel, type ToolLabel } from "./tool-labels";
 import { FileEditCard } from "./file-edit-card";
+import {
+  leftInBackground,
+  modelFamily,
+  subagentModel,
+  subagentWorks,
+  toolUses,
+  usageCounts,
+  worksInBackground,
+} from "./subagent-calls";
 import { ToolImages } from "./tool-images";
 import { deferredCallOf, useFilledPart } from "./tool-outputs";
 import { toolDetail, type HasCard } from "./tool-group-model";
@@ -54,6 +63,8 @@ export interface ToolCardProps {
   /** Messages still streaming, so a background subagent's card can show it is running. */
   streamingIds: ReadonlySet<string>;
   renderSubagent: (message: GramUIMessage) => ReactNode;
+  /** Whether a subagent's card starts open. */
+  subagentOpen?: boolean;
 }
 
 /**
@@ -118,6 +129,7 @@ function ToolCardOf({
   subagentUsage,
   streamingIds,
   renderSubagent,
+  subagentOpen = true,
 }: ToolCardProps) {
   const part = readablePart(arriving);
   if (FILE_EDIT_TOOLS.has(toolNameOf(part))) return <FileEditCard part={part} />;
@@ -140,6 +152,7 @@ function ToolCardOf({
           usage={subagentUsage.get(part.toolCallId)}
           streamingIds={streamingIds}
           renderSubagent={renderSubagent}
+          defaultOpen={subagentOpen}
         />
       );
     default:
@@ -435,50 +448,27 @@ const TASK_CHIP = "shrink-0 rounded-sm border border-border px-1 text-meta text-
 const USAGE_LINE =
   "text-meta text-muted-foreground opacity-0 transition-opacity duration-(--dur-fast) group-focus-within/tool:opacity-100 group-hover/tool:opacity-100";
 
-const subagentModel = (
-  part: ToolPartOf<"Task"> | ToolPartOf<"Agent">,
-  messages: readonly GramUIMessage[],
-) => messages.find((message) => message.metadata?.model)?.metadata?.model ?? part.input?.model;
-
-const modelFamily = (model: string): string => {
-  const family = /(opus|sonnet|haiku|fable)/iu.exec(model)?.[1];
-  return family === undefined ? model : family[0]!.toUpperCase() + family.slice(1).toLowerCase();
-};
-
-const toolUses = (n: number) => `${n} tool ${n === 1 ? "use" : "uses"}`;
-
-const usageCounts = (usage: SubagentUsageData) =>
-  [
-    usage.toolUses === undefined ? undefined : toolUses(usage.toolUses),
-    usage.durationMs === undefined ? undefined : `${(usage.durationMs / 1000).toFixed(1)}s`,
-    usage.totalTokens === undefined ? undefined : `${formatCount(usage.totalTokens)} tokens`,
-  ]
-    .filter((piece) => piece !== undefined)
-    .join(" · ");
-
 function TaskCard({
   part,
   messages,
   usage,
   streamingIds,
   renderSubagent,
+  defaultOpen,
 }: {
   part: ToolPartOf<"Task"> | ToolPartOf<"Agent">;
   messages: readonly GramUIMessage[];
   usage: SubagentUsageData | undefined;
   streamingIds: ReadonlySet<string>;
   renderSubagent: (message: GramUIMessage) => ReactNode;
+  defaultOpen: boolean;
 }) {
   const { output, text } = splitOutput(part.state === "output-available" ? part.output : undefined);
-  const background = output?.status === "async_launched";
-  const running =
-    background &&
-    (messages.length === 0
-      ? streamingIds.size > 0
-      : messages.some((message) => streamingIds.has(message.id)));
+  const background = leftInBackground(part);
+  const running = worksInBackground(part, messages, streamingIds);
   const model = subagentModel(part, messages);
   const counts = output?.status === "completed" || usage === undefined ? "" : usageCounts(usage);
-  const live = running || part.state === "input-streaming" || part.state === "input-available";
+  const live = subagentWorks(part, messages, streamingIds);
   const note =
     live && usage?.status === "running" ? (usage.summary ?? usage.lastToolName) : undefined;
   return (
@@ -503,7 +493,7 @@ function TaskCard({
           )}
         </>
       }
-      defaultOpen
+      defaultOpen={defaultOpen}
     >
       {messages.length > 0 && (
         <div className="space-y-1 border-l-2 border-border pl-3" data-testid="subagent-transcript">

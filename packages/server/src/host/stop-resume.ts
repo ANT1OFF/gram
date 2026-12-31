@@ -1,12 +1,10 @@
 import {
-  effectiveCheckout,
   embeddingOn,
   type HostId,
   hostOf,
   HostUnavailable,
   InvalidState,
   LOCAL_HOST_ID,
-  type SavedDiff,
   type Thread,
   type ThreadId,
   ThreadNotFound,
@@ -15,18 +13,17 @@ import { HostFailed, hostServes } from "@gram/contracts/host";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as Duration from "effect/Duration";
 import * as FiberSet from "effect/FiberSet";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import type { ThreadStore } from "../persistence/thread-store.ts";
-import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 import { cloneUrlOf } from "./repos.ts";
-import { HOST_RESTORE_MS, REOPEN_MS, STOP_CANCEL_MS } from "./budgets.ts";
+import { HOST_RESTORE_MS, STOP_CANCEL_MS } from "./budgets.ts";
 import type { JobReport } from "./machine-jobs.ts";
 import { cutHostText, FOLDER_THERE, KEPT_WORK_GONE_REASON, keptWorkGone } from "./stop.ts";
 import { blockedInLog } from "./resume-log.ts";
+import { sessionOpened } from "./session-opened.ts";
 import {
   checkoutsOf,
   howKept,
@@ -65,7 +62,7 @@ export const readyOnGoing =
         return yield* Effect.logInfo("a machine about to go wasn't readied to stop").pipe(
           Effect.annotateLogs({ hostId: id, reason: "the hosted features are off" }),
         );
-      const prepared = yield* prepareStop(deps, id, { force: true }).pipe(
+      const prepared = yield* prepareStop(deps, id, { force: true, keepCards: true }).pipe(
         Effect.timeoutOrElse({
           duration: withinMs,
           orElse: () =>
@@ -271,7 +268,9 @@ const LOOK_CONCURRENCY = 4;
  * Resumes the machine's threads on the host that dialled in as it: checks each thread's folders
  * are on its disk, and opens again the sessions the stop put to rest, each on its own
  * conversation. A turn a forced stop cut off needs nothing from here: it goes on by itself once
- * the host is back (`machine-restart.ts`). Fails while the machine is away.
+ * the host is back (`machine-restart.ts`). On another disk it doesn't, since its session is lost
+ * there: once its folders are back it is carried on here (`StopResumeDeps.carryOn`), when the stop
+ * saved all of its work. Fails while the machine is away.
  *
  * Whether each folder is there is asked once, before anything is put back: a folder another
  * folder's restore makes meanwhile (the machine's clone, for a worktree of it) is still put back
@@ -660,13 +659,24 @@ export const resumeHost = (
         reopened.push(threadId);
         yield* Effect.try(() => stops.restedDone(id, threadId, generation)).pipe(Effect.ignore);
       }
-      const settled = yield* Effect.try(() => stops.settle(id, generation)).pipe(Effect.option);
+      const pending = stops.continuing(id);
+      const cut = [...stops.cutOf(id), ...pending].filter(
+        (each) => live.has(each) && !notBack.has(each),
+      );
+      const settled = yield* Effect.try(() => {
+        for (const each of pending) {
+          if (!live.has(each) || notBack.has(each)) stops.continued(id, each, generation);
+        }
+        stops.settle(id, generation, deps.carryOn ? cut : []);
+      }).pipe(Effect.option);
       if (settled._tag === "None")
         return yield* new HostUnavailable({
           hostId: id,
           message:
             "The machine's threads are back, but its record couldn't be kept: resume it again.",
         });
+      if (deps.carryOn && cut.length > 0)
+        yield* deps.carryOn(cut, { stops, hostId: id, generation });
       yield* Effect.logInfo("a machine's threads were resumed").pipe(
         Effect.annotateLogs({
           hostId: id,
@@ -691,100 +701,7 @@ export const resumeHost = (
     }).pipe(Effect.onExit(() => Effect.sync(() => stops.resumed(id, generation, false))));
   });
 
-/** How long a reopened session at rest is waited for before it counts as not opened. */
-export const REOPEN_WITHIN = Duration.millis(REOPEN_MS);
-
-const OPEN: ReadonlySet<string> = new Set(["idle", "running", "needsApproval", "needsInput"]);
-
-const sessionOpened = (
-  runtimes: Partial<Pick<ThreadRuntimesShape, "summaryOf">>,
-  threadId: ThreadId,
-): Effect.Effect<boolean> => {
-  if (runtimes.summaryOf === undefined) return Effect.succeed(true);
-  return runtimes.summaryOf(threadId).pipe(
-    Effect.map((summary) => summary?.status),
-    Effect.flatMap((status) =>
-      status === "starting" ? Effect.fail("starting" as const) : Effect.succeed(status),
-    ),
-    Effect.retry(Schedule.spaced("250 millis")),
-    Effect.timeoutOrElse({ duration: REOPEN_WITHIN, orElse: () => Effect.succeed(undefined) }),
-    Effect.map((status) => status !== undefined && OPEN.has(status)),
-    Effect.orElseSucceed(() => false),
-  );
-};
-
-export interface StopState {
-  readonly id: HostId;
-  readonly name: string;
-  readonly online: boolean;
-  /** When it was readied to stop, epoch ms; absent once it dialled in again. */
-  readonly stoppedAt?: number;
-  /** A thread waits for it to be started now. */
-  readonly wanted: boolean;
-  /**
-   * Dialled in after a stop, or on another disk, and not yet resumed (`StopMarks.owes`), however
-   * it was started: resume it (`POST /machines/stop/resume`), as its sessions wait for that.
-   */
-  readonly resuming?: boolean;
-  /**
-   * Threads whose session doesn't open on it, because a resume couldn't put their folders back
-   * (`StopMarks.block`), each with why: what an embedder that started the machine says when it
-   * runs but its threads can't use it. Absent when there are none.
-   */
-  readonly blocked?: ReadonlyArray<{ readonly threadId: string; readonly reason: string }>;
-  /** Its resume made no progress for too long (`StopMarks.stalled`), epoch ms since. */
-  readonly stalledSince?: number;
-}
-
-/** Each joined machine: whether it is dialled in, readied to stop, and wanted. */
-export const stopStatus = (
-  deps: Pick<StopResumeDeps, "hosts">,
-): Effect.Effect<ReadonlyArray<StopState>> =>
-  Effect.forEach(
-    deps.hosts.machines.list().filter((machine) => machine.confirmedAt !== undefined),
-    (machine) =>
-      Effect.gen(function* () {
-        const id = machine.id;
-        const online = yield* deps.hosts.connection(id).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        const stoppedAt = deps.hosts.stops.stoppedAt(id);
-        const blocked = Object.entries(deps.hosts.stops.blocks(id)).map(([threadId, reason]) => ({
-          threadId,
-          reason,
-        }));
-        const stalledSince = deps.hosts.stops.stalled(id);
-        return {
-          id,
-          name: machine.name,
-          online,
-          ...(stoppedAt === undefined ? {} : { stoppedAt }),
-          wanted: deps.hosts.stops.wanted(id),
-          ...(online && deps.hosts.stops.owes(id) ? { resuming: true } : {}),
-          ...(blocked.length === 0 ? {} : { blocked }),
-          ...(stalledSince === undefined ? {} : { stalledSince }),
-        };
-      }),
-  );
-
-/**
- * The diff behind the thread's `savedWork`, as its machine last sent it (`StopMarks`): its main
- * folder's first. Undefined once this Gram restarted since, or when nothing was saved.
- */
-export const savedDiffOf = (
-  stops: Pick<RemoteHostsShape["stops"], "keptOf">,
-  thread: Thread,
-): SavedDiff | undefined => {
-  const main = effectiveCheckout(thread);
-  return checkoutsOf(thread)
-    .toSorted((a, b) => Number(b.path === main.path) - Number(a.path === main.path))
-    .flatMap((checkout) => {
-      const id = hostOf(checkout);
-      const saved = stops.keptOf(id, thread.id, checkout.path)?.saved;
-      return saved === undefined ? [] : [saved];
-    })[0];
-};
+export { type StopState, stopStatus, savedDiffOf } from "./stop-status.ts";
 
 const OWED_SWEEP = "1 minute";
 /**
@@ -820,21 +737,22 @@ export const resumeOwedMachines = (
       for (const machine of deps.hosts.machines.list()) {
         const id = machine.id;
         if (machine.confirmedAt === undefined || going.has(id)) continue;
-        if (deps.hosts.stops.resumeRunning(id)) continue;
+        const { stops } = deps.hosts;
+        if (stops.resumeRunning(id)) continue;
         const at = yield* Clock.currentTimeMillis;
         const resting =
-          deps.hosts.stops.restedOf(id).length > 0 &&
-          !deps.hosts.stops.owes(id) &&
-          deps.hosts.stops.stoppedAt(id) === undefined;
+          stops.restedOf(id).length > 0 && !stops.owes(id) && stops.stoppedAt(id) === undefined;
         const providerResumes = hosted && machine.via === undefined;
-        if (providerResumes || !deps.hosts.stops.owes(id)) {
+        let onlyDelivery = false;
+        if (providerResumes || !stops.owes(id)) {
           const backoff = restedBackoff.get(id);
           const restedDue = resting && (backoff === undefined || at >= backoff.next);
           const blockedDue =
             !providerResumes &&
-            deps.hosts.stops.anyBlocked(id) &&
+            stops.anyBlocked(id) &&
             at - (triedBlocked.get(id) ?? 0) >= BLOCKED_RETRY_MS;
-          if (!restedDue && !blockedDue) continue;
+          onlyDelivery = !restedDue && !blockedDue;
+          if (onlyDelivery && (!deps.carryOn || !stops.continuing(id).length)) continue;
           if (blockedDue) triedBlocked.set(id, at);
           if (restedDue) {
             const wait = Math.min(
@@ -850,6 +768,14 @@ export const resumeOwedMachines = (
           Effect.orElseSucceed(() => false),
         );
         if (!online) continue;
+        if (onlyDelivery && deps.carryOn) {
+          yield* deps.carryOn(stops.continuing(id), {
+            stops,
+            hostId: id,
+            generation: stops.generation(id),
+          });
+          continue;
+        }
         going.add(id);
         run(
           Effect.logInfo("a machine's threads are resumed by this Gram").pipe(

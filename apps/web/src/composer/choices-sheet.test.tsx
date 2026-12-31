@@ -52,7 +52,7 @@ const sections = ({
     value: effort,
     onChange: on.effort ?? (() => {}),
   }),
-  modeSection({ agent: "claude", value: mode, onChange: on.mode ?? (() => {}) }),
+  modeSection({ value: mode, onChange: on.mode ?? (() => {}) }),
   speedSection({
     agent: "claude",
     models: [

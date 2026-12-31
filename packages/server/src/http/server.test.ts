@@ -48,7 +48,8 @@ import { attestShutdown, stopForShutdown } from "../runtime/shutdown.ts";
 import { remoteCookieName } from "./remote-access.ts";
 import { Tailscale, type TailscaleShape } from "./remote-control.ts";
 import { tokenCookieName } from "./auth.ts";
-import { bootLine, rpcRoutes, serverPort, ServerLayer } from "./server.ts";
+import { rpcRoutes } from "./rpc-routes.ts";
+import { bootLine, serverPort, ServerLayer } from "./server.ts";
 import { guardFileBody, GuardedHttpPlatform } from "./app-shell.ts";
 import {
   ANSWERED_DEFAULTS,

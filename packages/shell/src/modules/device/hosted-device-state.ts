@@ -48,6 +48,8 @@ export interface HostedServerState {
   readonly listed: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   /** The last call that failed, in words. */
   readonly problem?: string;
+  /** `problem` is the server's refusal, which asking again and again doesn't change. */
+  readonly refused?: true;
 }
 
 /** Why lending can't be offered here; signing in may still work. */

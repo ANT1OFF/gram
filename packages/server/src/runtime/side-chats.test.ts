@@ -409,4 +409,19 @@ describe("a side chat", () => {
       expect(error.message).toBe(why);
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
+
+  it.effect("runs no commands beside a thread that runs none", () =>
+    Effect.gen(function* () {
+      const { runtimes, thread } = yield* answered;
+      const store = yield* ThreadStore;
+      yield* store.updateThread(thread.id, (t) => ({
+        ...t,
+        profile: { charter: "", commands: "none" as const },
+      }));
+      yield* runtimes.sideChats.ask(thread.id, { text: "why a parser?" });
+      const { options } = yield* sideSession();
+      expect(options.commands).toBe("none");
+      expect(options.additionalDirectories).toBeUndefined();
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
 });

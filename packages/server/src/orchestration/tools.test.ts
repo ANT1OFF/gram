@@ -2760,7 +2760,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
           expect(
             listed.workerModels.find((each) => each.model === "codex:gpt-5.5")?.unavailable,
           ).toBe(
-            "workers start in dontAsk mode here, in which a Codex worker can't ask before a push; pick another worker mode in Settings → Workspaces, or set the workspace's autonomy to Full",
+            "workers start in dontAsk mode here, in which a Codex worker can't ask before a push; pick another worker mode in Settings → Workspaces, or set the workspace's pushes and merges to Allow",
           );
           const cantAsk = (yield* spawnOn("b", "codex:gpt-5.5")) as {
             threadId: ThreadId;

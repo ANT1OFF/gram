@@ -7,7 +7,7 @@ import type { DecisionRequest } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ServerConfig } from "../config.ts";
-import { ThreadStore } from "../persistence/thread-store.ts";
+import { clonedTestStore } from "../persistence/test-database.ts";
 import { TEST_CONFIG } from "../runtime/test-harness.ts";
 import { endpoint, setHosted } from "./acceptance-harness.ts";
 import { DecisionHook } from "./decision-hook.ts";
@@ -36,7 +36,7 @@ describe("decision hook: an action the server takes", () => {
         return { json: { decision: "refuse", reason: "Merges are frozen." } };
       });
       const layer = DecisionHook.layer.pipe(
-        Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+        Layer.provideMerge(clonedTestStore),
         Layer.provideMerge(ServerConfig.layer({ ...TEST_CONFIG, decisionHook: { url: hook.url } })),
         Layer.orDie,
       );
@@ -65,7 +65,7 @@ describe("decision hook: an action the server takes", () => {
         return { json: { decision: body.approval === undefined ? "ask" : "allow" } };
       });
       const layer = DecisionHook.layer.pipe(
-        Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+        Layer.provideMerge(clonedTestStore),
         Layer.provideMerge(ServerConfig.layer({ ...TEST_CONFIG, decisionHook: { url: hook.url } })),
         Layer.orDie,
       );
@@ -135,7 +135,7 @@ describe("decision hook: an action the server takes", () => {
           };
         });
         const layer = DecisionHook.layer.pipe(
-          Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+          Layer.provideMerge(clonedTestStore),
           Layer.provideMerge(
             ServerConfig.layer({ ...TEST_CONFIG, decisionHook: { url: hook.url } }),
           ),
@@ -186,7 +186,7 @@ describe("decision hook: an action the server takes", () => {
     Effect.gen(function* () {
       const hook = yield* endpoint<DecisionRequest>(() => ({ json: { decision: "ask" } }));
       const layer = DecisionHook.layer.pipe(
-        Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+        Layer.provideMerge(clonedTestStore),
         Layer.provideMerge(ServerConfig.layer({ ...TEST_CONFIG, decisionHook: { url: hook.url } })),
         Layer.orDie,
       );
@@ -221,7 +221,7 @@ describe("decision hook: an action the server takes", () => {
           return { status: 500, json: {} };
         });
         const layer = DecisionHook.layer.pipe(
-          Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+          Layer.provideMerge(clonedTestStore),
           Layer.provideMerge(
             ServerConfig.layer({ ...TEST_CONFIG, decisionHook: { url: hook.url } }),
           ),

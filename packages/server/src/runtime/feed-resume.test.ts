@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +27,7 @@ import { SqlClient } from "../platform/unstable.ts";
 import { FakeAgentAdapter, FakeAgentControl } from "./fake-agent.ts";
 import { CheckoutService, TurnHooks } from "./hooks.ts";
 import { MessageAccumulator } from "./message-accumulator.ts";
+import { SAVE_WITHIN } from "./runtime-state.ts";
 import { RuntimeTestLayer, TEST_CONFIG, waitFor } from "./test-harness.ts";
 import { RESUME_MAX_MESSAGES, ThreadRuntimes } from "./thread-runtimes.ts";
 
@@ -440,6 +442,15 @@ describe("feed resume", () => {
         yield* session.emit(
           { type: "chunk", messageId: stored, chunk: { type: "start", messageId: stored } },
           ...text(stored, "a", "kept"),
+        );
+        yield* waitFor(
+          "the first part",
+          Effect.sync(() => JSON.stringify(client.messages).includes("kept")),
+        );
+        yield* TestClock.adjust(SAVE_WITHIN);
+        const store = yield* ThreadStore;
+        yield* waitFor("the save", store.getMessage(thread.id, stored));
+        yield* session.emit(
           { type: "chunk", messageId: stored, chunk: { type: "text-start", id: "b" } },
           {
             type: "chunk",
@@ -466,7 +477,6 @@ describe("feed resume", () => {
           "the steer",
           Effect.sync(() => JSON.stringify(client.messages).includes("and also")),
         );
-        const store = yield* ThreadStore;
         const sql = yield* SqlClient.SqlClient;
         const [row] = yield* sql<{ rev: number }>`SELECT rev FROM messages WHERE id = ${stored}`;
         const atCrash = {

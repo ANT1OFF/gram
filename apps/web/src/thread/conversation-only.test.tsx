@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { GramUIMessage, ThreadId } from "@gram/contracts";
+import { APP_NOTE, type GramUIMessage, type ThreadId } from "@gram/contracts";
 import { cleanup, fireEvent, render as renderPlain, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -176,6 +176,7 @@ describe("what a focused transcript leaves around the conversation", () => {
       "data-agent-error",
       "data-task-chip",
       "data-widget",
+      "data-number-goal",
       "data-worker-question",
       "data-mock",
       "data-doc",
@@ -194,6 +195,25 @@ describe("what a focused transcript leaves around the conversation", () => {
     expect(
       showsInConversation({ id: "u-said", role: "user", parts: [{ type: "text", text: "Hi" }] }),
     ).toBe(true);
+  });
+
+  const note: GramUIMessage = {
+    id: "u-note",
+    role: "user",
+    metadata: { author: "server" },
+    parts: [
+      { type: "text", text: `${APP_NOTE} It is not from a person in this thread.\n\nGo on.` },
+    ],
+  };
+
+  it("keeps an app's note to the agent out of what was said, and folds it with activity on", () => {
+    expect(showsInConversation(note)).toBe(false);
+    expect(showsInConversation({ ...note, metadata: { author: "user" } })).toBe(true);
+    useActivity.setState({ thread: true });
+    render(note);
+    expect(screen.queryByTestId("message-user")).toBeNull();
+    expect(screen.getByTestId("app-note").hasAttribute("open")).toBe(false);
+    expect(screen.getByText("The agent was told what changed")).toBeDefined();
   });
 
   it("renders nothing for the digest while the mode is on", () => {

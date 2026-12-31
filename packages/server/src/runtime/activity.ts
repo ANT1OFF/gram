@@ -141,6 +141,14 @@ export class ActivityTracker {
     return this.#openSubagents.size > 0;
   }
 
+  get openSubagents(): readonly string[] {
+    return [...this.#openSubagents];
+  }
+
+  restoreSubagents(ids: readonly string[]) {
+    this.#openSubagents = new Set(ids);
+  }
+
   /** Folds `event` in; `cwd` shortens file paths. Returns whether the line changed. */
   apply(event: AgentEvent, cwd?: string): boolean {
     const before = this.#line;

@@ -2166,10 +2166,15 @@ describe("prompts", () => {
     expect(workerWhere({})).not.toContain("`request_resources`");
   });
 
+  it("tells a plain thread how to work with the user, unless its profile does", () => {
+    expect(plainPrompt({ agent: "claude" })).toContain("Lead with the result");
+    expect(plainPrompt({ agent: "claude", profiled: true })).toBeUndefined();
+  });
+
   it("names wrap_up to a plain Codex thread only, whose tool search hides it", () => {
     expect(plainPrompt({ agent: "codex" })).toContain("`wrap_up`");
-    expect(plainPrompt({ agent: "claude" })).toBeUndefined();
-    expect(plainPrompt({})).toBeUndefined();
+    expect(plainPrompt({ agent: "claude" })).not.toContain("`wrap_up`");
+    expect(plainPrompt({})).not.toContain("`wrap_up`");
   });
 
   it("names a Codex thread's tools, which it would otherwise have to search for", () => {
@@ -2271,6 +2276,7 @@ const tidy = (
     groups?: ReadonlyArray<FeatureGroupLedgerEntry>;
     noted?: ReadonlyArray<string>;
     stage?: FeatureStage;
+    next?: number;
   } = {},
 ) => {
   const { features } = ledgerOf(...workers);
@@ -2281,6 +2287,7 @@ const tidy = (
     ),
     groups: options.groups ?? [],
     noted: options.noted ?? [],
+    next: options.next,
   });
 };
 
@@ -2292,6 +2299,24 @@ const waitItem = (id: string, kind: WaitItem["kind"], createdAt: number, extra =
   source: "agent",
   createdAt,
   ...extra,
+});
+
+describe("What's next running low", () => {
+  const idle = { status: "idle", pendingRequests: [] } as const;
+  const merged = ledgerWorker({ ...idle, state: "merged" });
+
+  it("asks for more once, as work finishes, and again only after it was full", () => {
+    const low = tidy([merged], { next: 1 });
+    expect(low.notes.join("\n")).toContain("What's next has only 1");
+    expect(tidy([merged], { next: 0, noted: low.noted }).notes.join("\n")).not.toContain(
+      "What's next",
+    );
+    const full = tidy([merged], { next: 3, noted: low.noted });
+    expect(tidy([merged], { next: 2, noted: full.noted }).notes.join("\n")).toContain(
+      "What's next has only 2",
+    );
+    expect(tidy([ledgerWorker(idle)], { next: 0 }).notes).toEqual([]);
+  });
 });
 
 describe("digestWaiting", () => {

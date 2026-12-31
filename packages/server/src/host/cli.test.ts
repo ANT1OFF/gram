@@ -187,3 +187,24 @@ describe("gram-host provision", () => {
     }
   });
 });
+
+describe("gram-host run with GRAM_HOST_COMMANDS", () => {
+  it("doesn't start on a value it doesn't know, and says in its help what none does", async () => {
+    const dir = tempDir();
+    const home = join(dir, "host");
+    vi.stubEnv("GRAM_HOST_HOME", home);
+    vi.stubEnv("GRAM_HOST_COMMANDS", "off");
+    const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const err = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      provisionHere(home, { origin: "https://gram.internal:8443" });
+      await Effect.runPromise(runCli(["run"], host).pipe(Effect.scoped));
+      expect(process.exitCode).toBe(1);
+      expect(String(err.mock.calls[0]?.[0])).toContain('GRAM_HOST_COMMANDS is "none" or unset');
+      await Effect.runPromise(runCli(["--help"], host).pipe(Effect.scoped));
+      expect(String(out.mock.calls[0]?.[0])).toContain("GRAM_HOST_COMMANDS=none");
+    } finally {
+      removeDir(dir);
+    }
+  });
+});

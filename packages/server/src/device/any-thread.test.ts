@@ -13,7 +13,7 @@ import { SqlClient } from "../platform/unstable.ts";
 import { TurnAnswers } from "../runtime/turn-answers.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ActingPerson } from "../embedding/person.ts";
-import { RuntimeTestLayer } from "../runtime/test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer } from "../runtime/test-harness.ts";
 import { DEVICE_APP } from "./app-tool.ts";
 import {
   ADA,

@@ -28,7 +28,7 @@ import type { createProfilesMock } from "./profiles/mock";
 import type { createProjectsMock } from "./projects/mock";
 import type { createPullRequestsMock } from "./pull-requests/mock";
 import type { createReviewRequestsMock } from "./review-requests/mock";
-import type { ApiServerEvent, ApiThreadFeedEvent } from "./types";
+import type { Api, ApiServerEvent, ApiThreadFeedEvent } from "./types";
 
 /** A feed event as the mock's turns make it; `#feed` stamps the revisions the server would. */
 export type MockFeedEvent =
@@ -107,6 +107,19 @@ export const MOCK_CAPABILITIES: AgentCapabilities = {
   subagentStreams: true,
   stopTasks: true,
 };
+
+export interface MockApiOptions {
+  /** Multiplier for scripted delays; 0 runs scripts as fast as the event loop allows. */
+  speed?: number;
+  /** Start scripted turns when a seeded thread is first opened. */
+  autoplay?: boolean;
+  /** Agents with a registered adapter; `models.list` fails for the others. Claude by default. */
+  agents?: readonly Parameters<Api["listModels"]>[0][];
+  /** Keeps closed threads in `localStorage` across page loads, as the server keeps them. */
+  persist?: boolean;
+  /** Makes up a thread it wasn't seeded with (`seedStandIn`) instead of saying there is none. */
+  standIns?: boolean;
+}
 
 /**
  * What the scenario and seed files (`mock-seeds.ts`, `mock-thread-sims.ts`, `mock-scenarios.ts`)

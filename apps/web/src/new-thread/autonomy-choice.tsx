@@ -30,7 +30,7 @@ export function AutonomyChoice({
   value,
   onChange,
   disabled = false,
-  label = "Autonomy",
+  label = "Pushes and merges",
   testId = "task-autonomy",
   source,
 }: {

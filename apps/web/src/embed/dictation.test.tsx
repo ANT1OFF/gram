@@ -164,6 +164,24 @@ it("throws the words away on Escape, from anywhere in the box", async () => {
   expect(box().value).toBe("Fix it");
 });
 
+it("starts on a press that comes as soon as the button is drawn, on a busy machine", async () => {
+  inTheApp().store.preinstall();
+  let pressed = false;
+  const drawn = new MutationObserver(() => {
+    const button = screen.queryByRole("button", { name: "Start dictation" });
+    if (pressed || button === null) return;
+    pressed = true;
+    // React hasn't run the effects of the commit that drew the button yet.
+    fireEvent.click(button);
+  });
+  drawn.observe(document.body, { childList: true, subtree: true });
+  render(<Box />);
+  await screen.findByText(TRANSCRIPT);
+  drawn.disconnect();
+  fireEvent.click(await screen.findByRole("button", { name: "Stop dictation" }));
+  await screen.findByDisplayValue(`Fix it ${TRANSCRIPT}`);
+});
+
 it("has the app ask before the first download, and starts none on a no", async () => {
   const { store, speech } = inTheApp();
   const install = vi.spyOn(store, "install");

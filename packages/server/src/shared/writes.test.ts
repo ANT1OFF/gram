@@ -35,11 +35,13 @@ import { bindAppTools } from "../app-tools/registry.ts";
 import type { WorkerHost } from "../host/worker-host.ts";
 import { durableSqliteLayer } from "../persistence/durable-commit.ts";
 import { migrations, migratorOptions } from "../persistence/migrations.ts";
+import { clonedTestDatabase } from "../persistence/test-database.ts";
 import { SqlClient } from "../platform/unstable.ts";
 import { sharedOnHost } from "./host-shared.ts";
 import { SHARED_LIST_BYTES_MAX, sharedManage } from "./manage.ts";
 import { makeSharedFolders } from "./shared-folders.ts";
-import { sharedLog, type SharedVersion } from "./shared-log.ts";
+import type { SharedVersion } from "./shared-log.ts";
+import { sharedLog } from "../persistence/shared-log-rows.ts";
 import { makeSharedStore, SHARED_STORE_DIR } from "./shared-store.ts";
 import type { SharedStore } from "./store-contract.ts";
 import { SHARED_DELETE_FREE } from "./sync.ts";
@@ -113,15 +115,22 @@ afterEach(async () => {
 });
 
 /** The database as the server opens it: a tool's log entries are committed to disk through it. */
-const database = (filename = ":memory:") =>
+const database = (filename: string) =>
   SqliteMigrator.layer(migratorOptions(migrations)).pipe(
     Layer.provideMerge(durableSqliteLayer({ filename })),
   );
 
+const clonedDatabase = Layer.unwrap(Effect.map(clonedTestDatabase, database));
+
 const run = <A>(
   effect: Effect.Effect<A, unknown, SqlClient.SqlClient | Scope.Scope>,
   filename?: string,
-) => Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(database(filename))));
+) =>
+  Effect.runPromise(
+    Effect.scoped(effect).pipe(
+      Effect.provide(filename === undefined ? clonedDatabase : database(filename)),
+    ),
+  );
 
 const promised = <A>(make: () => Promise<A>) => Effect.promise(make);
 
@@ -176,7 +185,7 @@ const setUp = (options: { every?: Duration.Input; maxBytes?: number } = {}) =>
       { round: "10 seconds", firstCopy: "10 seconds" },
       { steps: 500, within: "20 seconds" },
       {
-        sql,
+        log: sharedLog(sql),
         threads: Effect.succeed(threads),
         every: options.every ?? "30 millis",
         ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
@@ -233,7 +242,7 @@ const bareStore = (
     });
     yield* tree.open;
     store = yield* makeSharedStore(join(dir, "bare-data"), {
-      sql,
+      log: sharedLog(sql),
       threads: Effect.succeed(threads),
       trouble: () => Effect.void,
       every: options.every ?? "30 millis",

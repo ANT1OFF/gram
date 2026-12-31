@@ -43,6 +43,8 @@ const local: TimersShape = {
 /** How long past its time a registered wait gives the scheduler before it ends by itself. */
 export const FALLBACK_GRACE = Duration.seconds(30);
 
+const MORE_THAN_CLOCK_SKEW_MS = 60_000;
+
 const pathOf = (key: string) => `/timers/${encodeURIComponent(key)}`;
 
 const RETRY_EVERY = Duration.seconds(30);
@@ -174,7 +176,9 @@ export const TimersLive = Layer.effect(
           return yield* forget;
         }
         if (waiting.get(key) === mine) waiting.delete(key);
-        yield* sleepUntil(Math.min(at, (yield* Clock.currentTimeMillis) + 60_000));
+        if (at - (yield* Clock.currentTimeMillis) > MORE_THAN_CLOCK_SKEW_MS)
+          return yield* touch(key);
+        yield* sleepUntil(at);
       });
 
     return {

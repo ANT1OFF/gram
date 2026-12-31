@@ -60,7 +60,8 @@ import {
   type HelperFailureClass,
   type HelperRoute,
 } from "./models.ts";
-import { makeHelperStore, type HelperStore, type HelperOutputKind } from "./store.ts";
+import { ServerRecords } from "../persistence/server-records.ts";
+import type { HelperStore, HelperOutputKind } from "./store.ts";
 import { DAY_MS } from "../zone-time.ts";
 
 /**
@@ -915,7 +916,7 @@ export class HelperScheduler extends Context.Service<HelperScheduler, HelperSche
     HelperScheduler,
     Effect.gen(function* () {
       const store = yield* ThreadStore;
-      const helperStore = yield* makeHelperStore;
+      const { helper: helperStore } = yield* ServerRecords;
       const credentials = yield* Effect.serviceOption(GatewayCredentials);
       const activity = yield* Effect.serviceOption(AppActivity);
       const hosts = yield* Effect.serviceOption(AgentHosts);

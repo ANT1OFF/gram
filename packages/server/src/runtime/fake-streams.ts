@@ -85,3 +85,55 @@ export const commandSteps = (lines: number): ReadonlyArray<AgentEvent> => {
     { type: "status", status: "idle" },
   ];
 };
+
+/**
+ * A prompt that asks for a turn as a working agent's: how many tool calls, the milliseconds from
+ * one to the next, and the bytes each prints.
+ */
+export const WORK = /\/work\{(\d+),(\d+),(\d+)\}/;
+const WORK_DELTA_MS = 50;
+
+/** Each step says some words as a model streams them, then runs one tool. Each event with its wait. */
+export const workSteps = (
+  steps: number,
+  gapMs: number,
+  bytes: number,
+): ReadonlyArray<{ readonly event: AgentEvent; readonly waitMs: number }> => {
+  const messageId = MessageId.make(`work-${randomUUID()}`);
+  const events: Array<{ event: AgentEvent; waitMs: number }> = [];
+  const add = (event: AgentEvent, waitMs = 0) => events.push({ event, waitMs });
+  const chunk = (value: GramUIMessageChunk, waitMs = 0) =>
+    add({ type: "chunk", messageId, chunk: value }, waitMs);
+  const deltas = streamDeltas(80);
+  const line = "  ✓ src/retry.test.ts > keeps the last result of every attempt it made\n";
+  const printed = line.repeat(Math.ceil(bytes / line.length)).slice(0, bytes);
+  chunk({ type: "start", messageId });
+  for (let step = 0; step < steps; step++) {
+    const id = `t${step}`;
+    chunk({ type: "text-start", id });
+    for (const delta of deltas) chunk({ type: "text-delta", id, delta }, WORK_DELTA_MS);
+    chunk({ type: "text-end", id });
+    const toolCallId = `toolu_${randomUUID()}`;
+    const call = { toolCallId, providerExecuted: true } as const;
+    chunk({ type: "tool-input-start", toolName: "Bash", ...call });
+    chunk(
+      {
+        type: "tool-input-available",
+        toolName: "Bash",
+        input: { command: `bun run test part-${step}`, description: "Run the tests" },
+        ...call,
+      },
+      Math.max(0, gapMs - deltas.length * WORK_DELTA_MS),
+    );
+    chunk({ type: "tool-output-available", output: printed, ...call });
+  }
+  chunk({ type: "finish" });
+  add({
+    type: "usage",
+    tokens: { inputTokens: steps * 1000, outputTokens: steps * 100 },
+    costUsd: 0,
+  });
+  add({ type: "turnEnd", reason: "completed" });
+  add({ type: "status", status: "idle" });
+  return events;
+};

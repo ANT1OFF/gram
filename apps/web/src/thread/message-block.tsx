@@ -1,5 +1,6 @@
 import {
   effectiveCheckout,
+  isAppNote,
   isReplyReminder,
   type SubagentUsageData,
   type GramUIMessage,
@@ -32,6 +33,7 @@ import { AnsweredQuestions, answeredQuestionsOf } from "./answered-question";
 import { AgentErrorCard } from "./agent-error-card";
 import { BoardRequestBubble } from "./board-request-bubble";
 import { BabysitReportCard } from "./babysit-report-card";
+import { NumberGoalRow } from "./number-goal-row";
 import { CompactionMarker, IdleCompactRequest } from "./compaction-marker";
 import { SessionRestartMarker } from "./session-restart-marker";
 import { AttachmentLightbox } from "./attachment-lightbox";
@@ -75,9 +77,10 @@ import { PreviewFileCard } from "./preview-file-card";
 import { previewableFiles } from "./preview-files";
 import { publishedArtifacts } from "./published-artifacts";
 import { HostToolCard, ToolCard, useHasHostCard } from "./tool-cards";
-import { ToolGroup, TurnFoldRow } from "./tool-group";
+import { startsSubagent } from "./subagent-calls";
+import { SubagentGroup, ToolGroup, TurnFoldRow } from "./tool-group";
 import { TurnTimelineButton } from "./turn-timeline";
-import { NO_RUNS, toolImagesOf, toolRuns, type MessageFold } from "./tool-group-model";
+import { runCalls, toolImagesOf, toolRuns, type MessageFold } from "./tool-group-model";
 import { OutputSourceContext } from "./deferred-output";
 import { ToolImages, ToolImagesContext } from "./tool-images";
 import { TurnFilesChip } from "./turn-files-chip";
@@ -269,6 +272,7 @@ export const MessageBlock = memo(function MessageBlock({
     )
       return null;
     if (isReplyReminder(message)) return <ReplyReminderLine />;
+    if (isAppNote(message)) return <AppNoteLine text={messageText(message)} />;
     const notice = message.parts.find((p) => p.type === "data-review-notice");
     const humanReview = message.parts.find((p) => p.type === "data-human-review-notice");
     const digest = message.parts.find((p) => p.type === "data-orchestration-digest");
@@ -401,14 +405,12 @@ export const MessageBlock = memo(function MessageBlock({
   );
 
   const apart = folded ? fold.apart : undefined;
-  const runs =
-    streaming || ungrouped
-      ? NO_RUNS
-      : toolRuns(
-          message.parts,
-          workerCards ? new Set([...(apart ?? []), ...workerCards.keys()]) : apart,
-          hasCard,
-        );
+  const runs = toolRuns(
+    message.parts,
+    workerCards ? new Set([...(apart ?? []), ...workerCards.keys()]) : apart,
+    hasCard,
+    streaming || ungrouped,
+  );
   const reasoningIndex = message.parts.findLastIndex((part) => part.type === "reasoning");
   const reasoningOpen =
     streaming &&
@@ -484,6 +486,19 @@ export const MessageBlock = memo(function MessageBlock({
                 if (folded && fold.hidden.has(i)) return worker;
                 const run = runs.starts.get(i);
                 if (run) {
+                  const calls = runCalls(run);
+                  if (calls[0] && startsSubagent(calls[0])) {
+                    return (
+                      <SubagentGroup
+                        key={key}
+                        calls={calls}
+                        subagents={subagents}
+                        subagentUsage={subagentUsage}
+                        streamingIds={streamingIds}
+                        renderSubagent={renderSubagent}
+                      />
+                    );
+                  }
                   return (
                     <ToolGroup
                       key={key}
@@ -553,6 +568,8 @@ export const MessageBlock = memo(function MessageBlock({
                     return <WaitChip key={key} wait={part.data} />;
                   case "data-widget":
                     return <WidgetCard key={key} widget={part.data} />;
+                  case "data-number-goal":
+                    return <NumberGoalRow key={key} goal={part.data} />;
                   case "data-babysit-report":
                     return <BabysitReportCard key={key} report={part.data} />;
                   case "data-worker-report":
@@ -610,6 +627,17 @@ function ReplyReminderLine() {
     <p data-testid="reply-reminder" className="my-1 text-meta text-muted-foreground">
       The agent stopped without a message to you, so it was reminded to send one.
     </p>
+  );
+}
+
+function AppNoteLine({ text }: { text: string }) {
+  return (
+    <details data-testid="app-note" className="my-1 text-meta text-muted-foreground">
+      <summary className="w-fit cursor-pointer rounded-2xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+        The agent was told what changed
+      </summary>
+      <p className="mt-1 wrap-anywhere whitespace-pre-wrap">{text}</p>
+    </details>
   );
 }
 

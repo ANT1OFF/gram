@@ -78,10 +78,10 @@ test("first run selects a repository, creates the workspace on one sheet, and pe
   await expect(survey).toBeChecked();
   await survey.uncheck();
   await sheet.getByLabel("What should it work on?").fill("Plan the needle notes");
-  await sheet.getByRole("radio", { name: "Supervised", exact: true }).click();
-  await expect(sheet.getByRole("radio", { name: "Supervised", exact: true })).toBeChecked();
-  await sheet.getByRole("radio", { name: "Full", exact: true }).click();
-  await expect(sheet.getByRole("radio", { name: "Full", exact: true })).toBeChecked();
+  await sheet.getByRole("radio", { name: "Ask first", exact: true }).click();
+  await expect(sheet.getByRole("radio", { name: "Ask first", exact: true })).toBeChecked();
+  await sheet.getByRole("radio", { name: "Allow", exact: true }).click();
+  await expect(sheet.getByRole("radio", { name: "Allow", exact: true })).toBeChecked();
   await page.screenshot({ path: testInfo.outputPath("workspace-sheet.png") });
   await sheet.getByRole("button", { name: /^Start/ }).click();
 
@@ -97,25 +97,27 @@ test("first run selects a repository, creates the workspace on one sheet, and pe
   const workspaces = `${h.origin_url()}/settings/workspaces`;
   await page.goto(workspaces);
   const made = page.getByRole("listitem", { name: "Workspace web", exact: true });
-  await expect(made.getByTestId("workspace-autonomy")).toHaveText("Full");
+  await expect(made.getByTestId("workspace-autonomy")).toHaveText("Allow");
   await made.getByTestId("workspace-link").click();
   const settingsUrl = page.url();
   const settings = page.getByTestId("workspace-page");
   // The creation sheet picks a level directly. Raising a saved workspace to Full needs consent.
   const autonomy = settings.getByTestId("autonomy");
-  await expect(autonomy.getByRole("radio", { name: "Full" })).toBeChecked();
-  await autonomy.getByRole("radio", { name: "Supervised" }).click();
+  await expect(autonomy.getByRole("radio", { name: "Allow" })).toBeChecked();
+  await autonomy.getByRole("radio", { name: "Ask first" }).click();
   await expect(settings.getByTestId("workspace-autonomy")).toHaveAttribute(
     "data-autonomy",
     "supervised",
   );
-  await autonomy.getByRole("radio", { name: "Full" }).click();
-  const confirm = autonomy.getByRole("alertdialog", { name: "Turn on Full autonomy?" });
-  await confirm.getByRole("button", { name: "Keep Supervised", exact: true }).click();
-  await expect(autonomy.getByRole("radio", { name: "Supervised", exact: true })).toBeChecked();
-  await autonomy.getByRole("radio", { name: "Full", exact: true }).click();
-  await confirm.getByRole("button", { name: "Turn on Full", exact: true }).click();
-  await expect(autonomy.getByRole("radio", { name: "Full" })).toBeChecked();
+  await autonomy.getByRole("radio", { name: "Allow" }).click();
+  const confirm = autonomy.getByRole("alertdialog", {
+    name: "Allow pushes and merges without asking?",
+  });
+  await confirm.getByRole("button", { name: "Keep Ask first", exact: true }).click();
+  await expect(autonomy.getByRole("radio", { name: "Ask first", exact: true })).toBeChecked();
+  await autonomy.getByRole("radio", { name: "Allow", exact: true }).click();
+  await confirm.getByRole("button", { name: "Allow them", exact: true }).click();
+  await expect(autonomy.getByRole("radio", { name: "Allow" })).toBeChecked();
   await expect(settings.getByTestId("workspace-autonomy")).toHaveAttribute("data-autonomy", "full");
 
   await expect(settings.getByTestId("worker-model")).toHaveCount(0);
@@ -150,6 +152,6 @@ test("first run selects a repository, creates the workspace on one sheet, and pe
   await made.getByRole("button", { name: "Workspace web actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "New workspace like this…", exact: true }).click();
   await expect(sheet.getByTestId("new-workspace-from")).toHaveText("Setup from web");
-  await expect(sheet.getByRole("radio", { name: "Full", exact: true })).toBeChecked();
+  await expect(sheet.getByRole("radio", { name: "Allow", exact: true })).toBeChecked();
   await expect(page.getByTestId("workspace-guide")).toHaveCount(0);
 });

@@ -14,7 +14,7 @@ import { migrations, migratorOptions } from "../persistence/migrations.ts";
 import { SqlClient } from "../platform/unstable.ts";
 import { sharedOnHost } from "./host-shared.ts";
 import { makeSharedFolders } from "./shared-folders.ts";
-import { sharedLog } from "./shared-log.ts";
+import { sharedLog } from "../persistence/shared-log-rows.ts";
 import { SHARED_STORE_DIR } from "./shared-store.ts";
 
 const database = SqliteMigrator.layer(migratorOptions(migrations)).pipe(
@@ -51,7 +51,7 @@ for (const kind of ["waiting notice", "queued changes", "running conflict", "new
               undefined,
               undefined,
               {
-                sql,
+                log: sharedLog(sql),
                 threads:
                   first && kind !== "waiting notice"
                     ? Deferred.succeed(running, undefined).pipe(Effect.andThen(Effect.never))

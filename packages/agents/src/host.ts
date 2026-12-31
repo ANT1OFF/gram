@@ -31,7 +31,7 @@ import type {
   UserInput,
 } from "@gram/contracts";
 import type { MachineComputeIncident } from "@gram/contracts/host";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -82,10 +82,20 @@ export interface OpenSessionOptions {
    * control plane; a host never sees it.
    */
   readonly onMachineWait?: Effect.Effect<void>;
+  /**
+   * Hears, while the session opens, what its start waits for, as the thread is to say it. Once it is
+   * open, a wait is a `notice` among its events.
+   */
+  readonly onStartWait?: (message: string) => Effect.Effect<void>;
   /** With `resumeId`: continue in a new agent session instead of appending to the original. */
   readonly fork?: boolean;
   /** With `resumeId`: keep the conversation only up to and including this message UUID (rewind). */
   readonly resumeAt?: string;
+  /**
+   * With `resumeId`: the ids of the last message the thread heard from that session. A session whose
+   * own record holds none of them says it is `behind`.
+   */
+  readonly lastHeard?: ReadonlyArray<string>;
   /**
    * The id for a new or forked session, so a session that never had a turn keeps its id. Hosts that
    * assign their own ids (Codex) may ignore it; the runtime records whatever id `identity`
@@ -158,6 +168,13 @@ export interface OpenSessionOptions {
    * hold it (`readOnlyRefusal`) refuses to open.
    */
   readonly readOnly?: boolean;
+  /**
+   * `none`: the session has no way to run a program. It keeps the tools that read, write and search
+   * files under its `cwd` and its temp folder, its skills, web search and the MCP servers it was
+   * given by address, and it loads nothing of the machine's or the folder's that could start a
+   * program. An agent that can't be held to it (`commandsRefusal`) refuses to open.
+   */
+  readonly commands?: "none";
   /**
    * The thread this session is a side chat of. `threadId` is then the side chat's own, which no
    * thread has: the session opens on the machine that thread's sessions open on.
@@ -504,6 +521,12 @@ export interface AgentSession {
   readonly reattached?: boolean;
   /** On a `reattached` session, how many of its first events the last Gram had handled already. */
   readonly heardBefore?: number;
+  /**
+   * The resumed conversation ends before what the thread last heard from it (`lastHeard`): its
+   * record is an older copy, as on a machine brought back from a save. Absent where that can't be
+   * told.
+   */
+  readonly behind?: true;
   /** After a joined-host loss, waits for its original disk and returns its old session close. */
   readonly lateReconnect?: LateSessionReconnect;
   /** The provider's confirmed explanation of the interrupted host session, if it arrived. */
@@ -708,4 +731,6 @@ export interface AppToolRegistryPort {
   forSession(threadId: ThreadId, audience?: ToolAudience): ReadonlyArray<AppTool>;
   /** The same registry for a thread that answers its person with `message_user`, bound as well. */
   readonly replying?: AppToolRegistryPort;
+  /** The same registry for a thread whose sessions run no commands, with only what it may have. */
+  readonly held?: AppToolRegistryPort;
 }

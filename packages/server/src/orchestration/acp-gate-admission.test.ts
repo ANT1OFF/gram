@@ -9,7 +9,7 @@ import {
   narrowsConnectors,
   workerModelVerdict,
 } from "./rules.ts";
-import { gateHoldsIn } from "./service/kit.ts";
+import { gateHoldsIn } from "./service/roster.ts";
 
 vi.hoisted(() => vi.stubEnv("GRAM_ROLE_AGENTS", "grok,antigravity"));
 afterAll(() => vi.unstubAllEnvs());

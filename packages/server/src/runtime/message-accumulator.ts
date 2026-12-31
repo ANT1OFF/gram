@@ -1,5 +1,6 @@
 import type { GramUIMessage, GramUIMessageChunk } from "@gram/contracts";
 import * as Predicate from "effect/Predicate";
+import type { MessageDelta } from "../persistence/message-progress.ts";
 
 type Part = Record<string, unknown> & { type: string };
 type LooseChunk = Record<string, unknown> & { type: string };
@@ -18,6 +19,11 @@ export class MessageAccumulator {
   private readonly textParts = new Map<string, Part>();
   private readonly reasoningParts = new Map<string, Part>();
   private readonly toolParts = new Map<string, Part>();
+  /** The parts and metadata changed since `saved`. */
+  private readonly touched = new Set<Part>();
+  private savedMetadata: Record<string, unknown> | undefined;
+  /** Something stored was taken out, which a delta can't say. */
+  private cut = false;
 
   readonly messageId: string;
 
@@ -39,14 +45,18 @@ export class MessageAccumulator {
       case "abort":
         return true;
       case "start-step":
-        this.parts.push({ type: "step-start" });
+        this.add({ type: "step-start" });
         return false;
       case "finish-step":
       case "error":
         return false;
       case "reset-step": {
         const lastStep = this.parts.findLastIndex((p) => p.type === "step-start");
-        this.parts.splice(lastStep + 1);
+        const gone = new Set(this.parts.splice(lastStep + 1));
+        if (gone.size === 0) return false;
+        this.cut = true;
+        for (const known of [this.textParts, this.reasoningParts, this.toolParts])
+          for (const [id, part] of known) if (gone.has(part)) known.delete(id);
         return false;
       }
 
@@ -58,7 +68,7 @@ export class MessageAccumulator {
           state: "streaming",
           ...pick(c, "providerMetadata"),
         };
-        this.parts.push(part);
+        this.add(part);
         (c.type === "text-start" ? this.textParts : this.reasoningParts).set(String(c["id"]), part);
         return false;
       }
@@ -67,7 +77,10 @@ export class MessageAccumulator {
         const part = (c.type === "text-delta" ? this.textParts : this.reasoningParts).get(
           String(c["id"]),
         );
-        if (part !== undefined) part["text"] = `${String(part["text"])}${String(c["delta"])}`;
+        if (part !== undefined) {
+          part["text"] = `${String(part["text"])}${String(c["delta"])}`;
+          this.touched.add(part);
+        }
         return false;
       }
       case "text-end":
@@ -78,6 +91,7 @@ export class MessageAccumulator {
         if (part === undefined) return false;
         part["state"] = "done";
         Object.assign(part, pick(c, "providerMetadata"));
+        this.touched.add(part);
         return true;
       }
 
@@ -116,6 +130,7 @@ export class MessageAccumulator {
           approved: c["approved"],
           ...pick(c, "reason"),
         };
+        this.touched.add(part);
         return false;
       }
       case "tool-output-available":
@@ -137,7 +152,7 @@ export class MessageAccumulator {
       case "file":
       case "reasoning-file":
       case "custom":
-        this.parts.push({ ...c });
+        this.add({ ...c });
         return true;
     }
 
@@ -148,9 +163,10 @@ export class MessageAccumulator {
           ? undefined
           : this.parts.find((p) => p.type === c.type && p["id"] === c["id"]);
       if (existing === undefined) {
-        this.parts.push({ type: c.type, ...pick(c, "id"), data: c["data"] });
+        this.add({ type: c.type, ...pick(c, "id"), data: c["data"] });
       } else {
         existing["data"] = c["data"];
+        this.touched.add(existing);
       }
       return true;
     }
@@ -163,9 +179,10 @@ export class MessageAccumulator {
     this.parts.length = 0;
     for (const known of [this.textParts, this.reasoningParts, this.toolParts]) known.clear();
     this.metadata = { ...this.metadata, ...metadata };
+    this.cut = true;
     for (const part of parts) {
       const loose: Part = { ...part };
-      this.parts.push(loose);
+      this.add(loose);
       if (typeof loose["toolCallId"] === "string" && part.type !== "data-tool-image")
         this.toolParts.set(loose["toolCallId"], loose);
     }
@@ -177,6 +194,11 @@ export class MessageAccumulator {
     return this.parts as unknown as GramUIMessage["parts"];
   }
 
+  /** The message's metadata as it stands, read-only. */
+  get about(): Readonly<Record<string, unknown>> | undefined {
+    return this.metadata;
+  }
+
   snapshot(): GramUIMessage {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each part is built from its GramUIMessageChunk by the AI SDK's own rules; the loose Part records can't name the part union
     return structuredClone({
@@ -185,6 +207,27 @@ export class MessageAccumulator {
       parts: this.parts,
       ...(this.metadata === undefined ? {} : { metadata: this.metadata }),
     }) as unknown as GramUIMessage;
+  }
+
+  /** What changed since `saved`; `undefined` when only the whole message can say it. */
+  delta(): MessageDelta | undefined {
+    const { toolTimes: savedTimes, ...before } = this.savedMetadata ?? {};
+    const { toolTimes, ...now } = this.metadata ?? {};
+    const metadata = changedOrGone(before, now);
+    const times = changedOrGone(savedTimes, toolTimes);
+    if (this.cut || metadata === undefined || times === undefined) return undefined;
+    return {
+      parts: [...this.touched].map((part) => ({ at: this.parts.lastIndexOf(part), part })),
+      metadata,
+      toolTimes: times,
+    };
+  }
+
+  /** What the message holds now is stored: `delta` counts from here. */
+  saved(): void {
+    this.touched.clear();
+    this.cut = false;
+    this.savedMetadata = this.metadata;
   }
 
   /** The tool part for `toolCallId` as it stands, read-only; `undefined` before its first chunk. */
@@ -228,6 +271,11 @@ export class MessageAccumulator {
     );
   }
 
+  private add(part: Part) {
+    this.parts.push(part);
+    this.touched.add(part);
+  }
+
   private mergeMetadata(metadata: unknown) {
     if (!Predicate.isObject(metadata)) return;
     const previousIds = this.metadata?.["agentMessageIds"],
@@ -248,7 +296,7 @@ export class MessageAccumulator {
         ...(dynamic ? { toolName: c["toolName"] } : {}),
         toolCallId,
       };
-      this.parts.push(part);
+      this.add(part);
       this.toolParts.set(toolCallId, part);
     }
     Object.assign(part, pick(c, "providerExecuted", "title", "toolMetadata"), patch);
@@ -259,8 +307,20 @@ export class MessageAccumulator {
       Object.assign(part, pick(c, "providerMetadata"));
     }
     for (const key of Object.keys(patch)) if (patch[key] === undefined) delete part[key];
+    this.touched.add(part);
   }
 }
+
+const entriesOf = (value: unknown): Record<string, unknown> =>
+  Predicate.isObject(value) ? { ...value } : {};
+
+const changedOrGone = (before: unknown, now: unknown): Record<string, unknown> | undefined => {
+  if (now === before) return {};
+  const [old, held] = [entriesOf(before), entriesOf(now)];
+  if (Object.keys(old).some((key) => old[key] !== undefined && held[key] === undefined))
+    return undefined;
+  return Object.fromEntries(Object.entries(held).filter(([key, value]) => old[key] !== value));
+};
 
 const pick = (c: LooseChunk, ...keys: ReadonlyArray<string>): Record<string, unknown> => {
   const out: Record<string, unknown> = {};

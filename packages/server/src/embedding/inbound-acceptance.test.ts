@@ -34,66 +34,13 @@ import { TurnHooks } from "../runtime/hooks.ts";
 import { TEST_CONFIG } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ORIGIN_KEY_HEADER } from "../http/auth.ts";
+import { call, localOrigins } from "./inbound-call.testing.ts";
 import { threadIdOfStart } from "./thread-starts.ts";
 
 const TOKEN = "embed-acceptance-token-0123456789abcdef";
 
 const tmp = tempDir();
 afterAll(() => removeDir(tmp));
-
-interface Answer {
-  readonly status: number;
-  readonly body: string;
-  /** The first cookie the answer set, if any. */
-  readonly cookie: string;
-}
-
-const call = (
-  port: number,
-  path: string,
-  options: {
-    readonly method?: string;
-    readonly token?: string | undefined;
-    readonly headers?: Record<string, string>;
-    readonly body?: unknown;
-    /** The `Host` a service inside the deployment sends: never loopback's. */
-    readonly host?: string;
-  } = {},
-) =>
-  Effect.promise(
-    () =>
-      new Promise<Answer>((resolve, reject) => {
-        const req = httpRequest(
-          {
-            host: "127.0.0.1",
-            port,
-            path,
-            method: options.method ?? "POST",
-            agent: false,
-            headers: {
-              host: options.host ?? "gram.workspace.svc.cluster.local:8080",
-              ...(options.token === undefined ? {} : { authorization: `Bearer ${options.token}` }),
-              ...(options.body === undefined ? {} : { "content-type": "application/json" }),
-              ...options.headers,
-            },
-          },
-          (res) => {
-            let body = "";
-            res.setEncoding("utf8");
-            res.on("data", (chunk: string) => (body += chunk));
-            res.on("end", () =>
-              resolve({
-                status: res.statusCode ?? 0,
-                body,
-                cookie: res.headers["set-cookie"]?.[0] ?? "",
-              }),
-            );
-          },
-        );
-        req.on("error", reject);
-        req.end(options.body === undefined ? undefined : JSON.stringify(options.body));
-      }),
-  );
 
 const port = Effect.map(HttpServer.HttpServer, serverPort);
 
@@ -953,6 +900,77 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
       );
       yield* Effect.sleep("300 millis");
       expect(sentTo()).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("goes on with a branch the first repository already has, or starts nothing", () =>
+    Effect.gen(function* () {
+      const at = yield* port;
+      const store = yield* ThreadStore;
+      const { clones, start, person } = yield* readyToStart;
+      const origins = yield* localOrigins(tmp, clones);
+      const post = (key: string, branch: unknown) =>
+        call(at, "/embed/v1/thread-starts", { token: TOKEN, body: { ...start, key, branch } });
+      const started = (key: string) =>
+        store.getThread(threadIdOfStart(person.id, key)).pipe(Effect.option);
+      const api = join(clones, "api");
+      const web = join(clones, "web");
+      const theirs = run(api, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Half done").trim();
+      const onOrigin = (branch: string) =>
+        run(api, "push", "-q", join(origins, "api"), `${theirs}:refs/heads/${branch}`);
+      for (const branch of ["fix/half-done", "fix/taken", "fix/ahead"]) onOrigin(branch);
+
+      const made = yield* post("s-there", { existing: "fix/half-done" });
+      expect(JSON.parse(made.body)).toMatchObject({ created: true, branch: "fix/half-done" });
+      const thread = yield* store.getThread(threadIdOfStart(person.id, "s-there"));
+      expect(run(thread.checkout.path, "rev-parse", "HEAD").trim()).toBe(theirs);
+      expect(thread.checkout.branch).toBe("fix/half-done");
+      expect(thread.extraCheckouts?.map(({ branch }) => branch)).toEqual(["fix/half-done"]);
+
+      // The other repository's own folder is on it, so nothing starts and what was made goes.
+      run(web, "switch", "-qc", "fix/taken");
+      const taken = yield* post("s-taken", { existing: "fix/taken" });
+      run(web, "switch", "-q", "main");
+      expect(taken.status).toBe(409);
+      expect(existsSync(join(api, ".worktrees", "fix-taken"))).toBe(false);
+      expect(yield* started("s-taken")).toMatchObject({ _tag: "None" });
+
+      // The other repository has it too: it goes on there as well, unless it is the default there.
+      const alsoTheirs = run(web, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Web").trim();
+      onOrigin("fix/both");
+      run(web, "push", "-q", join(origins, "web"), `${alsoTheirs}:refs/heads/fix/both`);
+      expect((yield* post("s-both", { existing: "fix/both" })).status).toBe(200);
+      const both = yield* store.getThread(threadIdOfStart(person.id, "s-both"));
+      expect(
+        [both.checkout, ...(both.extraCheckouts ?? [])].map(({ path }) =>
+          run(path, "rev-parse", "HEAD").trim(),
+        ),
+      ).toEqual([theirs, alsoTheirs]);
+      onOrigin("develop");
+      run(web, "push", "-q", join(origins, "web"), "main:refs/heads/develop");
+      run(join(origins, "web"), "symbolic-ref", "HEAD", "refs/heads/develop");
+      const itsDefault = yield* post("s-develop", { existing: "develop" });
+      expect(itsDefault.status).toBe(409);
+      expect(itsDefault.body).toContain("develop is the default branch of web");
+      for (const repository of [api, web])
+        expect(existsSync(join(repository, ".worktrees", "develop"))).toBe(false);
+      expect(yield* started("s-develop")).toMatchObject({ _tag: "None" });
+      const unpushed = run(api, "commit-tree", "HEAD^{tree}", "-p", theirs, "-m", "Mine").trim();
+      run(api, "branch", "fix/ahead", unpushed);
+      for (const [key, existing, why] of [
+        ["s-gone", "fix/never-was", "fix/never-was isn't a branch at origin"],
+        ["s-default", "main", "main is the default branch"],
+        ["s-ahead", "fix/ahead", "aren't at origin"],
+      ] as const) {
+        const refused = yield* post(key, { existing });
+        expect(refused.status, existing).toBe(409);
+        expect(refused.body).toContain(why);
+        expect(existsSync(join(api, ".worktrees", existing.replace("/", "-")))).toBe(false);
+        expect(yield* started(key)).toMatchObject({ _tag: "None" });
+      }
+      expect(run(api, "rev-parse", "fix/ahead").trim()).toBe(unpushed);
+      for (const wrong of [{}, { existing: "a..b" }, { existing: 1 }, "a..b"])
+        expect((yield* post("s-wrong", wrong)).status).toBe(400);
     }).pipe(Effect.scoped),
   );
 

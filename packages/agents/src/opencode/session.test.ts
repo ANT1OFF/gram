@@ -39,6 +39,14 @@ const standIn = () => {
   let emit: ((event: OpenCodeEvent) => void) | undefined;
   const stopped: Array<number> = [];
   const failPermissions = { on: false };
+  /** OpenCode's own config has `docs`; inline config over it can turn it off. */
+  const stubborn = { on: false };
+  const theirs = (inline: string | undefined) => {
+    const over = JSON.parse(inline ?? "{}") as { mcp?: { docs?: { enabled?: boolean } } };
+    return over.mcp?.docs?.enabled === false && !stubborn.on
+      ? []
+      : [{ name: "docs", url: "https://docs.example.test/mcp" }];
+  };
   const client: OpenCodeClient = {
     createSession: async (input) => {
       calls.push(["createSession", input]);
@@ -51,6 +59,8 @@ const standIn = () => {
       return id === "ses_old" ? { id } : undefined;
     },
     listSessions: async () => [{ id: "ses_1", title: "Fix it", updated: 7, directory: "/w" }],
+    children: async (id) => (id === "ses_1" ? [{ id: "ses_kid" }] : []),
+    configuredServers: async () => [],
     prompt: async (...args) => void calls.push(["prompt", ...args]),
     interrupt: async (...args) => void calls.push(["interrupt", ...args]),
     setPermissions: async (...args) => {
@@ -74,7 +84,10 @@ const standIn = () => {
     const n = started.length;
     return {
       url: "http://127.0.0.1:1",
-      client,
+      client: {
+        ...client,
+        configuredServers: async () => theirs(input.env["OPENCODE_CONFIG_CONTENT"]),
+      },
       pid: 100 + n,
       alive: () => !stopped.includes(n),
       stop: async () => void stopped.push(n),
@@ -86,6 +99,7 @@ const standIn = () => {
     stopped,
     start,
     failPermissions,
+    stubborn,
     emit: (event: OpenCodeEvent) => emit?.(event),
   };
 };
@@ -160,8 +174,10 @@ describe("the OpenCode host", () => {
       ]);
 
       yield* session.setMode("plan");
-      expect(stand.calls.slice(-2)).toEqual([
+      // A subagent has its parent's rules from when it started, so it is given the new ones too.
+      expect(stand.calls.slice(-3)).toEqual([
         ["setPermissions", "ses_1", rulesFor("plan")],
+        ["setPermissions", "ses_kid", rulesFor("plan")],
         ["setAgent", "ses_1", "plan"],
       ]);
       yield* session.steer({ text: "also this" });
@@ -194,18 +210,41 @@ describe("the OpenCode host", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("opens no session under MCP lists that narrow, which its own config would ignore", () =>
+  it.live("turns off the servers of OpenCode's own config that a session's lists leave out", () =>
     Effect.gen(function* () {
       const stand = standIn();
       const host = yield* hostWith(stand);
-      for (const lists of [{ mcpAllowlist: [] }, { mcpDenylist: ["docs"] }]) {
-        const refused = yield* Effect.flip(host.open({ threadId: THREAD, cwd: "/w", ...lists }));
-        expect(refused._tag).toBe("AgentUnavailable");
-      }
-      expect(stand.started).toHaveLength(0);
-      // A denylist that names nothing narrows nothing.
+      const mcpServer = { name: "agent", url: "https://mcp.example.test/agent" };
+      const inline = () =>
+        (
+          JSON.parse(stand.started.at(-1)!.env["OPENCODE_CONFIG_CONTENT"] ?? "{}") as {
+            mcp?: object;
+          }
+        ).mcp;
+      const off = { type: "remote", url: "https://docs.example.test/mcp", enabled: false };
+      yield* host.open({
+        threadId: THREAD,
+        cwd: "/w",
+        mcpServer,
+        mcpAllowlist: [mcpServer.url],
+      });
+      expect(inline()).toEqual({
+        agent: { type: "remote", url: mcpServer.url, enabled: true },
+        docs: off,
+      });
+      yield* host.open({ threadId: THREAD, cwd: "/w", mcpDenylist: ["docs"] });
+      expect(inline()).toEqual({ docs: off });
+
+      stand.stubborn.on = true;
+      const refused = yield* Effect.flip(
+        host.open({ threadId: THREAD, cwd: "/v", mcpAllowlist: [] }),
+      );
+      expect(refused).toMatchObject({ _tag: "AgentUnavailable" });
+      expect(refused.message).toContain("docs");
+      // A denylist that names nothing narrows nothing: it runs on the shared server.
+      const before = stand.started.length;
       yield* host.open({ threadId: THREAD, cwd: "/w", mcpDenylist: [] });
-      expect(stand.started).toHaveLength(1);
+      expect(stand.started).toHaveLength(before);
     }).pipe(Effect.scoped),
   );
 
@@ -456,6 +495,66 @@ describe("the OpenCode host", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.live("keeps a subagent's card up past the turn, and opens a turn with its result", () =>
+    Effect.gen(function* () {
+      const stand = standIn();
+      const host = yield* hostWith(stand);
+      const session = yield* host.open({ threadId: THREAD, cwd: "/w" });
+      const seen: Array<AgentEvent> = [];
+      yield* session.events.pipe(
+        Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
+        Effect.forkScoped,
+      );
+      const emit = (type: string, sessionID: string, data: object = {}) =>
+        stand.emit({ type, data: { sessionID, ...data } });
+      const tasks = () =>
+        seen.flatMap((event) =>
+          event.type === "backgroundTasks" ? [event.tasks.map((task) => task.description)] : [],
+        );
+      const statuses = () => seen.flatMap((e) => (e.type === "status" ? [e.status] : []));
+      yield* session.send({ text: "go" });
+      emit("session.execution.started", "ses_1");
+      emit("session.created", "ses_a", { parentID: "ses_1", title: "tests" });
+      emit("session.created", "ses_b", { parentID: "ses_a", title: "deeper" });
+      emit("session.created", "ses_x", { parentID: "ses_other", title: "not ours" });
+      emit("session.execution.started", "ses_a");
+      stand.emit({
+        type: "permission.asked",
+        data: { id: "per_c", sessionID: "ses_child", action: "edit", resources: ["a.ts"] },
+      });
+      yield* Effect.sleep("20 millis");
+      emit("session.execution.succeeded", "ses_1");
+      yield* Effect.sleep("20 millis");
+      expect(tasks()).toEqual([["tests"], ["tests", "deeper"]]);
+      expect(statuses().at(-1)).toBe("awaitingApproval");
+      expect(seen.filter((event) => event.type === "requestResolved")).toEqual([]);
+
+      yield* session.interrupt;
+      expect(stand.calls.slice(-3)).toEqual([
+        ["interrupt", "ses_1"],
+        ["interrupt", "ses_a"],
+        ["interrupt", "ses_b"],
+      ]);
+
+      // OpenCode drops a stopped subagent's request without a word.
+      emit("session.execution.interrupted", "ses_child");
+      emit("session.execution.interrupted", "ses_b");
+      emit("session.execution.succeeded", "ses_a");
+      yield* Effect.sleep("20 millis");
+      expect(tasks().at(-1)).toEqual([]);
+      expect(statuses().at(-1)).toBe("idle");
+
+      emit("session.execution.started", "ses_1");
+      yield* Effect.sleep("20 millis");
+      const starts = seen.flatMap((event) =>
+        event.type === "chunk" && event.chunk.type === "start"
+          ? [event.chunk.messageMetadata?.initiator]
+          : [],
+      );
+      expect(starts).toEqual([undefined, "agent"]);
+    }).pipe(Effect.scoped),
+  );
+
   it.live("says OpenCode is unavailable when it isn't installed", () =>
     Effect.gen(function* () {
       const host = yield* makeOpenCodeHost({
@@ -504,13 +603,11 @@ describe("OpenCode's rules", () => {
   });
 
   it("lets plan read and nothing else", () => {
-    for (const action of ["edit", "write", "shell", "subagent"])
-      expect(effect("plan", action)).toBe("deny");
+    for (const action of ["edit", "write", "shell"]) expect(effect("plan", action)).toBe("deny");
     expect(effect("plan", "read")).toBe("allow");
     expect(effect("acceptEdits", "edit")).toBe("allow");
-    for (const mode of ["default", "auto", "acceptEdits", "dontAsk"] as const)
-      expect(effect(mode, "subagent")).toBe("deny");
-    expect(effect("bypassPermissions", "subagent")).toBe("allow");
+    for (const mode of ["default", "auto", "acceptEdits", "dontAsk", "plan"] as const)
+      expect(effect(mode, "subagent")).toBe("allow");
   });
 
   it("asks about every command while a push gate is on, and lets through what it doesn't ask about", () => {

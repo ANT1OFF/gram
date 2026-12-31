@@ -400,15 +400,18 @@ describe.skipIf(process.platform === "win32")("orchestrator acquisition boundari
               .filter((v) => v.msg.method === "thread/resume" && v.msg.params?.threadId === saved);
             expect(resumes).toHaveLength(1);
             expect(resumes[0]!.pid).not.toBe(ownerPid);
-            // All refused/cancelled attempts used the same stable partition, without per-attempt children.
+            // The shared owner, one child for each refused or cancelled attempt and the resumed one. An
+            // attempt's child stops with it: only the last lives.
+            const started = new Set(
+              f
+                .log()
+                .filter((v) => v.msg.method === "initialize")
+                .map((v) => v.pid),
+            );
+            expect(started.size).toBe(5);
             expect(
-              new Set(
-                f
-                  .log()
-                  .filter((v) => v.msg.method === "initialize")
-                  .map((v) => v.pid),
-              ).size,
-            ).toBe(2);
+              [...started].filter((pid) => !f.log().some((v) => v.pid === pid && v.msg.exited)),
+            ).toEqual([resumes[0]!.pid]);
           }).pipe(Effect.provide(f.agents));
           for (const pid of new Set(
             f
@@ -456,7 +459,7 @@ describe.skipIf(process.platform === "win32")("owned orchestrator child recovery
           yield* waitStatus(worker.id, "running");
           const workerSaved = (yield* store.getThread(worker.id)).agentSessionId!;
           const workerPid = f.log().find((v) => v.msg.opened === workerSaved)!.pid;
-          const workerServer = yield* servers.acquire(undefined, "user");
+          const workerServer = yield* servers.acquire(undefined, "user", worker.id);
           yield* settle;
           yield* orchestration.setPaused(workspaceId, true);
           yield* waitStatus(root.id, "cold");

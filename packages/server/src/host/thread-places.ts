@@ -15,10 +15,14 @@ import { excludeLaid, layProfileFiles } from "../thread-profiles/lay.ts";
 export const HOST_THREADS_DIR = ".threads";
 
 export interface HostThreadPlaces {
-  /** `threadId`'s own folder, made new with `files` in it; where it is. */
+  /**
+   * `threadId`'s own folder, made new with `files` in it; where it is. With `keep` a folder already
+   * there is taken as it is, and only the files it lacks are laid.
+   */
   readonly make: (
     threadId: ThreadId,
     files: ReadonlyArray<ProfileFile>,
+    options?: { readonly keep?: boolean },
   ) => Effect.Effect<{ readonly path: string }, InvalidState>;
   /** `files` laid in `checkout`, a worktree of the host's clones; which were written. */
   readonly lay: (
@@ -66,18 +70,22 @@ export const threadPlacesOnHost = (proc: ProcShape, clones: string): HostThreadP
       : Effect.fail(refuse(`Not a thread id: ${threadId}`));
 
   return {
-    make: (threadId, files) =>
+    make: (threadId, files, options) =>
       Effect.gen(function* () {
+        const keep = options?.keep === true;
         yield* checked(files);
         const folder = yield* folderOf(threadId);
         const made = yield* Effect.tryPromise({
           try: async () => {
             await mkdir(root, { recursive: true, mode: 0o700 });
             if (!(await lstat(root)).isDirectory()) return "linked" as const;
-            await mkdir(folder, { mode: 0o700 });
+            await mkdir(folder, { mode: 0o700 }).catch(async (error: unknown) => {
+              const kept = keep && errnoCode(error) === "EEXIST";
+              if (!kept || !(await lstat(folder)).isDirectory()) throw error;
+            });
             const [real, base] = await Promise.all([realPath(folder), realPath(resolve(clones))]);
             if (real === join(base, HOST_THREADS_DIR, threadId)) return "made" as const;
-            await rmdir(folder).catch(() => undefined);
+            if (!keep) await rmdir(folder).catch(() => undefined);
             return "linked" as const;
           },
           catch: (cause) =>
@@ -89,11 +97,13 @@ export const threadPlacesOnHost = (proc: ProcShape, clones: string): HostThreadP
         });
         if (made === "linked")
           return yield* refuse("This machine's folder for threads isn't a folder of its own.");
-        yield* layProfileFiles(folder, files).pipe(
+        yield* layProfileFiles(folder, files, { keepExisting: keep }).pipe(
           Effect.tapError(() =>
-            Effect.promise(() =>
-              rm(folder, { recursive: true, force: true }).catch(() => undefined),
-            ),
+            keep
+              ? Effect.void
+              : Effect.promise(() =>
+                  rm(folder, { recursive: true, force: true }).catch(() => undefined),
+                ),
           ),
         );
         return { path: yield* Effect.promise(() => realPath(folder).catch(() => folder)) };

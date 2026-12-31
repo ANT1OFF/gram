@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
+import { replyFilesDir } from "./reply-folder.ts";
 import { sanitizeAttachmentName } from "../attachments/attachments.ts";
 import { sentMediaType, type SentFromMachines } from "../app-tools/file-tools.ts";
 import { expandHome } from "../fs/folders.ts";
@@ -35,12 +36,6 @@ const RECORD = "reply.json";
 const REPLY_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const megabytes = (bytes: number) => Math.round(bytes / 2 ** 20);
 const digestOf = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
-
-/**
- * `<dataDir>/conversation-files`: a folder per reply, outside any thread's, so a worker that closes
- * as soon as it replied leaves the host its files.
- */
-export const replyFilesDir = (dataDir: string): string => resolve(dataDir, "conversation-files");
 
 const fileOf = (path: string, bytes: Buffer): ReplyFile => ({
   path,
@@ -248,7 +243,7 @@ const recordOf = (text: string, files: ReadonlyArray<ReplyFile>) => ({
     file: `${index + 1}-${sanitizeAttachmentName(name)}`,
   })),
 });
-type ReplyRecord = ReturnType<typeof recordOf>;
+type ReplyRecord = ReturnType<typeof recordOf> & { readonly at?: number };
 
 const readRecord = async (folder: string): Promise<ReplyRecord | undefined> => {
   try {
@@ -259,13 +254,20 @@ const readRecord = async (folder: string): Promise<ReplyRecord | undefined> => {
   }
 };
 
+const keptSince = async (folder: string): Promise<number | undefined> =>
+  (await readRecord(folder))?.at ??
+  (await stat(folder).then(
+    ({ mtimeMs }) => mtimeMs,
+    () => undefined,
+  ));
+
 const pruneOld = async (dir: string, now: number) => {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const at = join(dir, entry.name);
-    const info = await stat(at).catch(() => undefined);
-    if (info !== undefined && now - info.mtimeMs > REPLY_FILES_KEPT_MS)
+    const since = await keptSince(at);
+    if (since !== undefined && now - since > REPLY_FILES_KEPT_MS)
       await rm(at, { recursive: true, force: true }).catch(() => undefined);
   }
 };
@@ -275,7 +277,7 @@ const pruneOld = async (dir: string, now: number) => {
  * whole before they are named and never replaced. The same reply kept again answers the files
  * kept the first time; another text or other files under that id are refused, so an event once
  * sent always reads back the bytes it named. Replies older than `REPLY_FILES_KEPT_MS` are dropped.
- * Answers where each file is kept.
+ * Answers where each file is kept, and last the record of them.
  */
 export const keepReplyFiles = (
   dataDir: string,
@@ -290,15 +292,18 @@ export const keepReplyFiles = (
       await pruneOld(dir, Date.now());
       const folder = join(dir, replyId);
       const record = recordOf(text, files);
-      const keptAt = (kept: ReplyRecord) => kept.files.map((entry) => join(folder, entry.file));
-      const same = (kept: ReplyRecord) => JSON.stringify(kept) === JSON.stringify(record);
+      const keptAt = (kept: ReplyRecord) =>
+        [...kept.files.map((entry) => entry.file), RECORD].map((name) => join(folder, name));
+      const same = ({ at: _at, ...kept }: ReplyRecord) =>
+        JSON.stringify(kept) === JSON.stringify(record);
       const before = await readRecord(folder);
       if (before !== undefined) return same(before) ? keptAt(before) : "differs";
       const staged = join(dir, `.${replyId}.${randomUUID()}`);
       await mkdir(staged);
       for (const [index, each] of files.entries())
         await writeFile(join(staged, record.files[index]!.file), each.bytes, { flag: "wx" });
-      await writeFile(join(staged, RECORD), JSON.stringify(record), { flag: "wx" });
+      const kept: ReplyRecord = { ...record, at: Date.now() };
+      await writeFile(join(staged, RECORD), JSON.stringify(kept), { flag: "wx" });
       try {
         await rename(staged, folder);
       } catch {
@@ -336,8 +341,8 @@ export const readKeptReplyFile = (
     if (!REPLY_ID.test(replyId) || !Number.isInteger(index) || index < 0) return undefined;
     const folder = join(replyFilesDir(dataDir), replyId);
     try {
-      const info = await stat(folder);
-      if (Date.now() - info.mtimeMs > REPLY_FILES_KEPT_MS) return undefined;
+      const since = await keptSince(folder);
+      if (since === undefined || Date.now() - since > REPLY_FILES_KEPT_MS) return undefined;
       const record = await readRecord(folder);
       const entry = record?.files[index];
       if (entry === undefined || entry.file !== basename(entry.file)) return undefined;

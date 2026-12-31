@@ -127,12 +127,15 @@ export const fitMessage = (
 /**
  * The `message` event for a stored message. `where` is the thread and its workspace, as the sink
  * scopes every thread's events; `now` stands for a message that doesn't say when it was written.
- * What the agent sent with `message_user` is in it as text too, for a reader that knows only that.
+ * `kept` says that the server's state is in a store elsewhere, which has the message whole.
+ * `maxBytes` is the most the event may be. What the agent sent with `message_user` is in it as text too, for a reader that knows only that.
  */
 export const messageEvent = (
   where: { readonly threadId: ThreadId; readonly workspaceId?: string },
   stored: StoredMessage,
   now: number,
+  maxBytes: number = SINK_MESSAGE_EVENT_MAX_BYTES,
+  kept = false,
 ): SinkRecord => {
   const message = withSentWords(stored.message);
   const person = message.metadata?.sentBy;
@@ -149,14 +152,20 @@ export const messageEvent = (
       seq: stored.seq,
       message: fitted,
       truncated,
+      ...(kept ? { kept } : {}),
     },
   });
   const whole = build(message, false);
   const size = bytesOf(whole) + ENVELOPE_BYTES;
-  if (size <= SINK_MESSAGE_EVENT_MAX_BYTES) return whole;
-  const fitted = fitMessage(
-    message,
-    Math.max(0, bytesOf(message) - (size - SINK_MESSAGE_EVENT_MAX_BYTES)),
-  );
+  if (size <= maxBytes) return whole;
+  const fitted = fitMessage(message, Math.max(0, bytesOf(message) - (size - maxBytes)));
   return build(fitted.message, fitted.truncated);
 };
+
+/** Whether a `message` event of at most `maxBytes` holds less than the stored message. */
+export const wasCut = (
+  where: { readonly threadId: ThreadId; readonly workspaceId?: string },
+  stored: StoredMessage,
+  now: number,
+  maxBytes: number,
+): boolean => messageEvent(where, stored, now, maxBytes).data["truncated"] === true;

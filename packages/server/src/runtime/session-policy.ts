@@ -6,6 +6,8 @@ import {
   dreamSupportFor,
 } from "@gram/agents";
 import {
+  COMMANDS_NEEDED,
+  commandsNeeded,
   effectiveCheckout,
   hostOf,
   confirmedSharedServers,
@@ -60,6 +62,11 @@ export interface SessionPolicy {
    * dream's, which reads transcripts nobody vetted. Fixed when the session opens, like the gate.
    */
   readonly confineWrites?: boolean | undefined;
+  /**
+   * Its sessions run no commands (`OpenSessionOptions.commands`): the thread's profile says so.
+   * Such a session gets no shared server and no folder but its own.
+   */
+  readonly commands?: "none" | undefined;
   /** Keep the agent's shell in the thread's folder (`OpenSessionOptions.pinCwd`). */
   readonly pinCwd?: boolean | undefined;
   /** The only MCP servers beside Gram's own (`OpenSessionOptions.mcpAllowlist`). */
@@ -286,6 +293,12 @@ export const makeSessionPolicy = ({
 
   const openingPolicy = (thread: Thread) =>
     Effect.gen(function* () {
+      if (commandsNeeded(thread, thread.model.agent))
+        return yield* new AgentUnavailable({
+          agent: thread.model.agent,
+          reason: "startup-failed",
+          message: COMMANDS_NEEDED,
+        });
       const policy = yield* policyFor(thread);
       const hooked =
         decisions !== undefined && thread.role !== "dream" && (yield* decisions.enabled);

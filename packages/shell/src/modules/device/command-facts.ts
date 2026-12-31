@@ -389,9 +389,13 @@ const closingBacktick = (text: string, from: number): number => {
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*/;
 
+const CLOSING_WORD_SHELLS_READ_ALIKE = /^(?:(['"])|\\?)([\w.%+-]+)\1$/;
+
+const JOINED_TO_THE_NEXT_LINE = /(?:^|[^\\])(?:\\\\)*\\$/;
+
 const lex = (text: string, found: Found): Array<Token> => {
   const tokens: Array<Token> = [];
-  const heredocs: Array<{ delimiter: string; quoted: boolean }> = [];
+  const heredocs: Array<{ delimiter: string; quoted: boolean; tabs: boolean }> = [];
   let at = 0;
   let word = "";
   let expands = false;
@@ -547,11 +551,11 @@ const lex = (text: string, found: Found): Array<Token> => {
       if (op === "<<" || op === "<<-") {
         while (text[at] === " " || text[at] === "\t") at += 1;
         const start = at;
-        while (at < text.length && !/[\s;&|<>()]/.test(text[at] ?? "")) at += 1;
+        while (at < text.length && !/[ \t\n;&|<>()]/.test(text[at] ?? "")) at += 1;
         const raw = text.slice(start, at);
-        const delimiter = raw.replaceAll(/['"\\]/g, "");
-        if (delimiter === "") throw new Unreadable();
-        heredocs.push({ delimiter, quoted: delimiter !== raw });
+        const delimiter = CLOSING_WORD_SHELLS_READ_ALIKE.exec(raw)?.[2];
+        if (delimiter === undefined) throw new Unreadable();
+        heredocs.push({ delimiter, quoted: delimiter !== raw, tabs: op === "<<-" });
         found.facts.push({ kind: "here-document" });
         tokens.push({
           kind: "word",
@@ -559,14 +563,15 @@ const lex = (text: string, found: Found): Array<Token> => {
         });
       }
       if (op === "\n" && heredocs.length > 0) {
-        for (const { delimiter, quoted } of heredocs.splice(0)) {
+        for (const { delimiter, quoted, tabs } of heredocs.splice(0)) {
           for (;;) {
             if (at >= text.length) throw new Unreadable();
             const end = text.indexOf("\n", at);
             const line = text.slice(at, end < 0 ? text.length : end);
             at = end < 0 ? text.length : end + 1;
-            if (line.replace(/^\t+/, "") === delimiter) break;
+            if ((tabs ? line.replace(/^\t+/, "") : line) === delimiter) break;
             if (quoted) continue;
+            if (JOINED_TO_THE_NEXT_LINE.test(line)) throw new Unreadable();
             if (/`|\$[({[]/.test(line)) throw new Unreadable();
             for (const match of line.matchAll(/\$([A-Za-z_][A-Za-z0-9_]*)/g))
               if (match[1] !== undefined) found.names.add(match[1]);

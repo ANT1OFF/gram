@@ -24,8 +24,6 @@ import { captureLogs } from "@gram/agents/testing/logs";
 import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import {
-  allowedWithoutApproval,
-  approvalFor,
   AppToolRegistry,
   bindAppTools,
   defineAppTool,
@@ -35,6 +33,7 @@ import {
   SPAWN_TASK_NEEDS_REASON,
   WHY_ASKED_TIMEOUT,
 } from "./registry.ts";
+import { allowedWithoutApproval, approvalFor } from "./approval-rule.ts";
 import { WAIT_DECISION_NEEDS_ASK_USER, waitAge } from "./wait-tools.ts";
 
 /** Waits for the thread to rest after its turn. */

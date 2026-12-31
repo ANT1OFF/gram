@@ -7,12 +7,14 @@ import { alwaysRuleLines, type AlwaysRule } from "@/thread/request-model";
 
 import { ARM_MS } from "./companion-dock-model";
 
+const ROUNDING_PX = 1;
+
 function readableRequest(body: HTMLElement | null) {
   if (
     body === null ||
     body.clientHeight === 0 ||
-    body.scrollHeight > body.clientHeight ||
-    body.scrollWidth > body.clientWidth ||
+    body.scrollHeight - body.clientHeight > ROUNDING_PX ||
+    body.scrollWidth - body.clientWidth > ROUNDING_PX ||
     body.querySelector("[data-clamped]") !== null
   )
     return false;

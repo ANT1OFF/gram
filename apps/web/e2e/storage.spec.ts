@@ -27,6 +27,14 @@ test("lists worktrees by group, cleans up inactive ones and asks by name before 
     .toMatchObject({ worktreeSweep: false });
   await sweep.check();
 
+  // Cutting old tool outputs deletes for good, so it is off until turned on.
+  const cut = storage.getByRole("switch", { name: "Cut old tool outputs" });
+  await expect(cut).not.toBeChecked();
+  await cut.check();
+  await expect
+    .poll(() => page.evaluate(async () => (await window.gramMock?.getSettings())?.workspaces))
+    .toMatchObject({ trimOldOutputs: true });
+
   // Clean up inactive: the plan and its size first, then one confirmation.
   await storage.getByRole("radio", { name: "60 days" }).click();
   await storage.getByTestId("storage-cleanup-inactive").click();

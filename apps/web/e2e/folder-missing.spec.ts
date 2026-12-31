@@ -64,9 +64,38 @@ test("a branch gone everywhere is recreated from its PR's head, when asked", asy
   if (process.env["GRAM_SCREENSHOTS"] !== undefined) {
     await page.screenshot({ path: `${process.env["GRAM_SCREENSHOTS"]}/branch-gone.png` });
   }
+  await expect(
+    notice.getByRole("button", { name: "Start again from the default branch" }),
+  ).toBeVisible();
   await notice.getByRole("button", { name: "Recreate from #412" }).click();
   await expect(
     page.getByTestId("toast").filter({ hasText: "from its pull request's head" }),
+  ).toBeVisible();
+  await expect(notice).toBeHidden();
+});
+
+test("a thread starts again from the default branch, told that its earlier work isn't there", async ({
+  page,
+}) => {
+  await page.goto("/t/t-flaky");
+  await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
+  await page.evaluate(() =>
+    window.gramMock?.simulateMissingFolder("t-flaky" as never, {
+      branchGone: { repo: "example/api", number: 412 },
+    }),
+  );
+  const notice = page.getByTestId("folder-missing-notice");
+  await notice.getByRole("button", { name: "Restore worktree" }).click();
+  await expect(page.getByTestId("restore-worktree-problem")).toContainText(
+    "If you start again from the default branch, none of the earlier work will be there: not its commits, and not its uncommitted changes.",
+  );
+  // The branch is gone, so its commits aren't said to be kept.
+  await expect(notice).not.toContainText("are kept in the repository");
+  await notice.getByRole("button", { name: "Start again from the default branch" }).click();
+  await expect(
+    page
+      .getByTestId("toast")
+      .filter({ hasText: "None of the earlier commits or uncommitted changes are in it." }),
   ).toBeVisible();
   await expect(notice).toBeHidden();
 });

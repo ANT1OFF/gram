@@ -1,6 +1,7 @@
-import type { ThreadId } from "@gram/contracts";
+import { type GramUIMessage, type ThreadId, wordsOf } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
+import { basename } from "node:path";
 import { TEXTS_START, type TextCursor } from "../persistence/message-texts.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { mentionForms, pathsWrittenIn, writesOneOf } from "./files.ts";
@@ -38,16 +39,29 @@ const forget = (paths: ThreadPaths) => {
   paths.counts.clear();
 };
 
+const liveWrites = (messages: ReadonlyArray<GramUIMessage>, path: string): boolean => {
+  const name = basename(path.trim());
+  return messages.some(({ parts }) =>
+    parts.some((part) => {
+      const words = wordsOf(part);
+      if (words === undefined || !(words.includes(name) || words.includes("%"))) return false;
+      return writesOneOf(new Set(pathsWrittenIn(words)), mentionForms(path));
+    }),
+  );
+};
+
 /**
- * Answers whether a thread's stored messages write a path (`writesOneOf` over their texts), from
+ * Answers whether a thread's messages write a path (`writesOneOf` over their texts), from
  * the paths they hold rather than from the messages: a transcript asks about up to
  * `FS_RESOLVE_LIMIT` paths at once and again at each turn, and reading a long thread for each
  * stopped the event loop for seconds. The first question reads the thread, in slices that let other
  * work run; a later one reads only the messages changed since. A message rewritten or deleted
- * stops vouching for what it no longer writes.
+ * stops vouching for what it no longer writes. `live` gives the messages still being written, which
+ * grow without a feed revision.
  */
 export const makeWrittenPaths = (
   store: Pick<ThreadStoreShape, "feedRevision" | "messageTextsAfter">,
+  live: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<GramUIMessage>>,
 ) => {
   const threads = new Map<ThreadId, ThreadPaths>();
 
@@ -97,8 +111,16 @@ export const makeWrittenPaths = (
   return (threadId: ThreadId, path: string): Effect.Effect<boolean> =>
     Effect.suspend(() => {
       const paths = pathsOf(threadId);
-      return paths.lock.withPermits(1)(
-        Effect.map(catchUp(threadId, paths), () => writesOneOf(paths.counts, mentionForms(path))),
-      );
+      return paths.lock
+        .withPermits(1)(
+          Effect.map(catchUp(threadId, paths), () => writesOneOf(paths.counts, mentionForms(path))),
+        )
+        .pipe(
+          Effect.flatMap((stored) =>
+            stored
+              ? Effect.succeed(true)
+              : Effect.map(live(threadId), (messages) => liveWrites(messages, path)),
+          ),
+        );
     });
 };

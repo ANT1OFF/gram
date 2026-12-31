@@ -24,7 +24,7 @@ export const autonomyForApproval = (current: Autonomy, approval: MergeApproval):
 
 const CHOICES: readonly { value: MergeApproval; label: string }[] = [
   { value: "ask", label: "Ask" },
-  { value: "automatic", label: "Automatic" },
+  { value: "automatic", label: "Allow" },
 ];
 
 /**

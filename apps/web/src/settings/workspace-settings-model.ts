@@ -1,4 +1,5 @@
 import {
+  AUTONOMY_LABEL,
   autonomyOf,
   CENSOR,
   connectorEntryProblem,
@@ -59,14 +60,14 @@ export interface AutonomyLevel {
 export const AUTONOMY_LEVELS: readonly AutonomyLevel[] = [
   {
     value: "supervised",
-    label: "Supervised",
+    label: AUTONOMY_LABEL.supervised,
     description: "Asks before anything leaves your machine: a push, a pull request, a merge.",
     detail: "Edits and commands inside a worktree follow the worker mode.",
     warn: false,
   },
   {
     value: "publish",
-    label: "Publish",
+    label: AUTONOMY_LABEL.publish,
     description: "Pushes branches and opens pull requests. Asks before merging or releasing.",
     detail:
       "Still asks before merging or closing a pull request, a release, a workflow run, or a force or deleting push.",
@@ -74,7 +75,7 @@ export const AUTONOMY_LEVELS: readonly AutonomyLevel[] = [
   },
   {
     value: "full",
-    label: "Full",
+    label: AUTONOMY_LABEL.full,
     description: "Pushes, opens and merges pull requests without asking.",
     detail:
       "The orchestrator may turn on auto-merge. Branch protection, required reviews and your provider's spending limits still apply.",
@@ -361,7 +362,7 @@ export const WORKER_MODE_CHOICES: readonly {
   },
   {
     value: "acceptEdits",
-    label: "Accept edits",
+    label: "Allow edits",
     line: "Workers edit files freely and ask before running a command.",
   },
   {
@@ -371,7 +372,7 @@ export const WORKER_MODE_CHOICES: readonly {
   },
   {
     value: "bypassPermissions",
-    label: "Bypass",
+    label: "Allow all",
     line: "Workers are never asked anything. Only for repos where that is safe.",
   },
 ];
@@ -380,7 +381,7 @@ export const WORKER_MODE_CHOICES: readonly {
 export const FOLLOW_DEFAULT_CHOICE = {
   value: FOLLOW_DEFAULT_MODE,
   label: "Follow the default",
-  line: "Auto, or Bypass on a harness with no Auto.",
+  line: "Auto, or Allow all on a harness with no Auto.",
 } as const;
 
 /** A mode's name for a summary line. */
@@ -450,7 +451,7 @@ export const workerModelIssues = (
       return [
         {
           index,
-          message: `Unavailable: ${name} workers need Full autonomy, since ${name} can't enforce Gram's outward approval gate for actions through external connectors. A spawn on it gets the default until this workspace is at Full.`,
+          message: `Unavailable: ${name} workers need pushes and merges set to Allow, since ${name} can't enforce Gram's outward approval gate for actions through external connectors. A spawn on it gets the default until this workspace's are.`,
           unavailable: { fix: "workspaces" },
         },
       ];

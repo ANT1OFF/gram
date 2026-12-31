@@ -6,7 +6,6 @@ import {
   type Thread,
   WorkspaceId,
 } from "@gram/contracts";
-import { isSharedWorkspaceId } from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -17,11 +16,11 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import type * as Stream from "effect/Stream";
-import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ServerConfig } from "../config.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
-import { SqlClient } from "../platform/unstable.ts";
+import { ServerRecords } from "../persistence/server-records.ts";
 import { makeKeyedLock } from "../git/keyed-lock.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts, type WorkerHostsShape } from "../host/worker-host.ts";
@@ -36,7 +35,9 @@ import {
 } from "./copy-status.ts";
 import { pendingStoreNotices } from "./store-pending.ts";
 import { sharedMirrors, comparisonStep, type RoundProgress } from "./shared-mirrors.ts";
+import { baseFiles } from "./base-files.ts";
 import { sharedTrees, sideOf } from "./host-shared.ts";
+import { folderForSession } from "./folder-for-session.ts";
 import { foldCopyLevels } from "./limit-levels.ts";
 import {
   type SharedNotice,
@@ -48,22 +49,22 @@ import {
 import { type SharedManage, sharedManage } from "./manage.ts";
 import { tidyNotice } from "./tidy.ts";
 import { namedSharedPaths } from "../runtime/named-shared.ts";
-import { replacedNotices } from "./replaced-notice.ts";
-import { sharedLog, soleThreadOf } from "./shared-log.ts";
+import { newerReplacedNotices, replacedNewer, replacedNotices } from "./replaced-notice.ts";
+import { soleThreadOf } from "./shared-log.ts";
+import { SharedOrigin, type SharedOriginShape } from "./shared-origin.ts";
 import { makeSharedStore, unkeptRound } from "./shared-store.ts";
 export type { SharedNotice } from "./limit-notices.ts";
 export type { SharedArrival, SharedPlaces, SharedStatus } from "./copy-status.ts";
 export type { SharedManage } from "./manage.ts";
 export { sessionFolder, unarrivedFiles } from "./copy-status.ts";
 export { sharedFolderNote } from "./note.ts";
-import {
-  NO_BASE,
-  SHARED_ROUND_BUDGET,
-  type SharedBase,
-  type SharedBudget,
-  syncRound,
-} from "./sync.ts";
+import { SHARED_ROUND_BUDGET, type SharedBudget, syncRound } from "./sync.ts";
+import { sharedWorkspaceOf } from "./shared-workspace.ts";
 
+/** Where the data folder keeps what each machine's copy last agreed on. */
+export const SHARED_SYNC_DIR = "shared-sync";
+/** Where the data folder keeps the shared folders themselves, one per workspace. */
+export const SHARED_DIR = "shared";
 const TOLD_FILE = "told.json";
 
 /** How often a connected machine's mirror is brought in step. */
@@ -80,6 +81,12 @@ export const SHARED_ROUND_WAIT = Duration.seconds(30);
  * and recent files first, so notes are there in moments and large files follow.
  */
 export const SHARED_FIRST_COPY_WAIT = Duration.seconds(3);
+/**
+ * How long a session's open waits for the folder here, where its machine holds an earlier copy. A
+ * control plane that starts on an empty disk first brings back all of a folder (`SharedOrigin`),
+ * which took over a minute for a large one, and held up every session that opened meanwhile.
+ */
+export const SHARED_HERE_WAIT = Duration.seconds(3);
 /**
  * How long a message to a thread on another machine waits for the shared-folder files it names to
  * reach that machine before it is delivered without them.
@@ -105,11 +112,14 @@ const LOG_ROUNDS_SLOWER_THAN = Duration.seconds(5);
  * it: the folder here is still read, and a path in the mirror there is checked like any other.
  */
 export const SHARED_OPEN_WAIT = Duration.seconds(30);
+/** How long a machine has to say whether it holds a file before it counts as not held there. */
+export const SHARED_HOLDS_WAIT = Duration.seconds(10);
 
 export interface SharedFoldersShape {
   /**
    * The folder a thread's session is given, on the machine it runs on, brought in step first (for
-   * at most `SHARED_ROUND_WAIT`, or `SHARED_FIRST_COPY_WAIT` on a machine that has never held it); or
+   * at most `SHARED_ROUND_WAIT`, or `SHARED_FIRST_COPY_WAIT` on a machine that has never held it). While the folder here is still
+   * being brought back it is the machine's earlier copy, which is brought in step after; or
    * `undefined` for a thread with none: no workspace, a memory update, or a machine that can't keep
    * one. Never fails: a folder that can't be had is a session without one.
    */
@@ -123,6 +133,8 @@ export interface SharedFoldersShape {
    * `undefined` when it can't tell: the machine was away, or a round failed.
    */
   readonly flush: (hostId: HostId) => Effect.Effect<number | undefined>;
+  /** What the folders hold now is in their logs: before the server stops. */
+  readonly settle: Effect.Effect<void>;
   /**
    * A thread's shared folder as this machine reads it: `here`, the control plane's own, and for a
    * thread on another machine `there`, its mirror on that machine, with `inStep` bringing what was
@@ -141,6 +153,11 @@ export interface SharedFoldersShape {
    * a machine that comes back is a first copy, which deletes nothing.
    */
   readonly dropGoneMachines: Effect.Effect<number>;
+  /**
+   * Starts comparing again with each machine that is back after comparing with it stopped for its
+   * being away (`sharedMirrors`), without waiting for a session or a tool there to ask.
+   */
+  readonly compareBack: Effect.Effect<void>;
   /**
    * The state of a thread's copy of its shared folder, as the last round with its machine found
    * it, or as the folder here lists now for a thread on this machine; `undefined` for a thread
@@ -195,23 +212,28 @@ export class SharedFolders extends Context.Service<SharedFolders, SharedFoldersS
       Effect.gen(function* () {
         const config = yield* ServerConfig;
         const hosts = yield* WorkerHosts;
-        const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
+        const records = yield* Effect.serviceOption(ServerRecords);
         const threads = yield* Effect.serviceOption(ThreadStore);
-        const keep = Option.isSome(sql)
+        const keep = Option.isSome(records)
           ? {
-              sql: sql.value,
+              log: records.value.sharedLog,
+              ready: (yield* SharedOrigin).ready,
               threads: Option.isSome(threads) ? threads.value.listThreads : Effect.succeed([]),
             }
           : undefined;
+        const remote = yield* Effect.serviceOption(RemoteHosts);
         const folders = yield* makeSharedFolders(
           config.dataDir,
-          hosts,
+          {
+            get: hosts.get,
+            ...(hosts.paired === undefined ? {} : { paired: hosts.paired }),
+            ...(Option.isNone(remote) ? {} : { disk: (id) => remote.value.stops.disk(id) }),
+          },
           SHARED_SYNC_EVERY,
           undefined,
           undefined,
           keep,
         );
-        const remote = yield* Effect.serviceOption(RemoteHosts);
         const sweeps = yield* Queue.sliding<void>(1);
         if (Option.isSome(remote)) {
           const unwatch = remote.value.watch(() => Queue.offerUnsafe(sweeps, undefined));
@@ -220,6 +242,7 @@ export class SharedFolders extends Context.Service<SharedFolders, SharedFoldersS
         Queue.offerUnsafe(sweeps, undefined);
         yield* Queue.take(sweeps).pipe(
           Effect.andThen(folders.dropGoneMachines),
+          Effect.andThen(folders.compareBack),
           Effect.forever,
           Effect.forkScoped,
         );
@@ -231,11 +254,16 @@ export class SharedFolders extends Context.Service<SharedFolders, SharedFoldersS
 /** The shared folders under `dataDir`, mirrored to `hosts`' machines. */
 export const makeSharedFolders = (
   dataDir: string,
-  hosts: Pick<WorkerHostsShape, "get"> & Partial<Pick<WorkerHostsShape, "paired">>,
+  hosts: Pick<WorkerHostsShape, "get"> &
+    Partial<Pick<WorkerHostsShape, "paired">> & {
+      /** The disk a machine was last on (`StopMarks.disk`): what a round found holds for that one. */
+      readonly disk?: (hostId: HostId) => string | undefined;
+    },
   every: Duration.Input = SHARED_SYNC_EVERY,
   waits: {
     readonly round: Duration.Input;
     readonly firstCopy: Duration.Input;
+    readonly here?: Duration.Input;
     readonly flushSends?: Duration.Input;
     readonly named?: Duration.Input;
     readonly capBytes?: number;
@@ -247,14 +275,15 @@ export const makeSharedFolders = (
   budget: Pick<SharedBudget, "steps" | "within"> = SHARED_ROUND_BUDGET,
   versions?: Pick<
     Parameters<typeof makeSharedStore>[1],
-    "sql" | "threads" | "maxBytes" | "keepFor" | "archiveKeepFor"
+    "log" | "threads" | "maxBytes" | "keepFor" | "archiveKeepFor"
   > & {
     readonly every?: Duration.Input;
+    readonly ready?: SharedOriginShape["ready"];
   },
 ) =>
   Effect.gen(function* () {
-    const treeOf = sharedTrees(
-      join(dataDir, "shared"),
+    const openTree = sharedTrees(
+      join(dataDir, SHARED_DIR),
       (workspaceId) =>
         versions === undefined
           ? {}
@@ -265,12 +294,18 @@ export const makeSharedFolders = (
             },
       (tree) => tree,
     );
-    const basesDir = join(dataDir, "shared-sync");
+    const treeOf = (workspaceId: string) =>
+      openTree(workspaceId).pipe(
+        Effect.tap(() => versions?.ready?.(WorkspaceId.make(workspaceId)) ?? Effect.void),
+      );
+    const basesDir = join(dataDir, SHARED_SYNC_DIR);
     const rounds = makeKeyedLock<string>();
     const mirrored = new Map<HostId, Set<WorkspaceId>>();
     const refusalLastSaid = new Map<string, string>();
     const lastRound: SharedRoundsSeen = new Map();
+    const diskOf = hosts.disk ?? (() => undefined);
     const pinned = new Map<string, Map<string, number>>();
+    const openedOn = new Map<string, ReadonlyMap<string, string>>();
     const noticeHub = yield* PubSub.unbounded<SharedNotice>();
     const toldFile = join(basesDir, TOLD_FILE);
     const told = new Map<string, string>(
@@ -305,56 +340,7 @@ export const makeSharedFolders = (
     const flushing = new Map<string, number>();
     const isFlushing = (key: string) => (flushing.get(key) ?? 0) > 0;
 
-    const baseFile = (hostId: HostId, workspaceId: WorkspaceId) =>
-      join(basesDir, Buffer.from(hostId).toString("hex"), `${workspaceId}.json`);
-
-    const readBaseNoneIfUnnamed = (hostId: HostId, workspaceId: WorkspaceId) =>
-      Effect.promise(async (): Promise<SharedBase> => {
-        const text = await readFile(baseFile(hostId, workspaceId), "utf8").catch(() => undefined);
-        if (text === undefined) return NO_BASE;
-        try {
-          const parsed: unknown = JSON.parse(text);
-          if (typeof parsed !== "object" || parsed === null || !("files" in parsed)) return NO_BASE;
-          const { files } = parsed;
-          if (typeof files !== "object" || files === null) return NO_BASE;
-          const paths = (key: string) => {
-            const value: unknown = (parsed as Record<string, unknown>)[key];
-            return Array.isArray(value)
-              ? value.filter((path): path is string => typeof path === "string")
-              : undefined;
-          };
-          const named = (key: string) => {
-            const value: unknown = (parsed as Record<string, unknown>)[key];
-            return typeof value === "string" ? value : undefined;
-          };
-          return {
-            files: Object.fromEntries(
-              Object.entries(files).filter(
-                (pair): pair is [string, string] => typeof pair[1] === "string",
-              ),
-            ),
-            server: named("server"),
-            host: named("host"),
-            remote: paths("remote"),
-          };
-        } catch {
-          return NO_BASE;
-        }
-      });
-
-    const writeBase = (hostId: HostId, workspaceId: WorkspaceId, base: SharedBase) =>
-      Effect.tryPromise(async () => {
-        const file = baseFile(hostId, workspaceId);
-        await mkdir(join(file, ".."), { recursive: true, mode: 0o700 });
-        const partial = await open(`${file}.partial`, "w", 0o600);
-        try {
-          await partial.writeFile(JSON.stringify(base));
-          await partial.sync();
-        } finally {
-          await partial.close();
-        }
-        await rename(`${file}.partial`, file);
-      });
+    const { readBaseNoneIfUnnamed, writeBase } = baseFiles(basesDir);
 
     const tell = (key: string, state: string, notice: SharedNotice | undefined) =>
       Effect.gen(function* () {
@@ -366,7 +352,7 @@ export const makeSharedFolders = (
         if (notice !== undefined) yield* PubSub.publish(noticeHub, notice);
       });
     const speak = speakOf(tell, told);
-    const log = versions === undefined ? undefined : sharedLog(versions.sql);
+    const log = versions?.log;
     const pending = pendingStoreNotices(told, saveTold, noticeHub, log);
     const loss = yield* storeLosses(pending.publish, pending.remember);
     const store =
@@ -378,7 +364,7 @@ export const makeSharedFolders = (
             every: versions.every ?? every,
             swept: (workspaceId, latest, now) =>
               Effect.gen(function* () {
-                const reads = yield* sharedLog(versions.sql).reads(workspaceId);
+                const reads = yield* versions.log.reads(workspaceId);
                 const tidy = tidyNotice(workspaceId, latest, reads, now);
                 yield* tell(`tidy server ${workspaceId}`, tidy?.state ?? "ok", tidy?.notice);
               }).pipe(Effect.ignore),
@@ -446,6 +432,7 @@ export const makeSharedFolders = (
           progress.step = () => "host lookup";
           const host = yield* hosts.get(hostId).pipe(Effect.option);
           if (host._tag === "None" || host.value.shared === undefined) return undefined;
+          const disk = diskOf(hostId);
           const started = yield* Clock.currentTimeMillis;
           progress.step = () => "store preparation";
           const tree = yield* treeOf(workspaceId);
@@ -510,13 +497,18 @@ export const makeSharedFolders = (
                 )
           ).pipe(Effect.ensuring(kept.ended));
           progress.step = () => "replacement notices";
-          if (done.replacedUnseen.length > 0) {
+          const overNewer = replacedNewer(done.wonOver, openedOn.get(key));
+          if (!done.cut && done.unsent === 0) openedOn.delete(key);
+          if (done.replacedUnseen.length + overNewer.length > 0) {
             const writer = soleThreadOf(
               yield* (versions?.threads ?? Effect.succeed([])).pipe(Effect.orElseSucceed(() => [])),
               hostId,
               workspaceId,
             );
-            for (const notice of replacedNotices(workspaceId, hostId, writer, done.replacedUnseen))
+            for (const notice of [
+              ...replacedNotices(workspaceId, hostId, writer, done.replacedUnseen),
+              ...newerReplacedNotices(workspaceId, hostId, writer, overNewer),
+            ])
               yield* PubSub.publish(noticeHub, notice);
           }
           for (const path of done.evicted)
@@ -569,7 +561,16 @@ export const makeSharedFolders = (
           }
           progress.step = () => "counting stored changes";
           const ended = yield* Clock.currentTimeMillis;
-          rememberRound(lastRound, key, done, own.seen, there.seen, ended, yield* kept.counted);
+          rememberRound(
+            lastRound,
+            key,
+            done,
+            own.seen,
+            there.seen,
+            ended,
+            yield* kept.counted,
+            disk,
+          );
           return { cut: done.cut, unsent: done.unsent, completed: true };
         }).pipe(
           Effect.catchCause((cause) =>
@@ -581,7 +582,7 @@ export const makeSharedFolders = (
         ),
       );
 
-    const { round, keep, comparing } = yield* sharedMirrors(mirrored, every, runRound);
+    const { round, keep, comparing, stopped } = yield* sharedMirrors(mirrored, every, runRound);
 
     const folderOf: SharedFoldersShape["folderOf"] = (workspaceId) =>
       treeOf(workspaceId).pipe(
@@ -596,35 +597,22 @@ export const makeSharedFolders = (
         ),
       );
 
-    const forSession: SharedFoldersShape["forSession"] = (thread) =>
-      Effect.gen(function* () {
-        const workspaceId = thread.workspaceId;
-        if (workspaceId === undefined || thread.role === "dream") return undefined;
-        if (!isSharedWorkspaceId(workspaceId)) return undefined;
-        const checkout = effectiveCheckout(thread);
-        if (isLocalHost(checkout)) return yield* folderOf(workspaceId);
-        const hostId = hostOf(checkout);
-        const host = yield* hosts.get(hostId).pipe(Effect.option);
-        if (host._tag === "None" || host.value.shared === undefined) return undefined;
-        const own = yield* folderOf(workspaceId);
-        if (own === undefined) return undefined;
-        const { path } = yield* host.value.shared.open(workspaceId);
-        const metBefore =
-          Object.keys((yield* readBaseNoneIfUnnamed(hostId, workspaceId)).files).length > 0;
-        yield* round(hostId, workspaceId).pipe(
-          Effect.timeoutOption(metBefore ? waits.round : waits.firstCopy),
-          Effect.asVoid,
-        );
-        yield* keep(hostId, workspaceId);
-        return path;
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("shared folder: a session opens without one").pipe(
-            Effect.annotateLogs({ threadId: thread.id, cause: String(cause) }),
-            Effect.as(undefined),
-          ),
+    const forSession = yield* folderForSession({
+      get: hosts.get,
+      folderOf,
+      round,
+      keep,
+      inStepBefore: (hostId, workspaceId) =>
+        Effect.map(
+          readBaseNoneIfUnnamed(hostId, workspaceId),
+          (base) => Object.keys(base.files).length > 0,
         ),
-      );
+      openedOn: (hostId, workspaceId, held) => {
+        const key = keyOf(hostId, workspaceId);
+        if (!openedOn.has(key)) openedOn.set(key, held);
+      },
+      waits: { ...waits, here: waits.here ?? SHARED_HERE_WAIT },
+    });
 
     const flush: SharedFoldersShape["flush"] = (hostId) =>
       Effect.suspend(() => {
@@ -676,8 +664,8 @@ export const makeSharedFolders = (
 
     const placesOf: SharedFoldersShape["placesOf"] = (thread) =>
       Effect.gen(function* () {
-        const workspaceId = thread.workspaceId;
-        if (workspaceId === undefined || !isSharedWorkspaceId(workspaceId)) return undefined;
+        const workspaceId = sharedWorkspaceOf(thread);
+        if (workspaceId === undefined) return undefined;
         const here = yield* folderOf(workspaceId);
         if (here === undefined) return undefined;
         const checkout = effectiveCheckout(thread);
@@ -711,8 +699,8 @@ export const makeSharedFolders = (
 
     const pin: SharedFoldersShape["pin"] = (thread, paths) =>
       Effect.gen(function* () {
-        const workspaceId = thread.workspaceId;
-        if (workspaceId === undefined || !isSharedWorkspaceId(workspaceId)) return;
+        const workspaceId = sharedWorkspaceOf(thread);
+        if (workspaceId === undefined) return;
         const checkout = effectiveCheckout(thread);
         if (isLocalHost(checkout)) return;
         const key = keyOf(hostOf(checkout), workspaceId);
@@ -728,9 +716,9 @@ export const makeSharedFolders = (
       within = waits.named ?? SHARED_NAMED_WAIT,
     ) =>
       Effect.gen(function* () {
-        const workspaceId = thread.workspaceId;
+        const workspaceId = sharedWorkspaceOf(thread);
         const checkout = effectiveCheckout(thread);
-        if (workspaceId === undefined || !isSharedWorkspaceId(workspaceId)) return;
+        if (workspaceId === undefined) return;
         if (isLocalHost(checkout) || thread.role === "dream") return;
         const named = namedSharedPaths(text);
         if (named.length === 0) return;
@@ -757,7 +745,40 @@ export const makeSharedFolders = (
         }
       }).pipe(Effect.catchCause(() => Effect.void));
 
-    const { statusOf, arrival, filesUnder } = copyStatus(treeOf, lastRound, store?.last);
+    const compareBack = Effect.suspend(() =>
+      Effect.forEach(
+        stopped(),
+        ({ hostId, workspaceId }) =>
+          hosts.get(hostId).pipe(
+            Effect.flatMap((host) =>
+              host.shared === undefined ? Effect.void : keep(hostId, workspaceId),
+            ),
+            Effect.ignore,
+          ),
+        { discard: true },
+      ),
+    );
+
+    const { statusOf, arrival, filesUnder } = copyStatus(
+      treeOf,
+      lastRound,
+      store?.last ?? (() => Effect.succeed(undefined)),
+      {
+        disk: diskOf,
+        holds: (hostId, workspaceId, path) =>
+          hosts.get(hostId).pipe(
+            Effect.flatMap(
+              (host) =>
+                host.shared
+                  ?.read(workspaceId, path, 0, 0)
+                  .pipe(Effect.map((part) => part.sha256)) ?? Effect.succeed(undefined),
+            ),
+            Effect.timeoutOption(SHARED_HOLDS_WAIT),
+            Effect.map(Option.getOrUndefined),
+            Effect.orElseSucceed(() => undefined),
+          ),
+      },
+    );
 
     const manage = sharedManage({
       store,
@@ -769,6 +790,7 @@ export const makeSharedFolders = (
         ),
       folderOf,
       rounds: lastRound,
+      disk: diskOf,
       threads: versions?.threads ?? Effect.succeed([]),
       ...(versions?.keepFor === undefined ? {} : { keepFor: versions.keepFor }),
       ...(versions?.archiveKeepFor === undefined
@@ -786,8 +808,10 @@ export const makeSharedFolders = (
       forSession,
       folderOf,
       flush,
+      settle: store?.settle ?? Effect.void,
       placesOf,
       notices: pending.notices,
       dropGoneMachines,
+      compareBack,
     });
   });

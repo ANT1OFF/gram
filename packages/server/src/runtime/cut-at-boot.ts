@@ -11,6 +11,7 @@ import * as Predicate from "effect/Predicate";
 import type { ThreadStoreShape, TurnRecord } from "../persistence/thread-store.ts";
 import { ContinuationBudget } from "./continuation-budget.ts";
 import type { TurnHooksShape } from "./hooks.ts";
+import { cardsToKeep, KeptAnswersRecord } from "./kept-cards.ts";
 import { OutwardTurns } from "./outward-turns.ts";
 
 /**
@@ -104,26 +105,36 @@ export class CutAtBootRecord extends Context.Service<CutAtBootRecord, CutAtBootR
  * `waitedOnUser` when it had an approval, question or plan open (read before the requests are
  * cleared), and merged with what `record` kept from earlier boots that never told of theirs, each
  * of those only while it is still its thread's last turn. `closed` is what this boot closed itself.
+ * With `keepsCards`, the cards that outlive a restart stay (`keptCards`); every other is dropped.
  */
 export const closeAtBoot = (
-  store: Pick<ThreadStoreShape, "closeOpenTurns" | "listRequests" | "clearRequests" | "lastTurn">,
+  store: Pick<
+    ThreadStoreShape,
+    "closeOpenTurns" | "openRequests" | "clearRequests" | "removeRequest" | "lastTurn"
+  >,
   record: CutAtBootRecordShape,
   survivors: ReadonlySet<ThreadId>,
+  keepsCards = false,
 ) =>
   Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const closed: Array<CutTurn> = [];
+    const asking = yield* store.openRequests;
     for (const turn of yield* store.closeOpenTurns(now, survivors)) {
-      const asked = (yield* store.listRequests(turn.threadId)).length > 0;
-      closed.push(asked ? { ...turn, waitedOnUser: true } : turn);
+      closed.push(asking.has(turn.threadId) ? { ...turn, waitedOnUser: true } : turn);
     }
-    yield* store.clearRequests();
+    const keptCards = keepsCards ? cardsToKeep(asking) : [];
+    if (keptCards.length === 0) yield* store.clearRequests();
+    else
+      for (const [threadId, requests] of asking)
+        for (const { id, outlives } of requests)
+          if (outlives === undefined) yield* store.removeRequest(threadId, id);
     const told = yield* Effect.filter(record.merge(closed, now), (turn) =>
       closed.some((own) => own.id === turn.id)
         ? Effect.succeed(true)
         : store.lastTurn(turn.threadId).pipe(Effect.map((last) => last?.id === turn.id)),
     );
-    return { closed, told };
+    return { closed, told, keptCards };
   });
 
 /**
@@ -159,8 +170,8 @@ export const endCutTurns = (
   });
 
 /**
- * What this boot was given to carry across Gram's restarts: the cut-turn record, the continuation
- * budget and the record of what each open turn did outwardly, or none kept and a budget for this
+ * What this boot was given to carry across Gram's restarts: the cut-turn record, the answers to
+ * cards that outlived a restart, the continuation budget and the record of what each open turn did outwardly, or none kept and a budget for this
  * run where nothing provides them.
  */
 export const bootRecordsHere = Effect.gen(function* () {
@@ -171,5 +182,8 @@ export const bootRecordsHere = Effect.gen(function* () {
     ContinuationBudget.inMemory();
   const outwardTurns =
     Option.getOrUndefined(yield* Effect.serviceOption(OutwardTurns)) ?? OutwardTurns.off();
-  return { cutRecord, continuationBudget, outwardTurns };
+  const keptAnswers =
+    Option.getOrUndefined(yield* Effect.serviceOption(KeptAnswersRecord)) ??
+    KeptAnswersRecord.inMemory();
+  return { cutRecord, continuationBudget, outwardTurns, keptAnswers };
 });

@@ -22,7 +22,7 @@ import {
 } from "../../connectors/mcp-cli.ts";
 import { LOCAL_APP_HEADER, localAppHeadersForTests } from "../../http/local-app.ts";
 import { FakeAgentControl } from "../../runtime/fake-agent.ts";
-import { RuntimeTestLayer, waitFor } from "../../runtime/test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer, waitFor } from "../../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../../runtime/thread-runtimes.ts";
 import {
   AGENT_LIST_TIMEOUT_MS,

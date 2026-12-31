@@ -1,9 +1,11 @@
+import type { BriefFooters } from "../user-words.ts";
 import type { OfferedModel } from "../../embedding/worker-machines.ts";
 import type { UsageWindow } from "../subscription-usage.ts";
 import type { MemoryQuestionsShape } from "./memory-questions.ts";
 import type {
   AppToolError,
   InvalidState,
+  NextItem,
   NotFound,
   WorkspaceId,
   FeatureCards,
@@ -33,6 +35,7 @@ import type {
   WorkerReport,
   WorkerReportState,
   WorkerState,
+  WorkspaceShared,
   WorkspaceState,
   StartTaskInput,
   TaskModelSelection,
@@ -103,6 +106,8 @@ export interface SpawnWorkerInput {
   readonly model?: string | undefined;
   readonly effort?: ReasoningVariant | undefined;
   readonly scope?: ReadonlyArray<string> | undefined;
+  /** The issue it is for, as the host is told when it decides on the spawn. */
+  readonly issue?: string | undefined;
   readonly readAlso?: ReadonlyArray<string> | undefined;
   readonly clientRequestId?: string | undefined;
   /** The group the feature joins, made if need be. */
@@ -335,6 +340,8 @@ export interface OrchestrationShape {
     readonly charter?: OrchestratorCharter | undefined;
     /** Its machine's environment: null goes back to the default, absent keeps what it has. */
     readonly environment?: string | null | undefined;
+    /** Refuses the save when the workspace's name or projects are no longer these. */
+    readonly expected?: Pick<WorkspaceState["workspace"], "name" | "projectIds"> | undefined;
   }): Effect.Effect<WorkspaceState, NotFound | InvalidState>;
   /**
    * A workspace made or changed by chat that the user approved, all of it or nothing. With
@@ -416,8 +423,10 @@ export interface OrchestrationShape {
   /**
    * A new workspace in `projects`, home first, and its orchestrator, under an id the caller
    * chose: asked again, it answers the workspace and orchestrator already there, without finding `projects`.
-   * `name` defaults to the home project's; a taken one is numbered. Every setting but `autonomy` and `model`, the orchestrator's, is a new workspace's
-   * default. One whose orchestrator can't open is taken away again.
+   * `name` defaults to the home project's; a taken one is numbered. Every setting but `autonomy`, `model` (the orchestrator's) and `workerModel` (what its
+   * workers run on unless told otherwise) is a new workspace's default. One whose orchestrator can't open is taken away again.
+   * With an `environment` its machine has to be online first: until then this is refused with
+   * `WORKSPACE_MACHINE_NOT_RUNNING` and makes nothing.
    */
   startNew<E>(input: {
     readonly workspaceId: WorkspaceId;
@@ -425,6 +434,8 @@ export interface OrchestrationShape {
     readonly name?: string | undefined;
     readonly autonomy?: Autonomy | undefined;
     readonly model?: ModelRef | undefined;
+    readonly workerModel?: ModelRef | undefined;
+    readonly environment?: string | undefined;
   }): Effect.Effect<
     {
       readonly thread: Thread;
@@ -462,7 +473,10 @@ export interface OrchestrationShape {
     charter: OrchestratorCharter,
   ): Effect.Effect<WorkspaceState, NotFound | InvalidState>;
   /** Pausing is the user's (`reason: "user"`); resuming clears a pause of any reason and wakes once. */
-  setPaused(workspaceId: WorkspaceId, paused: boolean): Effect.Effect<WorkspaceState, NotFound>;
+  setPaused(
+    workspaceId: WorkspaceId,
+    paused: boolean,
+  ): Effect.Effect<WorkspaceState, NotFound | InvalidState>;
   /**
    * An approved change by chat to the charter: `writes` applied to the charter as it is stored
    * when the write runs, only while each field still holds its `before`, with the audit row in the
@@ -698,6 +712,19 @@ export interface OrchestrationShape {
     workspaceId: WorkspaceId,
     compute: (standing: OrchestratorCharter) => OrchestratorCharter | undefined,
   ): Effect.Effect<WorkspaceState, NotFound | InvalidState>;
+  /**
+   * Whose the workspace is, and the shared project it is part of (`WorkspaceShared`), as the
+   * embedding app says: the one way either is set. The charter is held to the limits at once, and
+   * takes a default where it still said what a new workspace or the last shared default says. An
+   * older `version` than the one held changes nothing. The version held, and the fields narrowed.
+   */
+  setShared(
+    workspaceId: WorkspaceId,
+    given: { readonly owner: string; readonly shared: WorkspaceShared | null },
+  ): Effect.Effect<
+    { readonly applied: number | undefined; readonly narrowed: ReadonlyArray<string> },
+    NotFound | InvalidState
+  >;
   /** `undefined` unless the thread is its workspace's orchestrator right now. */
   authorityOf(threadId: ThreadId): Effect.Effect<Authority | undefined>;
   /**
@@ -776,7 +803,8 @@ export interface OrchestrationShape {
    * orchestrator.
    */
   briefFooter(callerId: ThreadId): Effect.Effect<{
-    readonly footer?: string;
+    readonly footer?: string | undefined;
+    readonly shared?: BriefFooters["shared"];
     readonly writers: ReadonlyArray<WordsSource>;
   }>;
   /** Manage only held briefs belonging to the current orchestrator; serialised with releases. */
@@ -856,6 +884,14 @@ export interface OrchestrationShape {
     { readonly feature?: string; readonly group?: string; readonly stage: WorkspaceStage },
     AppToolError
   >;
+  /**
+   * `suggest_next`: what the orchestrator has ready for the user to start, in place of what it had.
+   * Not a wake reason: it made it.
+   */
+  suggestNextAs(
+    callerId: ThreadId,
+    items: ReadonlyArray<NextItem>,
+  ): Effect.Effect<{ readonly ready: number }, AppToolError>;
   /** `set_group`. */
   setGroupAs(
     callerId: ThreadId,
@@ -1066,6 +1102,7 @@ export interface OrchestrationShape {
     workspaceId: WorkspaceId,
     note: string,
     tells: ReadonlyArray<TextKey>,
+    holds?: ReadonlyArray<WordsSource>,
   ): Effect.Effect<void>;
   /**
    * Runs `effect` while the workspace exists and can't be removed: removal waits for it, and one

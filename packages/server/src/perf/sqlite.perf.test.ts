@@ -19,7 +19,7 @@ import * as WalCheckpointer from "../persistence/wal-checkpointer.ts";
 import { SqlClient } from "../platform/unstable.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { searchThreads } from "../search/search.ts";
+import { searchThreads } from "../persistence/search.ts";
 import {
   FIXTURE,
   FIXTURE_NOW,

@@ -11,11 +11,13 @@ interface PromptProject {
 /**
  * Where a session's agent runs, in Gram's words for any deployment: this computer, a machine a
  * person joined, or a host a deployment provisioned. Absent: the prompt says nothing of it.
+ * A provisioned one isn't named: another takes its place, and a changed prompt loses the
+ * provider's cache of the conversation.
  */
 export type SessionPlace =
   | { readonly kind: "local" }
   | { readonly kind: "joined"; readonly name: string }
-  | { readonly kind: "provisioned"; readonly name: string };
+  | { readonly kind: "provisioned" };
 
 const placeLine = (place: SessionPlace | undefined): string => {
   if (place === undefined) return "";
@@ -25,7 +27,7 @@ const placeLine = (place: SessionPlace | undefined): string => {
     case "joined":
       return `- You run on ${place.name}, a machine joined to this Gram, not the one Gram itself runs on: its files, tools, network and limits are its own.\n`;
     case "provisioned":
-      return `- You run on ${place.name}, a hosted machine a deployment provisioned, not the user's own computer. Its own limits apply (network, disk, what lasts a stop); notes its deployment adds to your instructions, if any, say what they are. It can be replaced while you work.\n`;
+      return "- You run on a hosted machine a deployment provisioned, not the user's own computer. Its own limits apply (network, disk, what lasts a stop); notes its deployment adds to your instructions, if any, say what they are. It can be replaced while you work.\n";
   }
 };
 
@@ -76,6 +78,7 @@ const ORCHESTRATOR_TOOLS = [
   "archive_thread",
   "set_stage",
   "set_group",
+  "suggest_next",
   "memory_read",
   "memory_append",
   "memory_edit",
@@ -113,9 +116,10 @@ const questionLines = (agent: AgentKind | undefined): string => {
 
 - An ask that reads more than one way: start on the likeliest reading and name it in the brief and to the user. Ask first only when the choice changes their goal or can't be undone.
 - Ask with \`ask_user\` and keep going: it doesn't wait, and the answer comes back to you as a message. Ask a decision once, with the option you recommend and why (\`options\`, \`recommended\`, \`context\`). Meanwhile do what doesn't depend on it, carry on with the option you recommend unless it can't be undone, and say what you assumed. To change a question, ask again with its \`id\`.
+- One request per thing. What waits on the user already isn't asked again, in a message or as another item: update that one by its \`id\`, as when another pull request replaces the one it names. Say in it what it holds up, and take it back once it no longer waits on them.
 - A question that picks between a mock's directions carries the mock, as \`ask_user\` describes. Show a mock you relay with \`show_mock\`, never as a bare path.
 - Close what you settle without the user with \`close_question\` (\`decided\`, \`withdrawn\` or \`superseded\`, and why), and a question the user answers in this conversation as \`answered\`. Keep \`questions.md\` with these two tools rather than \`memory_write\`.
-- A decision goes to \`ask_user\`. What the user must do outside this conversation (a draft to send, a link to review, a step only they can take) goes to \`wait_on_user\`.${when}
+- A decision goes to \`ask_user\`. What the user must do outside this conversation (a draft to send, a link to review, a step only they can take) goes to \`wait_on_user\`, with its link: one to a pull request ends by itself when that is merged or closed.${when}
 
 ## Your workers' questions
 
@@ -303,6 +307,10 @@ The ledger derives each worker's state by itself. \`delivered\` means pushed or 
 - Advance the stage when it has actually changed, not when you expect it to. The user can move it too, and their word stands.
 - When several features are one effort, a release say, put them in a group: \`group\` on \`spawn_worker\`, or \`set_group\` later. A group has a stage of its own for the steps that belong to the whole. A step of the whole that needs doing is work like any other: spawn a worker for it.
 
+## What's next
+
+Keep three to five pieces of work ready with \`suggest_next\`, so the user can always start one with a press. Set it again when work finishes, their goals change or a piece no longer makes sense, without a message about it. When they start one, that is the go-ahead: spawn its worker without asking again, and take it off the list.
+
 ${talkingLines(sendsReplies === true)}
 
 ## Housekeeping
@@ -357,9 +365,15 @@ Open one pull request per repo you changed and bind each with \`pr_bind\`: the f
 const CODEX_PLAIN_LINE =
   "End a turn that changed something (files, commits, a branch, a pull request) or did multi-step work by calling `wrap_up`, on the MCP server named `gram`, before your closing message, as its description says; search for it by that name if it isn't listed. Skip it when the turn only answered a question. Before you bind, follow or merge a pull request, call `read_playbook` on the same server with `deliver-a-pull-request`.";
 
+const PLAIN_LINES = `Working with the user:
+
+- Do what was asked in the turn it was asked. Where it reads more than one way, take the likeliest reading and say which. What can be undone, do, and say what you did. What can't (a change to production, a bulk delete, a message to others) waits for their word, unless it is what they asked for.
+- Ask a decision once, with the options and the one you recommend, and meanwhile do what doesn't depend on it. What they must do outside this conversation goes on \`wait_on_user\`, with its link.
+- They may read only the last thing you write. Lead with the result, or what you need from them, in a few plain sentences: what a thing does rather than its internal name, with a link to what you made. Say what you checked and what you didn't, and leave out the steps you took.`;
+
 /**
  * What a plain thread is told, beyond the tool descriptions its harness shows it; `undefined` when
- * nothing. Off this computer, where it runs. Claude loads `wrap_up` up front (`CORE_APP_TOOLS`),
+ * nothing. How to work with the user, and off this computer where it runs. Claude loads `wrap_up` up front (`CORE_APP_TOOLS`),
  * so its description is enough. Codex keeps it behind `tool_search` and no role prompt names it,
  * so without this line a plain Codex thread never finds it, nor `read_playbook`, which Claude
  * finds by the pointer in `pr_bind`'s description.
@@ -367,19 +381,25 @@ const CODEX_PLAIN_LINE =
 export const plainPrompt = (input: {
   readonly agent?: AgentKind | undefined;
   readonly place?: SessionPlace | undefined;
+  /** Its profile's own instructions say how it works with people. */
+  readonly profiled?: boolean | undefined;
 }): string | undefined => {
   const where =
     input.place === undefined || input.place.kind === "local"
       ? ""
       : placeLine(input.place).slice(2).trim();
-  const text = [where, input.agent === "codex" ? CODEX_PLAIN_LINE : ""]
+  const text = [
+    where,
+    input.agent === "codex" ? CODEX_PLAIN_LINE : "",
+    input.profiled === true ? "" : PLAIN_LINES,
+  ]
     .filter((line) => line !== "")
-    .join("\n");
+    .join("\n\n");
   return text === "" ? undefined : text;
 };
 
 const CLAUDE_WORKER_SHELL = `
-- Claude Code's Bash safety checks can still ask in Bypass: use plain commands, one per Bash call where possible, with explicit quoted paths (no zsh expansion flags such as \`\${(f)...}\`, no shell arrays).
+- Claude Code's Bash safety checks can still ask in Allow all: use plain commands, one per Bash call where possible, with explicit quoted paths (no zsh expansion flags such as \`\${(f)...}\`, no shell arrays).
 - Don't chain \`cd\` with commands; use \`git -C\` or absolute paths. Never use wildcard \`rm\`: inspect targets first, then name literal paths.`;
 
 const VERIFY_RECIPE_LINE = `- This repository names its checks in \`${VERIFY_FILE}\`. Call \`verify\` to see which cover your change and run them: Gram runs each on your commit and records the result, and your \`done\` report shows your orchestrator which of the required ones passed.
@@ -417,6 +437,7 @@ export const workerPrompt = (input: {
 You work for the orchestrator thread "${input.orchestratorTitle}", alone in your own worktree. If it started you, its brief is your first message and all the context you were given: read the repo for the rest.${otherRepos(input.alsoIn)}
 
 - Use the \`report\` tool to tell the orchestrator how it is going: \`done\` when the work is finished and verified (include the pull request URL if there is one), \`blocked\` when you cannot continue, \`progress\` for a milestone worth knowing, \`question\` when you need the orchestrator to decide. Keep the summary short and factual: what you ran to verify it, what you did not check, and what you tried and ruled out. If you built or changed an interface other repos consume, state it in \`interface\`.
+- Where the brief reads more than one way, take the likeliest reading and name it in your report. Do what can be undone rather than ask.
 - When you need a decision, ask it with \`ask_question\`, with the one you recommend. Your orchestrator answers it when your brief or its memory settles it; otherwise the user does. Meanwhile do what doesn't depend on it; end your turn only if nothing can move without it. When the user answers it in a message here rather than on its card, record it with \`record_user_answer\`.
 ${placeLine(input.place)}- Finish what the brief asks. Work through ordinary obstacles (an error, a timeout, a locked file, a failing tool, an empty result): retry, fix the call or take another route. A deliberate limit is not one (a refusal by policy or a guardrail, access or a tool withheld, a file marked not to touch, a step only a person takes): don't retry it or route around it; say plainly what you can't do and why, finish the rest, and report \`blocked\` only when nothing else can move. This lifts none of the approvals below.
 - Your orchestrator keeps a workspace memory of goals, decisions, the user's standing decisions and repo conventions. When the brief and the repo leave a question open, look there (\`memory_list\`, \`memory_read\`, from the \`MEMORY.md\` index) before you ask; \`search_transcripts\` finds what earlier workers here tried or found. Write a lasting fact a later worker would otherwise have to rediscover (a repo convention, a trap, how the user wants something) there too, as a dated entry naming this feature, with \`memory_append\`. Never your progress or what only this feature needs; your orchestrator curates it.

@@ -1,4 +1,4 @@
-import type { ComputerViewEvent, ServerEvent } from "@gram/contracts";
+import type { ServerEvent } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
@@ -15,7 +15,7 @@ export interface CompanionReachShape {
 
 /**
  * Present only on the companion's socket (`CompanionGuard` provides it), where a stream that
- * isn't about one named thread, such as the app's events or the private screen, keeps to the
+ * isn't about one named thread, such as the app's events, keeps to the
  * threads the companion reaches.
  */
 export class CompanionReach extends Context.Service<CompanionReach, CompanionReachShape>()(
@@ -57,31 +57,5 @@ export const companionEvents = (reach: CompanionReachShape) => {
     const threadId = threadOf(event);
     if (threadId === undefined) return Effect.succeed([event]);
     return Effect.map(reaches(threadId), (yes) => (yes ? [event] : []));
-  };
-};
-
-const NO_SCREEN: ComputerViewEvent = { type: "screen", screen: null };
-
-/**
- * One subscription's filter of the private screen for the companion: a thread it doesn't reach
- * shows as no screen, without its frames, summaries or status. `owner` is whose screen it was
- * when the event was said.
- */
-export const companionScreen = (reach: CompanionReachShape) => {
-  const known = new Map<string, boolean>();
-  return (seen: {
-    readonly event: ComputerViewEvent;
-    readonly owner: string | undefined;
-  }): Effect.Effect<ReadonlyArray<ComputerViewEvent>> => {
-    const { event, owner } = seen;
-    if (owner === undefined) return Effect.succeed([event]);
-    const held = known.get(owner);
-    const reaches =
-      held === undefined
-        ? Effect.tap(reach.reaches(owner), (yes) => Effect.sync(() => known.set(owner, yes)))
-        : Effect.succeed(held);
-    return Effect.map(reaches, (yes) =>
-      yes ? [event] : event.type === "frame" ? [] : [NO_SCREEN],
-    );
   };
 };

@@ -21,7 +21,7 @@ import {
   type UserInput,
 } from "@gram/contracts";
 import { randomUUID } from "node:crypto";
-import * as Cause from "effect/Cause";
+import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -33,6 +33,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { refuseCommands } from "../commands-none.ts";
 import { dreamSupportFor } from "../dream-support.ts";
 import { cliEnded } from "../child-process.ts";
 import { APP_TOOLS_SERVER_NAME } from "../app-tools.ts";
@@ -68,6 +69,8 @@ import { outwardLogFor } from "../outward-log.ts";
 import { asReadOnly } from "../read-only.ts";
 import { acquireHeld } from "../servers-hold.ts";
 import { startupDiagnostic } from "./startup-diagnostic.ts";
+import { makeHelperCards } from "./helpers.ts";
+import { failureLogged } from "./logged.ts";
 import { makeCodexMapper } from "./mapper.ts";
 import type { ServerRequest } from "./protocol/ServerRequest.ts";
 import { jsonValueOf } from "./json-value.ts";
@@ -445,6 +448,7 @@ export const scopeConfig = (
 const COMPACT: SlashCommand = {
   name: "compact",
   description: "Summarize the conversation to free up context",
+  alone: true,
 };
 
 const toInput = (input: UserInput): TurnStartParams["input"] => [
@@ -598,10 +602,12 @@ export const makeCodexHost = (
     const interruptTimeoutMs = config.interruptTimeoutMs ?? 5_000;
     const serverOverrides = new Map<string, Map<string, boolean>>();
     const signedInQueue = yield* Queue.unbounded<string>();
+    const openSessions = new Set<{ readonly home: CodexHome; readonly rpc: CodexRpc }>();
 
     const switchAttempts = new Map<string, { delegated: boolean; notStarted: boolean }>();
     const openSession = Effect.fnUntraced(function* (asked: OpenSessionOptions) {
       const o = asReadOnly(asked);
+      yield* refuseCommands("codex", o);
       if (o.dreamFilesOnly === true)
         return yield* new AgentUnavailable({
           agent: "codex",
@@ -617,8 +623,7 @@ export const makeCodexHost = (
             "A guided Codex memory update requires its explicit mode and the bounded memory update file bridge.",
         });
       const home = codexHomeFor(o);
-      const sessionPartitionId =
-        o.audience === "orchestrator" || o.audience === "worker" ? o.threadId : undefined;
+      const sessionPartitionId = o.audience === undefined ? undefined : o.threadId;
       const level = gateLevel(o.outwardGate);
       const gated = level !== undefined;
       if (
@@ -638,7 +643,10 @@ export const makeCodexHost = (
       if (o.switchStartup !== undefined) switchAttempts.get(o.switchStartup)!.delegated = true;
       if (o.waitForPreviousSession !== undefined && o.resumeId !== undefined && o.fork !== true) {
         const resolver = yield* servers.acquire(o.model?.profileId, home, sessionPartitionId);
-        yield* resolver.waitForThreadExit(o.resumeId, o.waitForPreviousSession.onWait);
+        const stopUnlessUsed = Effect.scoped(resolver.retain);
+        yield* resolver
+          .waitForThreadExit(o.resumeId, o.waitForPreviousSession.onWait)
+          .pipe(Effect.onError(() => stopUnlessUsed));
       }
       const server = yield* acquireHeld(
         servers.acquire(o.model?.profileId, home, sessionPartitionId, o.switchStartup),
@@ -934,6 +942,7 @@ export const makeCodexHost = (
         (gated && unaskedIn(mode)) || (mode === "auto" && autoAvailable(gated, autoReviewer));
       if (downgradedAtOpen) emit({ type: "mode", mode });
       const pending = new Map<RequestId, ServerRequest>();
+      const helperCards = makeHelperCards(pending);
       const run = yield* FiberSet.makeRuntime();
       let compactionTurnId: string | undefined;
       const cardUp = (): boolean =>
@@ -948,6 +957,7 @@ export const makeCodexHost = (
         diagnosticCwd: o.cwd,
         newMessageId: () => MessageId.make(newId()),
         answersApprovals: () => !cardUp() && (answersItself() || mapper.autoReviewing()),
+        helperAsking: helperCards.asking,
         gateway: server.gateway,
         onCompaction: (phase) => {
           if (phase.phase === "started") compactionTurnId = phase.turnId;
@@ -976,7 +986,7 @@ export const makeCodexHost = (
       };
       noteSeesFirst(policyOf(mode).approvalPolicy);
 
-      const handleRequest = (request: ServerRequest) => {
+      const handleRequest = (request: ServerRequest, helper = false) => {
         if (request.method === "item/commandExecution/requestApproval")
           outwardLog.starting(request.params.itemId, "Bash", { command: request.params.command });
         if (
@@ -985,15 +995,7 @@ export const makeCodexHost = (
             : gated && gateVerdict(request, unaskedIn(mode), level) === "accept"
         ) {
           run(
-            rpc
-              .respond(request.id, GATE_ACCEPT)
-              .pipe(
-                Effect.onError((cause) =>
-                  Cause.hasInterruptsOnly(cause)
-                    ? Effect.void
-                    : Effect.logError("codex gate response failed", cause),
-                ),
-              ),
+            rpc.respond(request.id, GATE_ACCEPT).pipe(failureLogged("codex gate response failed")),
           );
           return;
         }
@@ -1017,36 +1019,34 @@ export const makeCodexHost = (
                 request.id,
                 responseFor(request, { kind: "approval", decision: "deny", scope: "once" }),
               )
-              .pipe(
-                Effect.onError((cause) =>
-                  Cause.hasInterruptsOnly(cause)
-                    ? Effect.void
-                    : Effect.logError("codex decline response failed", cause),
-                ),
-              ),
+              .pipe(failureLogged("codex decline response failed")),
           );
           return;
         }
         pending.set(card.id, request);
-        if (card.kind === "approval" && (gated || answersItself() || mapper.autoReviewing())) {
-          for (const event of mapper.awaitingApproval()) emit(event);
+        const asks = card.kind === "approval";
+        const waits = asks ? "awaitingApproval" : "awaitingInput";
+        if (helper) helperCards.up(card.id, waits);
+        if (helper || (asks && (gated || answersItself() || mapper.autoReviewing()))) {
+          for (const event of mapper.awaiting(waits)) emit(event);
         }
-        emit({ type: "request", request: card });
+        emit({ type: "request", request: helper ? { ...card, helper: true } : card });
       };
 
+      const openHere = { home, rpc };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => openSessions.add(openHere)),
+        () => Effect.sync(() => openSessions.delete(openHere)),
+      );
       const signedIn = (login: McpServerOauthLoginCompletedNotification) => {
         if (login.success) {
-          run(
-            rpc
-              .request("config/mcpServer/reload", undefined)
-              .pipe(
-                Effect.onError((cause) =>
-                  Cause.hasInterruptsOnly(cause)
-                    ? Effect.void
-                    : Effect.logError("codex oauth reload failed", cause),
-                ),
-              ),
-          );
+          const sameHome = [...openSessions].filter((session) => session.home === home);
+          for (const open of new Set(sameHome.map((session) => session.rpc)))
+            run(
+              open
+                .request("config/mcpServer/reload", undefined)
+                .pipe(failureLogged("codex oauth reload failed")),
+            );
           return;
         }
         emit({
@@ -1088,6 +1088,10 @@ export const makeCodexHost = (
             if (event.type === "requestResolved") pending.delete(event.requestId);
             emit(event);
           }
+        },
+        helper: (message) => {
+          if (isServerRequest(message)) return handleRequest(message, true);
+          helperCards.hear(mapper.helpers.map(message), emit, mapper.answered);
         },
         exit: (signal) => {
           const killed = signal === "SIGKILL";
@@ -1298,9 +1302,11 @@ export const makeCodexHost = (
         send: (input, options) => send(input, options?.messageId),
         steer: (input) => steerTurn(asSkill(input)),
         interrupt: Effect.suspend(() =>
-          turnId === undefined
-            ? Effect.void
-            : rpc.request("turn/interrupt", { threadId, turnId }).pipe(Effect.ignore),
+          Effect.forEach(
+            [...(turnId === undefined ? [] : [{ threadId, turnId }]), ...mapper.helpers.turns()],
+            (running) => rpc.request("turn/interrupt", running).pipe(Effect.ignore),
+            { concurrency: "unbounded", discard: true },
+          ),
         ).pipe(
           Effect.timeoutOrElse({
             duration: interruptTimeoutMs,

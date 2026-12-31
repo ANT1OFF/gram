@@ -924,9 +924,9 @@ const MOCK_WORKSPACE_CREATE = {
   rows: [
     {
       key: "workspace.autonomy",
-      label: "Autonomy",
+      label: "Pushes and merges",
       before: null,
-      after: "Publish: pushes branches and opens PRs, asks before merging",
+      after: "Ask before merging: pushes branches and opens PRs, asks before merging",
     },
     { key: "workspace.workerMode", label: "Worker mode", before: null, after: "Auto" },
     {
@@ -974,11 +974,11 @@ const MOCK_WORKSPACE_UPDATE = {
   rows: [
     {
       key: "workspace.autonomy",
-      label: "Autonomy",
-      before: "Supervised: asks before anything leaves the machine",
-      after: "Publish: pushes branches and opens PRs, asks before merging",
+      label: "Pushes and merges",
+      before: "Ask first: asks before anything leaves the machine",
+      after: "Ask before merging: pushes branches and opens PRs, asks before merging",
     },
-    { key: "workspace.workerMode", label: "Worker mode", before: "Ask", after: "Accept edits" },
+    { key: "workspace.workerMode", label: "Worker mode", before: "Ask", after: "Allow edits" },
     {
       key: "workspace.maxConcurrentWorkers",
       label: "Max concurrent workers",

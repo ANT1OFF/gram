@@ -3,7 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { ThreadId } from "@gram/contracts";
+import { APP_NOTE, ThreadId } from "@gram/contracts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import type { SystemDeliveryFailure } from "../runtime/system-delivery.ts";
@@ -30,7 +30,7 @@ const THREAD = /^[A-Za-z0-9_.:-]{1,200}$/;
  * from outside (`fromOutside`). The people are counted by themselves, before the note goes.
  */
 export const threadNoteInput = (text: string, placed = false) => ({
-  text: `A note from the app this workspace runs in. It is not from a person in this thread.\n\n${text}`,
+  text: `${APP_NOTE} It is not from a person in this thread.\n\n${text}`,
   ...(placed ? { fromOutside: true as const } : {}),
 });
 

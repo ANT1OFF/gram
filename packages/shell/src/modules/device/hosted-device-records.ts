@@ -57,6 +57,8 @@ export interface Server {
   starting?: Promise<void> | undefined;
   scope?: Scope.Closeable | undefined;
   problem?: string | undefined;
+  /** The last listing was refused, not only failed. */
+  refused?: true | undefined;
 }
 
 /** A server saved but not signed in to now: its sign-in couldn't be restored at start. */
@@ -157,6 +159,7 @@ export const viewOf = (
       takesAsks: server.discovery.asks_endpoint !== undefined,
       ...(server.asks === undefined ? {} : { asks: server.asks }),
       ...(server.problem === undefined ? {} : { problem: server.problem }),
+      ...(server.refused === undefined ? {} : { refused: server.refused }),
       sidebar: server.sidebar,
       panes: server.discovery.workspace_pane_pages !== undefined,
       listed: server.listed,

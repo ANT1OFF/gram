@@ -1,5 +1,4 @@
 import {
-  briefFooterOf,
   fieldsOf,
   InvalidState,
   NotFound,
@@ -39,7 +38,7 @@ import { isLiveWorker } from "../orchestration/ledger.ts";
 import { readOutbox, workerThreadId } from "../orchestration/outbox.ts";
 import { workerModelLabel } from "../orchestration/rules.ts";
 import { Orchestration } from "../orchestration/service.ts";
-import { withBriefFooter } from "../orchestration/user-words.ts";
+import { briefFootersOf, withBriefFooters } from "../orchestration/user-words.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import type { Handlers } from "../rpc/handlers/common.ts";
 import { localZone } from "../zone-time.ts";
@@ -384,9 +383,9 @@ export const RoutinesLive = Layer.effect(
           project,
           feature: routineSlug(routine.name),
           title: routine.name,
-          brief: withBriefFooter(
+          brief: withBriefFooters(
             routineBrief(routine, event),
-            (yield* orchestration.briefFooter(holder.id)).footer,
+            yield* orchestration.briefFooter(holder.id),
           ),
           branch: `routine/${words}-${runStamp(claim.slot, localZone())}`,
           ...(routine.model === undefined ? {} : { model: workerModelLabel(routine.model) }),
@@ -1147,7 +1146,7 @@ export const RoutinesLive = Layer.effect(
           ...rest,
           project,
           title: current.name,
-          brief: withBriefFooter(routineBrief(current, ref.event), briefFooterOf(state.charter)),
+          brief: withBriefFooters(routineBrief(current, ref.event), briefFootersOf(state)),
           ...(current.model === undefined ? {} : { model: workerModelLabel(current.model) }),
           routine: { ...ref, name: current.name },
         };

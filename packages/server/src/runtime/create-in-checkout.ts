@@ -12,6 +12,7 @@ import {
   type NotFound,
   type Thread,
 } from "@gram/contracts";
+import { basename } from "node:path";
 import * as Effect from "effect/Effect";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { CheckoutServiceShape } from "./hooks.ts";
@@ -106,6 +107,11 @@ export const makeThreadCreator = (deps: {
   };
 };
 
+const cannotGoOn = (branch: string, root: string) =>
+  Effect.fail(
+    new InvalidState({ message: `a thread can't go on with ${branch} of ${basename(root)} here` }),
+  );
+
 /** A thread's checkouts in the repositories it works in: its own, and one in each other. */
 export interface CheckoutsWithOthers {
   readonly checkout: Checkout;
@@ -120,6 +126,10 @@ export interface CheckoutsWithOthers {
  * each other repository too, on its branch and on its machine; working in a folder as it is on
  * this machine, it gets the others' folders as they are. A repository that refuses takes the
  * worktrees made so far with it, so nothing is half made.
+ *
+ * A branch to go on with from `origin` (`fromOrigin`) is taken up in each other repository whose
+ * `origin` has it too, and made new in the rest. Refused where the first isn't at `origin`'s commit,
+ * as on a machine too old to know of it, or where one of them isn't a worktree.
  */
 export const prepareWithOthers = (
   deps: {
@@ -132,6 +142,11 @@ export const prepareWithOthers = (
 ): Effect.Effect<CheckoutsWithOthers, InvalidState | NotFound | GitError | CheckoutInUse> =>
   Effect.gen(function* () {
     const checkout = yield* deps.prepare(request, projectRoot);
+    const goesOn = request.kind === "newWorktree" && request.fromOrigin !== undefined;
+    if (goesOn && (checkout.kind !== "worktree" || checkout.base !== request.base)) {
+      yield* deps.discard(checkout);
+      return yield* cannotGoOn(request.branch, projectRoot);
+    }
     if (others.length === 0) return { checkout, extraCheckouts: [], additionalDirectories: [] };
     const branch = checkout.kind === "worktree" ? checkout.branch : undefined;
     if (branch === undefined) {
@@ -151,11 +166,15 @@ export const prepareWithOthers = (
           {
             kind: "newWorktree",
             branch,
+            ...(goesOn ? { fromOrigin: "ifThere" } : {}),
             ...(hostOf(checkout) === LOCAL_HOST_ID ? {} : { hostId: hostOf(checkout) }),
           },
           other,
         )
         .pipe(
+          Effect.tap((taken) =>
+            goesOn && taken.kind !== "worktree" ? cannotGoOn(branch, other) : Effect.void,
+          ),
           Effect.onError(() =>
             Effect.forEach([checkout, ...extraCheckouts], deps.discard, { discard: true }),
           ),

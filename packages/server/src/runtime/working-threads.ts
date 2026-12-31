@@ -4,7 +4,9 @@ import { locked, type Runtime } from "./runtime-state.ts";
 import type { SideChatsShape } from "./side-chats.ts";
 import type { ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 
-const inBackground = (rt: Runtime) => rt.background.length > 0 || rt.activity.subagentsRunning;
+/** Whether a background task or subagent of the thread is still at work, in a turn or after it. */
+export const inBackground = (rt: Runtime) =>
+  rt.background.length > 0 || rt.activity.subagentsRunning;
 
 /** The `ThreadRuntimes` reads of which threads have work under way. */
 export const makeWorkingThreads = (

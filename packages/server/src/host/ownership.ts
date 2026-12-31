@@ -8,6 +8,7 @@ import {
   type Thread,
   type ThreadId,
   sessionHostOf,
+  type WorkspaceId,
 } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -29,7 +30,19 @@ export const OWNERS_DIFFER =
  */
 export interface Caller {
   readonly person: string | undefined;
+  /**
+   * The workspace of an agent on a machine of no one's, which it may act on whoever owns it
+   * (`host/workspace-owner.ts`). It says nothing of machines: such an agent reaches none of its
+   * workspace's owner's.
+   */
+  readonly workspaceId?: WorkspaceId | undefined;
 }
+
+/** An agent's caller: its machine's owner, or on a machine of no one's, only its workspace. */
+export const agentCaller = (
+  person: string | undefined,
+  thread: Pick<Thread, "workspaceId">,
+): Caller => (person === undefined ? { person, workspaceId: thread.workspaceId } : { person });
 
 export const RoutedFor = Context.Reference<Caller | undefined>("@gram/server/RoutedFor", {
   defaultValue: () => undefined,
@@ -297,6 +310,17 @@ export const admitThread = (
     ok ? Effect.void : Effect.fail(new InvalidState({ message: NOT_YOUR_MACHINE, threadId })),
   );
 
+/** Who `threadId`'s agent calls a tool as (`agentCaller`); no one, for a thread not stored. */
+export const agentCallerOf = (
+  getThread: (threadId: ThreadId) => Effect.Effect<Thread, unknown>,
+  ownerOf: OwnerOf,
+  threadId: ThreadId,
+): Effect.Effect<Caller> =>
+  getThread(threadId).pipe(
+    Effect.map((thread) => agentCaller(threadOwner(ownerOf, thread), thread)),
+    Effect.orElseSucceed(() => NO_ONE),
+  );
+
 /**
  * `effect` as a call made for `threadId`'s machine's owner, whoever's fiber runs it: an agent's
  * tool call, and kept work done for a thread. Never from what an agent says; no one's for a
@@ -309,10 +333,8 @@ export const asThreadOwner =
     threadId: ThreadId,
   ) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    Effect.flatMap(getThread(threadId).pipe(Effect.orElseSucceed(() => undefined)), (thread) =>
-      Effect.provideService(effect, RoutedFor, {
-        person: thread === undefined ? undefined : threadOwner(ownerOf, thread),
-      }),
+    Effect.flatMap(agentCallerOf(getThread, ownerOf, threadId), (caller) =>
+      Effect.provideService(effect, RoutedFor, caller),
     );
 
 /**
@@ -375,13 +397,20 @@ export const keepsOwner = (
  */
 export interface RecordedActor {
   readonly person?: string;
+  /** The calling agent's workspace (`Caller.workspaceId`). */
+  readonly workspaceId?: WorkspaceId;
 }
 
 /** Who work written now is for (`RecordedActor`): this fiber's caller, absent for the server. */
 export const recordActor: Effect.Effect<RecordedActor | undefined> = Effect.map(
   currentCaller,
   (caller) =>
-    caller === undefined ? undefined : caller.person === undefined ? {} : { person: caller.person },
+    caller === undefined
+      ? undefined
+      : {
+          ...(caller.person === undefined ? {} : { person: caller.person }),
+          ...(caller.workspaceId === undefined ? {} : { workspaceId: caller.workspaceId }),
+        },
 );
 
 /**
@@ -394,7 +423,10 @@ export const asRecorded =
     actor === undefined
       ? asServer(effect)
       : effect.pipe(
-          Effect.provideService(RoutedFor, { person: actor.person }),
+          Effect.provideService(RoutedFor, {
+            person: actor.person,
+            workspaceId: actor.workspaceId,
+          }),
           Effect.provideService(ActingPerson, actor.person),
           Effect.provideService(ServerWork, false),
         );

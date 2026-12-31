@@ -20,12 +20,14 @@ export type SinkSend = (batch: SinkBatch) => Effect.Effect<unknown, { readonly m
 
 /**
  * What a server tells by itself, with nobody at work in it: a person's computer that came or went,
- * and a feature's card that moved. Work that comes with either is told by events of its own.
+ * a feature's card that moved, and how a workspace works. Work that comes with any of them is told
+ * by events of its own.
  */
 export const HAPPENS_WITH_NOBODY_AT_WORK: ReadonlySet<string> = new Set([
   "device.connected",
   "device.disconnected",
   "featureCard.upsert",
+  "workspace.described",
 ]);
 
 const decodeAck = Schema.decodeUnknownOption(SinkAck);
@@ -35,6 +37,7 @@ interface SinkSenderOptions<R> {
   readonly endpoint: EndpointConfig | SinkSend;
   readonly isOn: Effect.Effect<boolean, never, R>;
   readonly wake: Queue.Queue<true>;
+  readonly answered: (answer: SinkAck) => void;
   readonly newSource: Effect.Effect<void>;
   readonly batchSize: number;
   readonly batchBytes: number | undefined;
@@ -54,15 +57,12 @@ export const sendOutbox = <R>(options: SinkSenderOptions<R>): Effect.Effect<void
 
   const sendOnce = Effect.gen(function* () {
     const confirmed = outbox.confirmed();
-    const held: ReadonlyArray<SinkEvent> = outbox.after(confirmed, options.batchSize);
-    if (held.length === 0) return "empty" as const;
-    let events = held;
-    const { batchBytes } = options;
-    if (batchBytes !== undefined) {
-      let bytes = 0;
-      const fits = held.findIndex((event) => (bytes += JSON.stringify(event).length) > batchBytes);
-      if (fits !== -1) events = held.slice(0, Math.max(1, fits));
-    }
+    const events: ReadonlyArray<SinkEvent> = outbox.after(
+      confirmed,
+      options.batchSize,
+      options.batchBytes,
+    );
+    if (events.length === 0) return "empty" as const;
     const sentTo = events.at(-1)!.seq;
     const canWait =
       sentTo === outbox.last() && events.every(({ type }) => HAPPENS_WITH_NOBODY_AT_WORK.has(type));
@@ -85,6 +85,7 @@ export const sendOutbox = <R>(options: SinkSenderOptions<R>): Effect.Effect<void
     );
     const failed = canWait ? ("waits" as const) : ("failed" as const);
     if (Option.isNone(answer)) return failed;
+    options.answered(answer.value);
     const { ack } = answer.value;
     if (outbox.source() !== source) return "failed" as const;
     if (ack > sentTo) {

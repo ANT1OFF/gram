@@ -44,6 +44,7 @@ import {
   supportsAntigravitySteering,
   supportsAntigravityUsage,
 } from "./limits.ts";
+import { withPlanStart } from "./plan-start.ts";
 import { refuseCustomizations } from "./workspace.ts";
 
 export const ANTIGRAVITY_CAPABILITIES: AgentCapabilities = {
@@ -328,6 +329,8 @@ export const makeAntigravityHost = (
      * card outside Bypass.
      */
     readonly geminiDir?: string;
+    /** The file the machine says in how the person's Google plan stands (`withPlanStart`). */
+    readonly startingFile?: string | undefined;
     /**
      * Login-shell environment for `agy usage --json` (which does not use `--gemini-dir` and should
      * not create or reset Gram's owned config folder on a background poll). Defaults to `env`.
@@ -344,6 +347,7 @@ export const makeAntigravityHost = (
 ): Effect.Effect<AgentHost> => {
   const {
     geminiDir,
+    startingFile,
     usageEnv,
     runUsage = runAgyUsage,
     binaryIdentity = statBinaryIdentity,
@@ -354,6 +358,8 @@ export const makeAntigravityHost = (
   const guarded = geminiDir === undefined ? [] : [configFolderName(geminiDir)];
   const spec: AcpAgentSpec = {
     ...ANTIGRAVITY,
+    signIn: (connection, env, notice, waiting) =>
+      withPlanStart(withHeadlessSignIn(connection, env, notice), startingFile, waiting),
     autoAnswer: (mode, gate, call, roots, server) =>
       autoAnswer(mode, gate, call, roots, server, guarded),
   };

@@ -17,7 +17,6 @@ import type {
   SessionRestartReason,
   RestartSessionResult,
   StartSessionResult,
-  RestoreWorktreeResult,
   BackgroundOutput,
   BackgroundTask,
   ClosedThread,
@@ -160,6 +159,7 @@ import {
   seedLongThreads,
   seedInFlightTurn,
   seedScale,
+  seedStandIn,
   streamThread,
   type MockScale,
   seedPrStates,
@@ -224,6 +224,7 @@ import {
   IDENTITY,
   MOCK_CAPABILITIES,
   identityFor,
+  type MockApiOptions,
   type MockCoreScenes,
   type MockFeedEvent,
   type ThreadRuntime,
@@ -286,19 +287,6 @@ import type {
   SearchThreadsOptions,
 } from "./types";
 import { sleep } from "@/lib/sleep";
-
-export interface MockApiOptions {
-  /** Multiplier for scripted delays; 0 runs scripts as fast as the event loop allows. */
-  speed?: number;
-  /** Start scripted turns when a seeded thread is first opened. */
-  autoplay?: boolean;
-  /** Agents with a registered adapter; `models.list` fails for the others. Claude by default. */
-  agents?: readonly AgentKindOption[];
-  /** Keeps closed threads in `localStorage` across page loads, as the server keeps them. */
-  persist?: boolean;
-}
-
-type AgentKindOption = Parameters<Api["listModels"]>[0];
 
 class Interrupted extends Error {}
 
@@ -379,7 +367,10 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Ta
   readonly #closed: ReturnType<typeof createMockClosedThreads>;
   readonly #composer: ReturnType<typeof createComposerMock>;
 
+  readonly #standIns: boolean;
+
   constructor(options: MockApiOptions = {}) {
+    this.#standIns = options.standIns === true;
     this.#speed = options.speed ?? 1;
     const agents = options.agents ?? mockAgents();
     this.#profiles = createProfilesMock(this.world, agents);
@@ -625,8 +616,9 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Ta
 
   #runtime(threadId: string): ThreadRuntime {
     const runtime = this.#threads.get(threadId);
-    if (!runtime) throw new ThreadNotFound({ threadId: threadId as ThreadId });
-    return runtime;
+    if (runtime) return runtime;
+    if (this.#standIns) return seedStandIn(this.#scenes, threadId as ThreadId);
+    throw new ThreadNotFound({ threadId: threadId as ThreadId });
   }
 
   /** What else hears every event: the mock's own ledger streams. */
@@ -2501,7 +2493,7 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Ta
     return this.#orchestration.advanceStage(workspaceId, target);
   }
 
-  async restoreWorktree(threadId: ThreadId, fromPr?: boolean): Promise<RestoreWorktreeResult> {
+  async restoreWorktree(threadId: ThreadId, from?: "pr" | "default") {
     const runtime = this.#runtime(threadId);
     const missing = this.#missingFolders.get(threadId);
     if (missing === undefined) {
@@ -2509,7 +2501,7 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Ta
     }
     const { checkout } = runtime.summary.thread;
     const branch = checkout.branch ?? "";
-    if (missing.branchGone !== undefined && fromPr !== true) {
+    if (missing.branchGone !== undefined && from === undefined) {
       return WorktreeBranchGone.make({ branch, pr: missing.branchGone });
     }
     this.#missingFolders.delete(threadId);
@@ -2530,7 +2522,11 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Ta
     return WorktreeRestored.make({
       path: checkout.path,
       branch,
-      source: missing.branchGone === undefined ? "local" : "pr",
+      ...(missing.branchGone === undefined
+        ? { source: "local" }
+        : from === "pr"
+          ? { source: "pr" }
+          : { source: "origin", afresh: true }),
     });
   }
 

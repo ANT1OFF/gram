@@ -5,6 +5,7 @@ import { defineAppTool } from "../app-tools/definition.ts";
 import { bindAppTools } from "../app-tools/registry.ts";
 import {
   asServer,
+  agentCallerOf,
   asThreadOwner,
   callerPerson,
   MOVE_CHANGES_OWNER,
@@ -238,7 +239,7 @@ describe("hosts provisioned on demand: a background worker's person", () => {
       handle: () => callerPerson,
     });
     const [bound] = bindAppTools([tool], ThreadId.make("ada-worker"), undefined, undefined, (t) =>
-      asThreadOwner(getThread, ownerOf, t)(callerPerson),
+      agentCallerOf(getThread, ownerOf, t),
     );
     // What the input says of an owner is never read.
     expect(await Effect.runPromise(inGracesRpc(bound!.run({ owner: "grace" })))).toBe("ada");
@@ -545,8 +546,12 @@ const recording = (
         }),
       ),
   } as unknown as ThreadRuntimesShape;
-  return { reached, owned: ownedRuntimes(runtimes, threadOf, ownersHere) };
+  return {
+    reached,
+    owned: ownedRuntimes(runtimes, { getThread: threadOf, getWorkspace }, ownersHere),
+  };
 };
+const getWorkspace = () => Effect.fail("no workspace has an owner here");
 /** Owned runtimes whose `respond` keeps each answer as it reached them. */
 const recordingAnswers = (
   threadOf: typeof getThread,
@@ -558,7 +563,7 @@ const recordingAnswers = (
       respond: (_threadId: ThreadId, _requestId: unknown, answer: unknown) =>
         Effect.sync(() => void given.push(answer)),
     } as unknown as ThreadRuntimesShape,
-    threadOf,
+    { getThread: threadOf, getWorkspace },
     ownersHere,
   );
 const as =

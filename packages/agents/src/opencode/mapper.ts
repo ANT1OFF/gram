@@ -166,7 +166,10 @@ interface Turn {
 }
 
 export interface OpenCodeMapper {
-  map(event: OpenCodeEvent): ReadonlyArray<AgentEvent>;
+  /** `helper`: a subagent's own request, which stays up when the thread's turn ends. */
+  map(event: OpenCodeEvent, helper?: boolean): ReadonlyArray<AgentEvent>;
+  /** The session sent a message: a turn that starts without one is the agent's own. */
+  prompted(): void;
   /** The turn the user stopped, closed as interrupted. */
   interrupted(): ReadonlyArray<AgentEvent>;
 }
@@ -181,6 +184,8 @@ const partId = (data: Readonly<Record<string, unknown>>, kind: "text" | "reasoni
 export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapper => {
   let turn: Turn | undefined;
   const asked = new Set<string>();
+  const helperAsked = new Set<string>();
+  let prompted = false;
   const calls = new Map<string, { name: string; input: Readonly<Record<string, unknown>> }>();
   let costUsd = 0;
   let tokens: TokenUsage | undefined;
@@ -205,7 +210,11 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
       chunk(t, {
         type: "start",
         messageId: t.messageId,
-        messageMetadata: { agent: "opencode", agentSessionId: options.sessionId },
+        messageMetadata: {
+          agent: "opencode",
+          agentSessionId: options.sessionId,
+          ...(prompted ? {} : { initiator: "agent" as const }),
+        },
       }),
     );
     return t;
@@ -270,7 +279,8 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
     for (const id of asked) out.push({ type: "requestResolved", requestId: RequestId.make(id) });
     asked.clear();
     out.push({ type: "turnEnd", reason, ...(error === undefined ? {} : { error }) });
-    out.push({ type: "status", status: "idle" });
+    out.push({ type: "status", status: helperAsked.size > 0 ? "awaitingApproval" : "idle" });
+    prompted = false;
   };
 
   const approval = (permission: OpenCodePermission): ApprovalRequest => {
@@ -282,14 +292,17 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
       ...(permission.source === undefined ? {} : { toolUseId: permission.source.id }),
       toolName,
       displayName: toolName,
-      input: call?.input ?? actionInput(permission),
+      input:
+        call !== undefined && Object.keys(call.input).length > 0
+          ? call.input
+          : actionInput(permission),
       ...(permission.message === undefined ? {} : { description: permission.message }),
       suggestions: [],
       scopes: ["once", "always"],
     };
   };
 
-  const map = (event: OpenCodeEvent): ReadonlyArray<AgentEvent> => {
+  const map = (event: OpenCodeEvent, helper = false): ReadonlyArray<AgentEvent> => {
     const { data } = event;
     const session = field.string(data, "sessionID");
     if (session !== undefined && session !== options.sessionId) return [];
@@ -467,17 +480,23 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
         break;
       case "permission.asked": {
         const permission = permissionOf(data);
-        if (permission === undefined || asked.has(permission.id)) break;
-        asked.add(permission.id);
-        out.push({ type: "request", request: approval(permission) });
+        const cards = helper ? helperAsked : asked;
+        if (permission === undefined || cards.has(permission.id)) break;
+        cards.add(permission.id);
+        out.push({
+          type: "request",
+          request: { ...approval(permission), ...(helper ? { helper: true } : {}) },
+        });
         out.push({ type: "status", status: "awaitingApproval" });
         break;
       }
       case "permission.replied": {
         const id = field.string(data, "requestID");
-        if (id === undefined || !asked.delete(id)) break;
+        if (id === undefined || !(asked.delete(id) || helperAsked.delete(id))) break;
         out.push({ type: "requestResolved", requestId: RequestId.make(id) });
+        if (asked.size + helperAsked.size > 0) break;
         if (turn !== undefined) out.push({ type: "status", status: "running" });
+        else if (helper) out.push({ type: "status", status: "idle" });
         break;
       }
       case "session.model.selected": {
@@ -509,6 +528,9 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
 
   return {
     map,
+    prompted: () => {
+      prompted = true;
+    },
     interrupted: () => {
       const out: Array<AgentEvent> = [];
       if (turn !== undefined) endTurn(out, "interrupted");

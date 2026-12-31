@@ -10,8 +10,7 @@ import { createServer } from "node:http";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { AppToolRegistry } from "../../../packages/server/src/app-tools/registry.ts";
 import { McpRoute } from "../../../packages/server/src/app-tools/http-mcp.ts";
 import { McpTokens, mcpConnectionFor } from "../../../packages/server/src/app-tools/mcp-tokens.ts";
@@ -209,7 +208,7 @@ try {
       );
       yield* Effect.addFinalizer(() => Effect.promise(() => client.close()));
       const codex = (name, input, signal) =>
-        client.callTool({ name, arguments: input }, undefined, { signal });
+        client.callTool({ name, arguments: input }, { signal });
       const listed = yield* Effect.promise(() => client.listTools());
       if (!before)
         // The named keys, these three among them, beside one printable character.

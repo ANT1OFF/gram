@@ -180,7 +180,6 @@ export const ALLOWLISTS = {
       "apps/web/src/composer/choices.test.tsx": 1,
       "apps/web/src/composer/default-discovery-composition.test.tsx": 2,
       "apps/web/src/composer/draft-presence.test.ts": 1,
-      "apps/web/src/composer/start-machine-card.test.tsx": 1,
       "apps/web/src/desktop/away-notifications.test.tsx": 1,
       "apps/web/src/desktop/menu-bar.test.tsx": 1,
       // Observe each pane echo for 100 ms to catch delayed re-reports.
@@ -190,7 +189,6 @@ export const ALLOWLISTS = {
       "apps/web/src/orchestration/models.test.ts": 1,
       "apps/web/src/orchestration/narrow-subscriptions.test.tsx": 1,
       "apps/web/src/orchestration/needs-you-source.test.tsx": 1,
-      "apps/web/src/panels/connectors-panel.test.tsx": 1,
       "apps/web/src/panels/diff-panel-turn.test.tsx": 1,
       "apps/web/src/settings/custom-models-section.test.tsx": 1,
       "apps/web/src/shell/fake-agent-badge.test.tsx": 1,
@@ -439,7 +437,7 @@ export const ALLOWLISTS = {
 // The ceiling on a file's lines of code (blank and comment-only lines aside) for `gram/max-lines`:
 // `testLimit` for `*.test.*` and `*.spec.*` files, `limit` for the rest. `pending` holds the files
 // already over it, each with its count when it was listed. A listed file may not grow past its count,
-// and `gram.test.mjs` fails once it fits under the limit, so a split file comes off the list in the
+// and the rule reports it once it fits under the limit, so a split file comes off the list in the
 // same change. Lower an entry when you shrink its file; never raise one.
 export const MAX_LINES = {
   limit: 700,
@@ -515,7 +513,6 @@ export const MAX_LINES = {
     "packages/server/src/host/self-update.test.ts": 1314,
     "packages/server/src/host/self-update.ts": 786,
     "packages/server/src/host/stop-resume.test.ts": 1754,
-    "packages/server/src/host/stop-resume.ts": 753,
     "packages/server/src/host/stop.test.ts": 1261,
     "packages/server/src/http/server.test.ts": 1431,
     "packages/server/src/http/server.ts": 1060,

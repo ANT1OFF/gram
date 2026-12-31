@@ -17,9 +17,9 @@ workers for you, each in its own git worktree, from task to merged pull request.
   to read, steer or answer it.
 - **Woken by events, not polling.** The thread that cares wakes when CI settles, a review lands,
   a pull request merges or a time it set comes round.
-- **Autonomy you choose.** Supervised asks before anything leaves your machine, Publish (the
-  default) pushes and opens pull requests, and Full also merges on its own. New task shows the
-  workspace's merge approval beside Start, Ask or Automatic, so you can change it as you start.
+- **Autonomy you choose.** With Ask first, agents ask before anything leaves your machine; Ask before merging (the
+  default) pushes and opens pull requests, and Allow also merges on its own. New task shows the
+  workspace's merge approval beside Start, Ask or Allow, so you can change it as you start.
 - **One Inbox for what needs you.** Questions, approvals, plans, reviews and failures from every
   workspace collect in one list (⌘⇧I), docked beside your work and each answered in place.
 
@@ -35,7 +35,7 @@ workers for you, each in its own git worktree, from task to merged pull request.
 - Git 2.31 or newer. Gram refuses to run an older git, which can't take the settings Gram uses to
   stop a repository's own git config from running programs.
 - Optional: xAI's Grok Build CLI (`grok login`) for chat on your Grok subscription and
-  [orchestration and workers at Full autonomy](docs/AGENTS_AND_FEATURES.md#grok-build).
+  [orchestration and workers with pushes and merges set to Allow](docs/AGENTS_AND_FEATURES.md#grok-build).
 - Optional: Google's Antigravity CLI (`agy`, signed in) for chat threads on your Google AI plan.
 - Optional: the [GitHub CLI](https://cli.github.com) (`gh auth login`) for pull requests, checks
   and merges.

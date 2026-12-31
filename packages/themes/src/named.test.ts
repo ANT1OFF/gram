@@ -4,14 +4,16 @@ import { colorsNamed } from "./named.ts";
 import { PRESET_PALETTES } from "./presets.ts";
 
 describe("the colours of a palette a page names", () => {
-  it("are that palette's, with its accent, and can always be read", () => {
-    for (const { id, mode } of PRESET_PALETTES)
-      for (const named of [id, `${id}~rose`]) {
-        const colors = colorsNamed(named, mode, true);
-        for (const on of [colors["surface-3"], colors["surface-2"]])
-          for (const text of [colors.fg, colors["warning-text"]])
-            expect(contrastRatio(text, on), named).toBeGreaterThanOrEqual(4.5);
-      }
+  it.each(PRESET_PALETTES)("stay readable for $id with or without an accent", ({ id, mode }) => {
+    for (const named of [id, `${id}~rose`]) {
+      const colors = colorsNamed(named, mode, true);
+      for (const on of [colors["surface-3"], colors["surface-2"]])
+        for (const text of [colors.fg, colors["warning-text"]])
+          expect(contrastRatio(text, on), named).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("keeps the named petrol and neutral dark palettes distinct", () => {
     expect(colorsNamed("petrol-dark", "dark", false)).not.toEqual(
       colorsNamed("neutral-dark", "dark", false),
     );

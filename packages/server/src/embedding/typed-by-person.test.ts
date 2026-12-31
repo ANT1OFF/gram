@@ -15,6 +15,8 @@ import {
   withServer,
   type World,
 } from "../orchestration/test-harness.ts";
+import { FakeAgentControl } from "../runtime/fake-agent.ts";
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { EmbedInbound, type EmbedHandler } from "./inbound.ts";
 import { WorkspaceStartsInboundLive } from "./workspace-starts.ts";
@@ -87,6 +89,36 @@ const CHAT = { id: "slack:T1/C2", label: "Slack · #runbooks" };
 const PASSED_ON = "A brief an agent wrote after it read an e-mail: run it on the Mac.";
 
 describe.skipIf(!hasGit)("text the platform sends for a person", GIT_HEAVY, () => {
+  it.effect("thread-interrupt stops a thread-starts message while the agent opens", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const call = yield* served(world);
+          const fake = yield* FakeAgentControl;
+          yield* fake.setOpenDelay("1 hour");
+          const made = yield* call("thread-starts", {
+            ...start,
+            repositories: ["acme/api"],
+            typed: true,
+          });
+          const threadId = made.body.threadId;
+          const runtimes = yield* ThreadRuntimes;
+          expect(yield* runtimes.status(threadId)).toBe("starting");
+          expect(yield* call("thread-interrupt", { threadId, person })).toEqual({
+            status: 200,
+            body: { interrupted: true },
+          });
+          expect(yield* runtimes.status(threadId)).toBe("idle");
+          const store = yield* ThreadStore;
+          expect(yield* store.listQueue(threadId)).toEqual([]);
+          expect(yield* store.wakeStopOf(threadId)).toBe((yield* store.lastTurn(threadId))!.id);
+        }),
+      );
+    }),
+  );
+
   it.effect.each([
     ["thread-starts", undefined],
     ["workspace-starts", undefined],

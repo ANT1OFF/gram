@@ -47,6 +47,8 @@ describe("revealHidden", () => {
       approvalHidesText({ input: { command: "ls" }, displayName: "Bash", description: "‮" }),
     ).toBe(true);
     expect(approvalSubject({ input: { command: "rm‮ x" } })).toBe("rm⟨U+202E⟩ x");
+    // Half of a character pair, which some receivers can't store.
+    expect(approvalSubject({ input: { command: "echo \ud83d 😀" } })).toBe("echo ⟨U+D83D⟩ 😀");
     expect(approvalSubject({ input: { file_path: "/a​/b" } })).toBe("/a⟨U+200B⟩/b");
   });
 });

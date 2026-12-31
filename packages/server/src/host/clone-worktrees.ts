@@ -3,6 +3,7 @@ import {
   isValidGitRefCharset,
   remoteGit,
   Proc,
+  takeUpOriginBranch,
   type CreatedWorktree,
   type ProcShape,
   WorktreeError,
@@ -114,6 +115,18 @@ export const cloneWorktrees = (
       withCloneLock(
         request.repoPath,
         Effect.gen(function* () {
+          const taken =
+            request.fromOrigin === undefined
+              ? undefined
+              : yield* takeUpOriginBranch(request.repoPath, request.branch ?? "", {
+                  ifThere: request.fromOrigin === "ifThere",
+                  timeoutMs: 2 * 60_000,
+                  env: { ...HOST_REPO_GIT_ENV, ...extraEnv, LC_ALL: "C" },
+                });
+          if (taken !== undefined) {
+            const created = yield* worktrees.create({ ...request, base: taken });
+            return { ...created, checkout: yield* createdWithSetup(created) };
+          }
           if (request.base === undefined) {
             const created = yield* worktrees.create(request);
             return { ...created, checkout: yield* createdWithSetup(created) };

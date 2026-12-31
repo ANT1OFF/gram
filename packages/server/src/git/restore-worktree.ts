@@ -32,9 +32,13 @@ const restorablePr = (thread: Thread, publisher: GitStatePublisherShape | undefi
  * Recreates a thread's worktree deleted outside Gram (`thread.restoreWorktree`, and the
  * orchestrator's `restore_worktree`), then reads its git state anew so `missing` clears. A branch
  * gone from the repo and `origin` comes back only with `fromPr`, from the PR's head; without it the
- * answer names the PR that could.
+ * answer names the PR that could. With `afresh` it is made anew from the default branch instead,
+ * without the earlier work.
  */
-export const restoreThreadWorktree = (threadId: ThreadId, fromPr: boolean) =>
+export const restoreThreadWorktree = (
+  threadId: ThreadId,
+  { fromPr, afresh }: { readonly fromPr?: boolean; readonly afresh?: boolean },
+) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore;
     const checkouts = yield* CheckoutService;
@@ -48,9 +52,19 @@ export const restoreThreadWorktree = (threadId: ThreadId, fromPr: boolean) =>
       });
     }
     const pr = yield* restorablePr(thread, publisher);
-    const restored = yield* checkouts.restore(thread, fromPr ? pr?.number : undefined);
+    const restored = yield* checkouts.restore(
+      thread,
+      fromPr === true ? pr?.number : undefined,
+      afresh === true,
+    );
     const branch = checkout.branch ?? "";
     if (restored.kind === "branchGone") {
+      if (afresh === true)
+        return yield* new InvalidState({
+          message:
+            "The Gram on this thread's machine is too old to start again from the default branch. Update it and try again.",
+          threadId,
+        });
       return WorktreeBranchGone.make({ branch, ...(pr === undefined ? {} : { pr }) });
     }
     const setup = restored.worktreeSetup;
@@ -70,11 +84,20 @@ export const restoreThreadWorktree = (threadId: ThreadId, fromPr: boolean) =>
       );
     }
     yield* Effect.logInfo("worktree restored").pipe(
-      Effect.annotateLogs({ threadId, source: restored.source }),
+      Effect.annotateLogs({
+        threadId,
+        source: restored.source,
+        ...(restored.afresh === true ? { afresh: true } : {}),
+      }),
     );
     if (publisher !== undefined) {
       yield* publisher.sync;
       yield* publisher.refresh(checkout.path, { remote: true });
     }
-    return WorktreeRestored.make({ path: checkout.path, branch, source: restored.source });
+    return WorktreeRestored.make({
+      path: checkout.path,
+      branch,
+      source: restored.source,
+      ...(restored.afresh === true ? { afresh: true } : {}),
+    });
   });

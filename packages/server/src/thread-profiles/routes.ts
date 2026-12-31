@@ -172,11 +172,12 @@ export const profileMoveRoute = (
         "Give the thread's id and the machine's, and the profile if it has files.",
         400,
       );
-    const { threadId, hostId, profile, lost, continueTurn } = input.value;
+    const { threadId, hostId, profile, lost, continueTurn, ...how } = input.value;
     return yield* starter
       .moveOne(threadId, hostId, profile, {
         lost: lost === true,
         continueTurn: continueTurn !== false,
+        ...how,
       })
       .pipe(
         Effect.map(({ thread, moved }) =>

@@ -11,14 +11,13 @@ import {
   THREAD_CHANGES_VERSION,
   type ThreadId,
 } from "@gram/contracts";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { changesKey, changesPrefix, type ObjectStoreShape } from "../embedding/object-store.ts";
 import type { ThreadStore } from "../persistence/thread-store.ts";
+import { makeKeeper } from "./keep-soon.ts";
 import { repositoryOfIdentity } from "./repos.ts";
 import type { HeardChanges, StopMarks } from "./stop-marks.ts";
 import { moreFilesNote } from "./stop.ts";
@@ -31,8 +30,6 @@ export const CHANGES_LIST_BYTES = 2 * 2 ** 20;
 /** The most folders one thread's record holds. */
 export const CHANGES_FOLDERS_MAX = 16;
 
-const TRY_AGAIN = "30 seconds";
-const LAST_TRY = "10 seconds";
 const CUT = "Some files are listed without their changes.";
 
 export interface ThreadChangesDeps {
@@ -90,17 +87,24 @@ export const storedDiffOf = (
     ),
   );
 
-const foldersOf = (thread: Thread) => {
+/** The thread's folders on other machines that are recorded, its own first. */
+export const foldersOf = (thread: Thread) => {
   const main = effectiveCheckout(thread).path;
   const found = new Map<
     string,
-    { readonly path: string; readonly hostId: HostId; readonly repository: string | undefined }
+    {
+      readonly path: string;
+      readonly hostId: HostId;
+      readonly branch: string | undefined;
+      readonly repository: string | undefined;
+    }
   >();
   for (const checkout of checkoutsOf(thread)) {
     if (isLocalHost(checkout) || found.has(checkout.path)) continue;
     found.set(checkout.path, {
       path: checkout.path,
       hostId: hostOf(checkout),
+      branch: checkout.branch,
       repository:
         checkout.cloneIdentity === undefined
           ? undefined
@@ -165,9 +169,6 @@ export const startThreadChanges = (
 ): Effect.Effect<void, never, Scope.Scope> =>
   Effect.gen(function* () {
     type Said = ReadonlyMap<string, HeardChanges["folders"][number]>;
-    const pending = new Map<ThreadId, Said>();
-    const wake = yield* Queue.sliding<void>(1);
-
     const record = (threadId: ThreadId, fresh: Said) =>
       Effect.gen(function* () {
         if (!(yield* deps.objects.on)) return;
@@ -199,37 +200,17 @@ export const startThreadChanges = (
         if (still._tag === "None") yield* deps.objects.removeUnder(changesPrefix(threadId));
       });
 
-    const recordPending = Effect.suspend(() =>
-      Effect.forEach(
-        [...pending],
-        ([threadId, said]) =>
-          record(threadId, said).pipe(
-            Effect.andThen(
-              Effect.sync(() => {
-                if (pending.get(threadId) === said) pending.delete(threadId);
-              }),
-            ),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("couldn't keep a thread's changes in the object store yet").pipe(
-                Effect.annotateLogs({ threadId, cause: Cause.pretty(cause) }),
-              ),
-            ),
-          ),
-        { discard: true },
-      ),
-    );
-
-    yield* Effect.addFinalizer(() => recordPending.pipe(Effect.timeoutOption(LAST_TRY)));
-    const off = deps.stops.onChanges(({ threadId, folders }) => {
-      const said = new Map(pending.get(threadId));
-      for (const folder of folders) said.set(folder.cwd, folder);
-      pending.set(threadId, said);
-      Queue.offerUnsafe(wake, undefined);
+    const keepSoon = yield* makeKeeper({
+      what: "a thread's changes",
+      keep: record,
+      onceMoreAtClose: true,
     });
+    const off = deps.stops.onChanges(({ threadId, folders }) =>
+      keepSoon(threadId, (waiting) => {
+        const said = new Map(waiting);
+        for (const folder of folders) said.set(folder.cwd, folder);
+        return said;
+      }),
+    );
     yield* Effect.addFinalizer(() => Effect.sync(off));
-    yield* Effect.suspend(() =>
-      pending.size === 0
-        ? Queue.take(wake)
-        : Queue.take(wake).pipe(Effect.timeoutOption(TRY_AGAIN), Effect.asVoid),
-    ).pipe(Effect.andThen(recordPending), Effect.forever, Effect.forkScoped);
   });

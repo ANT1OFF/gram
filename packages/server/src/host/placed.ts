@@ -139,6 +139,7 @@ export const placedHost = (
 ): WorkerHost & {
   readonly machine: (id: HostId) => MachineParts;
   readonly placeOf: (path: string) => Effect.Effect<HostId | undefined>;
+  readonly sessionReady: (threadId: ThreadId) => Effect.Effect<void, HostUnavailable>;
 } => {
   const local = hosts.local;
   let placedNow = false;
@@ -343,17 +344,17 @@ export const placedHost = (
     release: (thread, options) =>
       isLocalHost(thread.checkout)
         ? local.checkouts.release(thread, options)
-        : options.removeWorktree === undefined
-          ? Effect.void
-          : hosts.get(hostOf(thread.checkout)).pipe(
-              Effect.matchEffect({
-                onFailure: (error) =>
-                  Effect.logWarning("kept a worktree on a machine that is offline").pipe(
-                    Effect.annotateLogs({ path: thread.checkout.path, reason: error.message }),
-                  ),
-                onSuccess: (host) => host.checkouts.release(thread, options),
-              }),
-            ),
+        : hosts.get(hostOf(thread.checkout)).pipe(
+            Effect.matchEffect({
+              onFailure: (error) =>
+                options.removeWorktree === undefined
+                  ? Effect.void
+                  : Effect.logWarning("kept a worktree on a machine that is offline").pipe(
+                      Effect.annotateLogs({ path: thread.checkout.path, reason: error.message }),
+                    ),
+              onSuccess: (host) => host.checkouts.release(thread, options),
+            }),
+          ),
     discard: (checkout) =>
       hostFor(hostOf(checkout), (message) => message).pipe(
         Effect.flatMap((host) => host.checkouts.discard(checkout)),
@@ -364,8 +365,8 @@ export const placedHost = (
         ),
       ),
     present: placedParts.present,
-    restore: (thread, fromPr) =>
-      onThreadOf(thread, invalid, (host) => host.checkouts.restore(thread, fromPr)),
+    restore: (thread, fromPr, afresh) =>
+      onThreadOf(thread, invalid, (host) => host.checkouts.restore(thread, fromPr, afresh)),
   };
 
   const terminalHosts = new Map<TerminalId, HostId>();
@@ -543,5 +544,9 @@ export const placedHost = (
     process: local.process,
     machine,
     placeOf: hostIdOfPath,
+    sessionReady: (threadId) =>
+      Effect.flatMap(hostIdOfThread(threadId), (id) =>
+        id === LOCAL_HOST_ID ? Effect.void : Effect.asVoid(sessionHost(threadId, id)),
+      ),
   };
 };

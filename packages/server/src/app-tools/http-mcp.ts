@@ -3,19 +3,15 @@ import { LOCAL_HOST_ID, mergesWhenReadyByDefault, sessionHostOf } from "@gram/co
 import { ThreadStore } from "../persistence/thread-store.ts";
 import * as Option from "effect/Option";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import {
-  CallToolRequestSchema,
-  CancelledNotificationSchema,
-  ErrorCode,
-  ListToolsRequestSchema,
-  McpError,
+  ProtocolError,
+  ProtocolErrorCode,
+  Server,
   type CallToolResult,
-  type Tool,
   type RequestId,
-} from "@modelcontextprotocol/sdk/types.js";
+  type Tool,
+} from "@modelcontextprotocol/server";
 import {
   appToolAnnotations,
   appToolResultContent,
@@ -94,7 +90,7 @@ interface McpCalls {
 
 export const makeMcpServer = (tools: () => ReadonlyArray<AppTool>, calls?: McpCalls): Server => {
   const server = new Server({ name: "gram", version: "1.0.0" }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  server.setRequestHandler("tools/list", async () => {
     const offerHold = calls !== undefined && (await Effect.runPromise(calls.offerHold));
     return {
       tools: tools().map((tool) => ({
@@ -111,29 +107,32 @@ export const makeMcpServer = (tools: () => ReadonlyArray<AppTool>, calls?: McpCa
       })),
     };
   });
-  server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
+  server.setRequestHandler("tools/call", (request, ctx) => {
     const tool = tools().find((t) => t.descriptor.name === request.params.name);
     if (tool === undefined) {
-      throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${request.params.name}`);
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        `Unknown tool: ${request.params.name}`,
+      );
     }
-    const controller = calls?.start(extra.requestId);
+    const controller = calls?.start(ctx.mcpReq.id);
     const signal =
       controller === undefined || calls === undefined
-        ? extra.signal
+        ? ctx.mcpReq.signal
         : AbortSignal.any([
-            extra.signal,
+            ctx.mcpReq.signal,
             controller.signal,
             calls.disconnected,
             calls.authorization,
           ]);
     return Effect.runPromise(callAppTool(tool, request.params.arguments ?? {}), { signal }).finally(
       () => {
-        if (controller !== undefined) calls?.finish(extra.requestId, controller);
+        if (controller !== undefined) calls?.finish(ctx.mcpReq.id, controller);
       },
     );
   });
   if (calls !== undefined)
-    server.setNotificationHandler(CancelledNotificationSchema, (notification) => {
+    server.setNotificationHandler("notifications/cancelled", (notification) => {
       if (notification.params.requestId !== undefined) calls.cancel(notification.params.requestId);
     });
   return server;
@@ -206,10 +205,13 @@ export const McpRoute = Layer.unwrap(
           authorization,
           start: (id) => {
             if (authorization.aborted)
-              throw new McpError(ErrorCode.InvalidRequest, "Authorization revoked.");
+              throw new ProtocolError(ProtocolErrorCode.InvalidRequest, "Authorization revoked.");
             const active = running.get(authorization) ?? new Map<RequestId, AbortController>();
             if (active.has(id))
-              throw new McpError(ErrorCode.InvalidRequest, "Duplicate active request id.");
+              throw new ProtocolError(
+                ProtocolErrorCode.InvalidRequest,
+                "Duplicate active request id.",
+              );
             const controller = new AbortController();
             active.set(id, controller);
             running.set(authorization, active);
@@ -223,9 +225,9 @@ export const McpRoute = Layer.unwrap(
           },
           cancel: (id) => running.get(authorization)?.get(id)?.abort(),
         });
-        const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+        const transport = new NodeStreamableHTTPServerTransport({ enableJsonResponse: true });
         yield* Effect.acquireUseRelease(
-          Effect.promise(() => server.connect(transport as Transport)),
+          Effect.promise(() => server.connect(transport)),
           () => Effect.promise(() => transport.handleRequest(incoming, response)),
           () =>
             Effect.promise(async () => {

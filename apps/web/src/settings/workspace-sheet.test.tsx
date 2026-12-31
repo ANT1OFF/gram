@@ -73,11 +73,11 @@ describe("workspace settings in a dialog", () => {
     // The Settings page's way back and its Open orchestrator have no place over the orchestrator.
     expect(within(dialog).queryByTestId("workspace-page-back")).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Open orchestrator" })).toBeNull();
-    fireEvent.click(within(autonomy).getByRole("radio", { name: "Supervised" }));
+    fireEvent.click(within(autonomy).getByRole("radio", { name: "Ask first" }));
     await waitFor(async () => expect((await stored()).charter.autonomy).toBe("supervised"));
     await waitFor(() =>
       expect(useUndoToasts.getState().toasts.map((t) => t.title)).toEqual([
-        "Autonomy set to Supervised",
+        "Pushes and merges set to Ask first",
       ]),
     );
   });

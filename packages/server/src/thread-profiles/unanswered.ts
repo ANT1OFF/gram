@@ -46,9 +46,14 @@ export const UnansweredCardsLive = Layer.effectDiscard(
     const runtimes = yield* ThreadRuntimes;
     let seen = new Map<string, number>();
 
-    const lookAt = (thread: Thread, now: number, standing: Map<string, number>) =>
+    const lookAt = (
+      thread: Thread,
+      requests: ReadonlyArray<PendingRequest>,
+      now: number,
+      standing: Map<string, number>,
+    ) =>
       Effect.gen(function* () {
-        for (const request of yield* store.listRequests(thread.id)) {
+        for (const request of requests) {
           if (request.kind === "question" && request.personOnly === true) continue;
           const key = JSON.stringify([thread.id, request.id, request.shown]);
           const since = seen.get(key) ?? now;
@@ -73,8 +78,10 @@ export const UnansweredCardsLive = Layer.effectDiscard(
       if (!embeddingOn(yield* store.getSettings)) return;
       const now = yield* Clock.currentTimeMillis;
       const standing = new Map<string, number>();
-      for (const thread of yield* store.listThreads)
-        if (thread.profile?.unattended === true) yield* lookAt(thread, now, standing);
+      const alone = (yield* store.listThreads).filter((t) => t.profile?.unattended === true);
+      const requests = alone.length === 0 ? undefined : yield* store.openRequests;
+      for (const thread of alone)
+        yield* lookAt(thread, requests?.get(thread.id) ?? [], now, standing);
       seen = standing;
     });
 

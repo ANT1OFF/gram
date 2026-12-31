@@ -1,7 +1,7 @@
 import type { AgentSession } from "@gram/agents";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
-import { namedSharedPaths, withNamedSharedFiles } from "./named-shared.ts";
+import { namedSharedPaths, withNamedFiles } from "./named-shared.ts";
 
 describe("the shared-folder files a message names", () => {
   it("are its <shared>/… paths, once each, as the folder carries them", () => {
@@ -24,7 +24,7 @@ describe("a session that brings named files first", () => {
       send: (input: { text: string }) => Effect.sync(() => order.push(`send ${input.text}`)),
       steer: (input: { text: string }) => Effect.sync(() => order.push(`steer ${input.text}`)),
     } as unknown as AgentSession;
-    const wrapped = withNamedSharedFiles(session, (text) =>
+    const wrapped = withNamedFiles(session, ({ text }) =>
       Effect.sync(() => order.push(`bring ${text}`)),
     );
     await Effect.runPromise(wrapped.send({ text: "a" }));

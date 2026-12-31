@@ -118,6 +118,15 @@ describe("the event sink's notes on a card", () => {
   );
 });
 
+const card = (feature: string, states: ReadonlyArray<string | undefined>) =>
+  ({
+    workspaceId: "w1",
+    feature,
+    station: "review",
+    version: 1,
+    workers: states.map((state, at) => ({ threadId: `worker-${at}`, prs: [{ state }] })),
+  }) as unknown as FeatureCard;
+
 describe("a feature card the event sink sends", () => {
   it.live("says a pull request is open only while GitHub has one open", () =>
     Effect.gen(function* () {
@@ -132,30 +141,30 @@ describe("a feature card the event sink sends", () => {
         retryMax: Duration.millis(20),
         recheck: Duration.millis(5),
       });
-      const card = (feature: string, states: ReadonlyArray<string | undefined>) =>
-        ({
-          workspaceId: "w1",
-          feature,
-          station: "review",
-          version: 1,
-          workers: states.map((state) => ({ threadId: threadA, prs: [{ state }] })),
-        }) as unknown as FeatureCard;
       yield* sink.featureCards([
         card("open", ["merged", "open"]),
         card("closed", ["merged", "closed"]),
         card("unread", [undefined]),
+        card("none", []),
       ]);
       const sent = yield* eventually(
         "the cards",
         Effect.sync(() => {
           const cards = to.held.filter((event) => event.type === "featureCard.upsert");
-          return cards.length === 3 && cards;
+          return cards.length === 4 && cards;
         }),
       );
       expect(sent.map(({ data }) => [data["title"], data["openPr"]])).toEqual([
         ["open", true],
         ["closed", undefined],
         ["unread", undefined],
+        ["none", undefined],
+      ]);
+      expect(sent.map(({ data }) => data["pulls"])).toEqual([
+        { "worker-0": [{ state: "merged" }], "worker-1": [{ state: "open" }] },
+        { "worker-0": [{ state: "merged" }], "worker-1": [{ state: "closed" }] },
+        { "worker-0": [{}] },
+        {},
       ]);
     }),
   );

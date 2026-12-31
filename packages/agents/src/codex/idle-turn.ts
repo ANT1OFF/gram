@@ -2,7 +2,12 @@ import * as Effect from "effect/Effect";
 import type { CodexRpc } from "./rpc.ts";
 import type { CodexListener } from "./servers.ts";
 
-/** Idle may precede turn/completed. Only recover a missing end from Codex's own finished turn. */
+const ASK_AFTER = ["10 seconds", "20 seconds", "40 seconds", "80 seconds", "160 seconds"] as const;
+
+/**
+ * Idle may precede turn/completed. Only recover a missing end from Codex's own finished turn, and ask
+ * again while it stays idle: one failed or early answer would leave the turn open for good.
+ */
 export const recoverIdleTurn = (
   rpc: CodexRpc,
   threadId: string,
@@ -11,32 +16,38 @@ export const recoverIdleTurn = (
   listener: CodexListener,
 ): CodexListener => {
   let pending: object | undefined;
+  const finished = (id: string) =>
+    rpc
+      .request("thread/turns/list", {
+        threadId,
+        limit: 1,
+        sortDirection: "desc",
+        itemsView: "notLoaded",
+      })
+      .pipe(
+        Effect.map(({ data: [turn] }) =>
+          turn?.id === id &&
+          typeof turn.completedAt === "number" &&
+          (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")
+            ? turn
+            : undefined,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
   const check = (id: string, token: object) =>
     Effect.gen(function* () {
-      yield* Effect.sleep("10 seconds");
-      if (pending !== token || current() !== id) return;
-      const result = yield* rpc
-        .request("thread/turns/list", {
-          threadId,
-          limit: 1,
-          sortDirection: "desc",
-          itemsView: "notLoaded",
-        })
-        .pipe(Effect.result);
-      if (pending !== token || current() !== id) return;
-      pending = undefined;
-      if (result._tag === "Failure") {
-        yield* Effect.logWarning("Codex could not confirm the end of an idle turn");
+      for (const wait of ASK_AFTER) {
+        yield* Effect.sleep(wait);
+        if (pending !== token || current() !== id) return;
+        const turn = yield* finished(id);
+        if (pending !== token || current() !== id) return;
+        if (turn === undefined) continue;
+        pending = undefined;
+        listener.message({ method: "turn/completed", params: { threadId, turn } });
         return;
       }
-      const turn = result.success.data[0];
-      if (
-        turn?.id !== id ||
-        typeof turn.completedAt !== "number" ||
-        (turn.status !== "completed" && turn.status !== "failed" && turn.status !== "interrupted")
-      )
-        return;
-      listener.message({ method: "turn/completed", params: { threadId, turn } });
+      pending = undefined;
+      yield* Effect.logWarning("Codex could not confirm the end of an idle turn");
     });
   return {
     message: (message) => {
@@ -52,6 +63,7 @@ export const recoverIdleTurn = (
       }
       listener.message(message);
     },
+    ...(listener.helper === undefined ? {} : { helper: listener.helper }),
     exit: (signal) => {
       pending = undefined;
       listener.exit(signal);

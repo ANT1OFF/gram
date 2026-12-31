@@ -1,4 +1,5 @@
 import type { AgentSession } from "@gram/agents";
+import type { UserInput } from "@gram/contracts";
 import { isSharedHeldName, isSharedPath } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { standingFor } from "../shared/stand-in.ts";
@@ -24,16 +25,17 @@ export const namedSharedPaths = (text: string): ReadonlyArray<string> => {
 };
 
 /**
- * `session`, its input delivered only once `bring` has had the shared-folder files the input names
- * brought to its machine: a brief or a handoff arrives with the files it points at. Everything
+ * `session`, its input delivered only once `bring` has had the files it names brought: shared-folder
+ * files to its machine, so a brief or a handoff arrives with the files it points at, and attachments
+ * a restart left in the object store back here. Everything
  * else is `session`'s own: a session is a plain object of fields and closures, with no `this` and no
  * getters, so a copy of it is the same session.
  */
-export const withNamedSharedFiles = (
+export const withNamedFiles = (
   session: AgentSession,
-  bring: (text: string, steer: boolean) => Effect.Effect<void>,
+  bring: (input: UserInput, steer: boolean) => Effect.Effect<void>,
 ): AgentSession => ({
   ...session,
-  send: (...args) => bring(args[0].text, false).pipe(Effect.andThen(session.send(...args))),
-  steer: (...args) => bring(args[0].text, true).pipe(Effect.andThen(session.steer(...args))),
+  send: (...args) => bring(args[0], false).pipe(Effect.andThen(session.send(...args))),
+  steer: (...args) => bring(args[0], true).pipe(Effect.andThen(session.steer(...args))),
 });

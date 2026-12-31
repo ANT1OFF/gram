@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as Semaphore from "effect/Semaphore";
@@ -7,6 +8,10 @@ import * as Stream from "effect/Stream";
 import { classifySqliteError, ConnectionError } from "effect/sql/SqlError";
 import { Worker } from "node:worker_threads";
 import { SqlClient, SqlError, SqlStatement, type SqlConnection } from "../platform/unstable.ts";
+import { CAPTURE_SOURCE } from "./kept-capture.ts";
+import { isNamingThreads } from "./late-loading.ts";
+import type { LateMessages } from "./late-messages.ts";
+import { type KeptRow, WORKED_OUT_COLUMNS, WORKED_OUT_TABLES } from "./kept-rows.ts";
 
 const BUSY_TIMEOUT_MS = 5_000;
 
@@ -14,7 +19,9 @@ const STATEMENT_CACHE = 200;
 
 const STOP_TIMEOUT_MS = 10_000;
 
-const WORKER_SOURCE = String.raw`
+const WORKER_SOURCE =
+  CAPTURE_SOURCE +
+  String.raw`
 const { parentPort, workerData } = require("node:worker_threads");
 const { DatabaseSync } = require("node:sqlite");
 const errorOf = (e) =>
@@ -22,6 +29,7 @@ const errorOf = (e) =>
     ? { message: e.message, code: e.code, errcode: e.errcode, errstr: e.errstr, prepare: e.gramPrepare === true }
     : { message: String(e) };
 let db;
+let capture;
 try {
   db = new DatabaseSync(workerData.filename);
   db.exec("PRAGMA busy_timeout = " + workerData.busyTimeoutMs);
@@ -37,6 +45,7 @@ try {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
   }
+  if (workerData.workedOut !== undefined) capture = makeCapture(db, workerData.workedOut);
   parentPort.postMessage({ kind: "ready" });
 } catch (e) {
   parentPort.postMessage({ kind: "failed", error: errorOf(e) });
@@ -77,6 +86,89 @@ const execute = (m) => {
   const result = statement.run(...m.params);
   return { changes: result.changes, lastInsertRowid: result.lastInsertRowid };
 };
+// A write is answered with its changes first, and committed once the other side has kept them.
+let held;
+const changedOr = (result, id) => {
+  const rows = capture.changes();
+  if (rows.length > 0) {
+    held = { result };
+    parentPort.postMessage({ kind: "changed", id, rows });
+    return true;
+  }
+  return false;
+};
+const commitHeld = () => {
+  const { result } = held;
+  held = undefined;
+  db.exec("COMMIT");
+  capture.end();
+  return result;
+};
+// Rows the store has already, put here late, some perhaps a second time: they are no change.
+const bound = (value) => (Number.isInteger(value) ? BigInt(value) : value);
+const keys = new Map();
+const keyOf = (table) => {
+  let key = keys.get(table);
+  if (key === undefined) {
+    key = db.prepare("SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk").all(table).map(({ name }) => '"' + name + '"').join(", ");
+    keys.set(table, key);
+  }
+  return key;
+};
+const fill = (rows) => {
+  const quoted = (name) => '"' + name.replaceAll('"', '""') + '"';
+  for (const { table, place, row } of rows) {
+    const columns = Object.keys(row);
+    const isFree = place !== 0 &&
+      prepared("SELECT 1 FROM " + quoted(table) + " WHERE rowid = ?").get(BigInt(place)) === undefined;
+    const names = [...(isFree ? ["rowid"] : []), ...columns.map(quoted)];
+    prepared("INSERT INTO " + quoted(table) + " (" + names.join(", ") + ") VALUES (" + names.map(() => "?").join(", ") +
+      ") ON CONFLICT (" + keyOf(table) + ") DO NOTHING")
+      .run(...(isFree ? [BigInt(place)] : []), ...Object.values(row).map(bound));
+  }
+};
+const fillApart = (rows) => {
+  if (db.isTransaction) return capture.unseen(() => fill(rows));
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    fill(rows);
+    db.exec("COMMIT");
+  } catch (e) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw e;
+  }
+};
+const NO_WRITE = /^\s*(?:SELECT|PRAGMA|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|ATTACH|DETACH|VACUUM|ANALYZE|EXPLAIN)\b/i;
+const executeKept = (m) => {
+  if (m.fill !== undefined) return { result: fillApart(m.fill) };
+  if (m.kept) return { result: commitHeld() };
+  if (m.sql === "COMMIT") {
+    if (changedOr([], m.id)) return undefined;
+    const result = execute(m);
+    capture.end();
+    return { result };
+  }
+  if (!db.isTransaction && !NO_WRITE.test(m.sql)) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      capture.begin();
+      held = undefined;
+      const result = execute(m);
+      if (changedOr(result, m.id)) return undefined;
+      held = { result };
+      return { result: commitHeld() };
+    } catch (e) {
+      held = undefined;
+      capture.end();
+      if (db.isTransaction) db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  const result = execute(m);
+  if (db.isTransaction && !capture.open()) capture.begin();
+  else if (!db.isTransaction && capture.open()) capture.end();
+  return { result };
+};
 parentPort.on("message", (m) => {
   if (m === "stop") {
     try {
@@ -89,8 +181,9 @@ parentPort.on("message", (m) => {
   }
   const start = performance.now();
   try {
-    const result = execute(m);
-    parentPort.postMessage({ kind: "ok", id: m.id, result, inTx: db.isTransaction, ms: performance.now() - start });
+    const done = capture === undefined ? { result: execute(m) } : executeKept(m);
+    if (done === undefined) return;
+    parentPort.postMessage({ kind: "ok", id: m.id, result: done.result, inTx: db.isTransaction, ms: performance.now() - start });
   } catch (e) {
     parentPort.postMessage({ kind: "error", id: m.id, error: errorOf(e), inTx: db.isTransaction, ms: performance.now() - start });
   }
@@ -115,6 +208,7 @@ type Reply =
       readonly inTx: boolean;
       readonly ms: number;
     }
+  | { readonly kind: "changed"; readonly id: number; readonly rows: ReadonlyArray<KeptRow> }
   | {
       readonly kind: "error";
       readonly id: number;
@@ -124,6 +218,9 @@ type Reply =
     };
 
 type Mode = "rows" | "raw" | "values";
+
+const isMessageRow = ({ table }: KeptRow) =>
+  table === "messages" || table === "closed_messages" || table === "message_progress";
 
 /** A statement the worker ran: for the perf probe (`perf/sqlite-probe.ts`) only. */
 export interface ObservedStatement {
@@ -173,11 +270,107 @@ export const isWriterClient = (sql: SqlClient.SqlClient): sql is WriterClient =>
   writerStopped in sql;
 
 /**
+ * Keeps every transaction somewhere else before it is committed here. A `save` that fails leaves
+ * nobody knowing whether it was kept: the transaction is not committed, the worker stops, and `lost`
+ * is told, as it is when the worker dies. This file is then not to be used again.
+ */
+export interface WriterKeep {
+  readonly save: (rows: ReadonlyArray<KeptRow>) => Promise<void>;
+  readonly lost: (reason: string) => void;
+  /** The messages this database was made without. */
+  readonly late?: LateMessages;
+}
+
+/** On a connection: puts threads' rows, read from the store, in the database if they still aren't. */
+export const fillThreads = Symbol("fill threads");
+
+/** Puts a page of the messages of `ids` in; after the last, they are there. */
+export type FillThreads = (
+  ids: ReadonlyArray<string>,
+  rows: ReadonlyArray<KeptRow>,
+  isLast: boolean,
+) => Effect.Effect<void, SqlError>;
+
+export interface FillingConnection extends SqlConnection {
+  readonly [fillThreads]: FillThreads;
+}
+
+export const isFilling = (connection: SqlConnection): connection is FillingConnection =>
+  fillThreads in connection;
+
+/** Loads those of `ids` still waiting, a page at a time. */
+export const loadGroup = (
+  late: LateMessages,
+  ids: ReadonlyArray<string>,
+  fill: FillThreads,
+): Effect.Effect<void, SqlError> =>
+  Effect.suspend(() => {
+    const wanted = late.among(ids);
+    if (wanted.length === 0) return Effect.void;
+    const pages = late.read(wanted)[Symbol.asyncIterator]();
+    const next = Effect.tryPromise({
+      try: () => pages.next(),
+      catch: (cause) =>
+        new SqlError({
+          reason: new ConnectionError({
+            cause,
+            message: "A thread's messages could not be loaded from the store",
+            operation: "load",
+          }),
+        }),
+    });
+    return Effect.gen(function* () {
+      for (;;) {
+        const page = yield* next;
+        if (page.done === true) return yield* fill(wanted, [], true);
+        yield* fill(wanted, page.value.rows, false);
+      }
+    });
+  });
+
+/**
+ * Loads threads a group at a time. A group is loaded once for everybody who asks at the same time,
+ * and holds up nobody who wants others. Opening one thread doesn't wait for a group it is part of,
+ * which may be stuck on another thread, but loads it alone: a page put in again adds nothing.
+ */
+export const sharedLoads = (late: LateMessages, fill: FillThreads) => {
+  const underWay = new Set<{ readonly ids: ReadonlySet<string>; readonly ended: Latch.Latch }>();
+  const load = (ids: ReadonlyArray<string>): Effect.Effect<void, SqlError> =>
+    Effect.suspend(() => {
+      const waiting = late.among(ids);
+      const others = [...underWay].filter(
+        (group) =>
+          (ids.length > 1 || group.ids.size === 1) && waiting.some((id) => group.ids.has(id)),
+      );
+      const group = late.batches(
+        waiting.filter((id) => !others.some((other) => other.ids.has(id))),
+      )[0];
+      if (group === undefined)
+        return others[0] === undefined
+          ? Effect.void
+          : Effect.andThen(others[0].ended.await, load(ids));
+      const own = { ids: new Set(group), ended: Latch.makeUnsafe(false) };
+      underWay.add(own);
+      return loadGroup(late, group, fill).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            underWay.delete(own);
+            return own.ended.open;
+          }),
+        ),
+        Effect.andThen(load(ids)),
+      );
+    });
+  return load;
+};
+
+/**
  * A SQL client over `filename` whose one connection lives on a worker thread, closed (and so
  * checkpointed) with its scope.
  */
 export const layer = (options: {
   readonly filename: string;
+  readonly keep?: WriterKeep | undefined;
 }): Layer.Layer<SqlClient.SqlClient, SqlError> =>
   Layer.effect(
     SqlClient.SqlClient,
@@ -188,10 +381,14 @@ export const layer = (options: {
           filename: options.filename,
           busyTimeoutMs: BUSY_TIMEOUT_MS,
           statementCache: STATEMENT_CACHE,
+          ...(options.keep === undefined
+            ? {}
+            : { workedOut: { tables: WORKED_OUT_TABLES, columns: WORKED_OUT_COLUMNS } }),
         },
       });
       spawned.unref();
       let stopped = false;
+      let stopping: Promise<void> | undefined;
       let inTransaction = false;
       let sequence = 0;
       const pending = new Map<number, (reply: Reply | undefined) => void>();
@@ -203,21 +400,47 @@ export const layer = (options: {
         for (const settle of pending.values()) settle(undefined);
         pending.clear();
       };
+      const committing = new Set<number>();
+      const wentWithAnUndoneLoad = ({ row, key }: KeptRow) =>
+        row === null && options.keep?.late?.isWaiting(String(key[0])) === true;
+      const keepThenCommit = (id: number, changed: ReadonlyArray<KeptRow>) => {
+        if (options.keep === undefined) return;
+        const rows = changed.filter((each) => !(isMessageRow(each) && wentWithAnUndoneLoad(each)));
+        const kept = rows.length === 0 ? Promise.resolve() : options.keep.save(rows);
+        kept.then(
+          () => {
+            committing.add(id);
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node worker_threads has no origin argument.
+            spawned.postMessage({ id, kept: true });
+          },
+          () => {
+            stopAll();
+            options.keep?.lost("a write could not be kept");
+            void spawned.terminate();
+          },
+        );
+      };
       spawned.on("message", (reply: Reply) => {
         if (reply.kind === "ready") return ready.resolve(undefined);
         if (reply.kind === "failed") return ready.resolve(reply.error);
+        if (reply.kind === "changed") return keepThenCommit(reply.id, reply.rows);
         inTransaction = reply.inTx;
+        if (committing.delete(reply.id) && reply.kind === "error")
+          options.keep?.lost("a kept write could not be committed here");
         const settle = pending.get(reply.id);
         pending.delete(reply.id);
         settle?.(reply);
       });
-      spawned.on("error", stopAll);
+      spawned.on("error", () => {
+        stopAll();
+        options.keep?.lost("the writer worker failed");
+      });
       spawned.on("exit", () => {
+        if (stopping === undefined) options.keep?.lost("the writer worker stopped");
         stopAll();
         exited.resolve();
       });
 
-      let stopping: Promise<void> | undefined;
       const stop = () =>
         (stopping ??= (async () => {
           if (!stopped) {
@@ -263,9 +486,23 @@ export const layer = (options: {
             spawned.postMessage({ ...message, id });
           }),
         );
+      const late = options.keep?.late;
+      const fill: FillThreads = (ids, rows, isLast) =>
+        Effect.suspend(() => {
+          const wanted = new Set(late?.among(ids));
+          if (wanted.size === 0) return Effect.void;
+          const own = rows.filter(({ key }) => wanted.has(String(key[0])));
+          return Effect.uninterruptible(
+            send({ fill: own }, "load messages", []).pipe(
+              Effect.map(() => {
+                if (isLast) late?.filled([...wanted], inTransaction);
+              }),
+            ),
+          );
+        });
       const run = (sql: string, params: ReadonlyArray<unknown>, mode: Mode, prepared: boolean) =>
-        Effect.withFiber((fiber) =>
-          send(
+        Effect.withFiber((fiber) => {
+          const statement = send(
             {
               sql,
               params,
@@ -275,19 +512,29 @@ export const layer = (options: {
             },
             sql,
             params,
-          ),
-        );
+          );
+          if (late === undefined || late.done) return statement;
+          const followed = Effect.onExit(statement, (exit) =>
+            Effect.sync(() => late.ran(sql, exit._tag === "Failure")),
+          );
+          const needed = late.neededBy(sql, params, isNamingThreads(fiber.context));
+          if (needed.length === 0) return followed;
+          return Effect.forEach(late.batches(needed), (ids) => loadGroup(late, ids, fill), {
+            discard: true,
+          }).pipe(Effect.andThen(followed));
+        });
 
       const crash = async () => {
         await spawned.terminate();
         await exited.promise;
       };
-      const connection: SqlConnection & {
+      const connection: FillingConnection & {
         readonly isTransaction: () => boolean;
         readonly [crashWriter]: () => Promise<void>;
       } = {
         isTransaction: () => inTransaction,
         [crashWriter]: crash,
+        [fillThreads]: fill,
         execute: (sql, params, transformRows) =>
           run(sql, params, "rows", true).pipe(
             Effect.map((rows) => {

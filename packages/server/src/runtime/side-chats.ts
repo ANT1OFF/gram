@@ -365,6 +365,7 @@ export const makeSideChats = ({ store, hub, hosts, admitted, turnOf }: SideChats
         const host = yield* hosts.get(thread.model.agent);
         const projects = yield* store.listProjects;
         const scope = yield* Scope.fork(root);
+        const held = thread.profile?.commands === "none";
         return yield* host
           .open({
             threadId: ThreadId.make(`side-${thread.id}-${randomUUID().slice(0, 8)}`),
@@ -374,11 +375,12 @@ export const makeSideChats = ({ store, hub, hosts, admitted, turnOf }: SideChats
             permissionMode: "default",
             audience: "plain",
             readOnly: true,
+            ...(held ? { commands: "none" as const } : {}),
             confineWrites: true,
             noBlockingAsk: true,
             browser: false,
             instructions: SIDE_CHAT_INSTRUCTIONS,
-            ...(thread.additionalDirectories === undefined
+            ...(thread.additionalDirectories === undefined || held
               ? {}
               : { additionalDirectories: thread.additionalDirectories }),
             ...(untrustedTreeOf(thread, projects) ? { untrustedTree: true } : {}),

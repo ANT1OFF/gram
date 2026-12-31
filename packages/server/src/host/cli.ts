@@ -27,6 +27,7 @@ import {
 } from "./machine-keys.ts";
 import { HOST_NAME, namesThisMachine } from "./paired-machines.ts";
 import { provisionedOrigin } from "./provisioned.ts";
+import { HOST_COMMANDS_ENV, hostCommandsFrom } from "./commands-none.ts";
 import type { HostService } from "./protocol.ts";
 import {
   installService,
@@ -65,7 +66,11 @@ GRAM_HOST_HOME sets the folder the host keeps its join and key in, and GRAM_HOST
 it clones repositories into for the workers placed on it (by default, repos in GRAM_HOST_HOME).
 GRAM_HOST_DIAL_TOKEN_FILE names a file whose token every dial of gram-host run carries, for
 whatever launched the host to tell its hosts apart by. GRAM_HOST_AGENTS (such as claude, or
-claude,codex) limits gram-host run to those agents: it starts no other agent's CLI.`;
+claude,codex) limits gram-host run to those agents: it starts no other agent's CLI.
+GRAM_HOST_COMMANDS=none makes gram-host run a host that runs no commands, for a machine whose
+threads don't belong together: whatever the main Gram asks, it opens no terminal and runs no job,
+dev server, check, hook or repository setup, and it takes only threads whose profile says they run
+no commands, and side chats, which only read. Any other value stops it from starting.`;
 
 /** A join link's origin and code, or why it isn't one. */
 export const parseJoinLink = (
@@ -349,6 +354,8 @@ export const runCli = <R>(
       case "run": {
         const found = joined(home);
         if (found === undefined) return fail("This machine hasn't joined a Gram: gram-host join.");
+        const commands = hostCommandsFrom(process.env[HOST_COMMANDS_ENV]);
+        if ("error" in commands) return fail(commands.error);
         const dialToken = hostDialToken();
         return Effect.forkScoped(recoverHere(home, host.release)).pipe(
           Effect.andThen(

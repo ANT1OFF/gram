@@ -502,7 +502,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
       ) {
         return undefined;
       }
-      const here = yield* rosterHere(charter.workerModels, charter);
+      const here = yield* rosterHere(charter.workerModels, charter, undefined, caller);
       const picked = yield* workerModel("spawn_worker", caller, charter, input.model, here).pipe(
         Effect.option,
       );

@@ -4,30 +4,21 @@
  * instead. Each acts on the server itself rather than on a person's work: the agent CLIs it
  * installs, its gateway keys and connectors, its own settings and palettes, the agent
  * sessions in its own accounts, its diagnostics and logs, programs it would start for a local
- * user, the companion the machine's own user has on a hosted server, and the private screen its
- * agents use on this machine. `settings.set` and `keybindings.set` are let through where they set
+ * user, and the companion the machine's own user has on a hosted server. `settings.set` and `keybindings.set` are let through where they set
  * the caller's own view alone (`setsOnlyOwnView`). A headless server's disk holds nobody's work either (`memberMay` in `actor-guard.ts`).
  */
 export const DEPLOYMENT_RPCS: ReadonlySet<string> = new Set([
   "agentRuntime.cancel",
   "agentRuntime.cancelUpdate",
-  "agentRuntime.copilotAccount",
-  "agentRuntime.copilotCancelSignIn",
-  "agentRuntime.copilotConsent",
-  "agentRuntime.copilotSignIn",
-  "agentRuntime.copilotSignOut",
   "agentRuntime.install",
   "agentRuntime.rollback",
   "agentRuntime.update",
   "agentRuntime.useSource",
-  "agentRuntime.watchCopilotAccount",
   "app.diagnostics",
   "app.diagnosticsReport",
   "app.keptHostStop",
   "app.openExternal",
   "app.openLogsFolder",
-  "computerView.stop",
-  "computerView.subscribe",
   "connectors.add",
   "connectors.authenticate",
   "connectors.reconnect",

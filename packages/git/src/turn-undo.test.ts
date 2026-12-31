@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
-import { afterEach, describe, expect, it } from "@effect/vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { checkpointRef, snapshotCheckpoint } from "./checkpoints.ts";
 import { ProcLive } from "./proc.ts";
@@ -16,14 +16,24 @@ describe.skipIf(!hasGit)("undoing one turn's file edits", () => {
     for (const dir of dirs.splice(0)) removeDir(dir);
   });
 
-  const setup = () => {
-    const dir = tempDir();
-    dirs.push(dir);
-    const repo = makeRepo(dir);
+  // Build the two commits once. Copy the whole repository per case so object
+  // files, refs, index and worktree are private even when a test changes them.
+  let template: string;
+  beforeAll(() => {
+    template = tempDir();
+    const repo = makeRepo(template);
     write(nodePath.join(repo, "keep.txt"), "keep\n");
     write(nodePath.join(repo, "gone.txt"), "will be deleted\n");
     run(repo, "add", "-A");
     run(repo, "commit", "-qm", "more");
+  });
+  afterAll(() => removeDir(template));
+
+  const setup = () => {
+    const dir = tempDir();
+    dirs.push(dir);
+    fs.cpSync(template, dir, { recursive: true });
+    const repo = nodePath.join(dir, "repo");
     const read = (rel: string) => {
       const path = nodePath.join(repo, rel);
       return fs.existsSync(path) ? fs.readFileSync(path, "utf8") : undefined;

@@ -3,13 +3,24 @@
 // the session's wait was still on or had given up and the machine's joining sent the queue
 // (`sendQueuedOnJoin`). A delay here is what a slow first turn after a cold wake would come from.
 import { describe, expect, it } from "@effect/vitest";
-import { HostId, HostUnavailable, type MachineState, type ThreadId } from "@gram/contracts";
+import {
+  HostId,
+  HostUnavailable,
+  type MachineState,
+  type ThreadId,
+  WorkspaceId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { sendQueuedOnJoin } from "../host/machine-events.ts";
 import { makeStopMarks } from "../host/stop-marks.ts";
-import { awaitedMachines, WorkerHosts } from "../host/worker-host.ts";
+import { awaitedMachines, type WorkerHost, WorkerHosts } from "../host/worker-host.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
+import { sharedOnHost } from "../shared/host-shared.ts";
+import { makeSharedFolders, SharedFolders } from "../shared/shared-folders.ts";
 import { FakeAgentControl } from "./fake-agent.ts";
 import { makeRuntimeTestLayer } from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
@@ -119,21 +130,23 @@ const statusOf = (threadId: ThreadId) =>
     return yield* runtimes.status(threadId);
   });
 
-const sendWhileAway = Effect.gen(function* () {
-  const runtimes = yield* ThreadRuntimes;
-  const thread = yield* runtimes.create({
-    projectRoot: "/srv/work/repo",
-    checkout: { kind: "main", path: "/srv/work/repo", hostId: MACHINE },
-    input: { text: "answer" },
-  } as never);
-  return thread.id;
-});
+const sendWhileAway = (extra: { readonly workspaceId?: WorkspaceId } = {}) =>
+  Effect.gen(function* () {
+    const runtimes = yield* ThreadRuntimes;
+    const thread = yield* runtimes.create({
+      projectRoot: "/srv/work/repo",
+      checkout: { kind: "main", path: "/srv/work/repo", hostId: MACHINE },
+      input: { text: "answer" },
+      ...extra,
+    } as never);
+    return thread.id;
+  });
 
 describe("a send to a thread on a stopped machine", () => {
   it.live("starts its turn as soon as the machine is back", () => {
     const machine = stoppedMachine();
     return Effect.gen(function* () {
-      const threadId = yield* sendWhileAway;
+      const threadId = yield* sendWhileAway();
       yield* Effect.sleep("300 millis");
       expect(machine.stops.wanted(MACHINE)).toBe(true);
       expect(yield* sentTo(threadId)).toEqual([]);
@@ -152,7 +165,7 @@ describe("a send to a thread on a stopped machine", () => {
     const machine = stoppedMachine();
     return Effect.gen(function* () {
       yield* sendQueuedOnJoin(yield* ThreadRuntimes, machine.hosts);
-      const threadId = yield* sendWhileAway;
+      const threadId = yield* sendWhileAway();
       yield* eventually(
         "the wait to give up",
         Effect.map(statusOf(threadId), (status) => status === "error"),
@@ -199,5 +212,42 @@ describe("a send to a thread on a stopped machine", () => {
         Effect.map(sentTo(thread.id), (sent) => sent.length === 1),
       );
     }).pipe(Effect.scoped, Effect.provide(onStoppedMachine(machine)));
+  });
+
+  it.live("gives its session the shared folder on the machine it had to wait for", () => {
+    const machine = stoppedMachine();
+    const dir = mkdtempSync(join(tmpdir(), "gram-stopped-shared-"));
+    const shared = sharedOnHost(join(dir, "host"));
+    const folders = Layer.effect(
+      SharedFolders,
+      makeSharedFolders(join(dir, "data"), {
+        get: (id) =>
+          Effect.suspend(() =>
+            machine.online()
+              ? Effect.succeed({ id, shared } as unknown as WorkerHost)
+              : Effect.fail(new HostUnavailable({ hostId: id, message: "away" })),
+          ),
+      }),
+    );
+    return Effect.gen(function* () {
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 })),
+      );
+      const workspaceId = WorkspaceId.make("ws-1");
+      const threadId = yield* sendWhileAway({ workspaceId });
+      yield* eventually(
+        "the machine to be asked for",
+        Effect.sync(() => machine.stops.wanted(MACHINE)),
+      );
+      machine.back();
+      yield* eventually(
+        "the turn",
+        Effect.map(sentTo(threadId), (sent) => sent.length === 1),
+      );
+      const { sessions } = yield* FakeAgentControl;
+      expect(sessions.map(({ options }) => options.additionalDirectories)).toEqual([
+        [join(dir, "host", workspaceId)],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(onStoppedMachine(machine).pipe(Layer.provide(folders))));
   });
 });

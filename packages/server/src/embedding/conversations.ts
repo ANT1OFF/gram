@@ -18,10 +18,12 @@ import * as Stream from "effect/Stream";
 import { createHash } from "node:crypto";
 import { ServerConfig } from "../config.ts";
 import { EventHub, isThreadRemoved } from "../events/event-hub.ts";
+import { KeptState } from "../persistence/kept-store.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { DAY_MS } from "../zone-time.ts";
 import { EventSink } from "./event-sink.ts";
+import { ObjectStore } from "./object-store.ts";
 import { keepReplyFiles, type ReplyFile } from "./reply-files.ts";
 
 /** What a reply hears where the server has no host to send it to. */
@@ -106,6 +108,8 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
       const sink = yield* EventSink;
       const hub = yield* EventHub;
       const config = yield* ServerConfig;
+      const objects = yield* ObjectStore;
+      const state = yield* KeptState;
       const lock = yield* Semaphore.make(1);
 
       const on = Effect.map(
@@ -247,7 +251,9 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
               .update(`${threadId}\0${id}\0${key}`)
               .digest("hex")
               .slice(0, 32);
-            const kept = yield* keepReplyFiles(config.dataDir, replyId, text, files);
+            const written = yield* keepReplyFiles(config.dataDir, replyId, text, files);
+            if (files.length > 0)
+              yield* Effect.forEach(written, (path) => objects.keep(path), { discard: true });
             yield* sink.record({
               type: "conversation.reply",
               threadId,
@@ -268,8 +274,9 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
                     }),
               },
             });
+            yield* state?.settled ?? Effect.void;
             yield* touch(threadId, { id }, yield* Clock.currentTimeMillis);
-            return { id: replyId, kept };
+            return { id: replyId, kept: written.slice(0, files.length) };
           }),
         );
 

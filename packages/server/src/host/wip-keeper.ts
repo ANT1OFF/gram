@@ -62,8 +62,11 @@ type Outcome =
       readonly kind: "kept";
       readonly hostId: HostId;
       readonly kept: ReadonlyArray<KeptWork>;
+      readonly remoteHasTakenASave: boolean;
     }
   | { readonly kind: "failed"; readonly hostId?: HostId; readonly reason: string };
+
+const NO_PUSH = /\bmay read\b.*\bnot push\b|Write access to repository not granted/s;
 
 const skipped = (reason: string): Outcome => ({ kind: "skipped", reason });
 
@@ -85,6 +88,19 @@ const logOutcome = (threadId: ThreadId, outcome: Outcome) => {
     pushed: pushed.length,
     caughtUp: caughtUp.length,
   };
+  if (
+    !outcome.remoteHasTakenASave &&
+    missed.length > 0 &&
+    missed.every(({ note }) => note !== undefined && NO_PUSH.test(note))
+  )
+    return Effect.logInfo("a thread's work in progress stays on its machine").pipe(
+      Effect.annotateLogs({
+        ...annotations,
+        outcome: "skipped",
+        reason: "the remote takes no push from this machine",
+        notes: missed.map((work) => work.note),
+      }),
+    );
   return missed.length > 0
     ? Effect.logWarning("a thread's work in progress wasn't kept").pipe(
         Effect.annotateLogs({
@@ -130,7 +146,12 @@ export const startWipKeeper = (deps: WipKeeperDeps): Effect.Effect<void, never, 
         const kept = yield* keepThreadWork(deps, id, thread);
         if (kept.length === 0) return skipped("no folder of it there was made from a clone");
         yield* noteKept(thread, id, kept);
-        return { kind: "kept", hostId: id, kept } satisfies Outcome;
+        return {
+          kind: "kept",
+          hostId: id,
+          kept,
+          remoteHasTakenASave: thread.savedWork !== undefined,
+        } satisfies Outcome;
       }).pipe(
         Effect.catchCause((cause) =>
           Effect.gen(function* () {
@@ -251,6 +272,10 @@ export const startWipKeeper = (deps: WipKeeperDeps): Effect.Effect<void, never, 
               watch.open = false;
               watch.asked = Math.min(watch.asked ?? Number.POSITIVE_INFINITY, now + after);
             }),
+      onFilesRestored: (thread) =>
+        machineOf(thread) === undefined
+          ? Effect.void
+          : touch(thread.id, (watch, now) => void (watch.asked = now)),
     });
   });
 

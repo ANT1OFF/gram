@@ -28,6 +28,11 @@ import { LIMIT_SAME_WINDOW_MS } from "@gram/contracts";
 const NOW = Date.parse("2026-10-15T09:00:00Z");
 
 describe("limitResetAt", () => {
+  it("uses the second occurrence of a repeated hour before rolling to tomorrow", () => {
+    expect(
+      limitResetAt("resets 1:05am (America/New_York)", Date.parse("2026-11-01T06:01:00Z")),
+    ).toBe(Date.parse("2026-11-01T06:05:00Z"));
+  });
   it("reads compact Antigravity durations", () => {
     expect(limitResetAt("Resets in 41m58s.", NOW)).toBe(NOW + 2518000);
     expect(limitResetAt("Weekly quota reached. Resets in 6d2h5m.", NOW)).toBe(

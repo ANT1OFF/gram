@@ -14,7 +14,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ActingPerson } from "../embedding/person.ts";
 import { waitReal } from "../orchestration/test-harness.ts";
-import { RuntimeTestLayer } from "../runtime/test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer } from "../runtime/test-harness.ts";
 import { TAKEN_TO_ASK_AFTER } from "./asks-in-chat.ts";
 import {
   ADA,

@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
 import { isForcePush, outwardActions, type OpenSessionOptions } from "@gram/agents";
 import type { ApprovalRequest, RequestId, ThreadId } from "@gram/contracts";
 import type { DecisionAction } from "@gram/contracts/server";
+import { canonical } from "../runtime/canonical.ts";
+import { isElicitation } from "./ask-content.ts";
 import type { DecisionQuestion } from "./decision-hook.ts";
 
 /** One thing a request does that the hook is asked about. */
@@ -10,6 +13,23 @@ const SHELL_TOOL = /^(?:bash|shell|exec_command|local_shell|command)$/i;
 
 const APP_TOOLS_SERVER = "gram";
 
+const SAME_COMMAND_WITH_ANY = new Set([
+  "command",
+  "description",
+  "parsed",
+  "run_in_background",
+  "timeout",
+]);
+
+const settingsOf = (input: ApprovalRequest["input"]): { readonly settings?: string } => {
+  const settings = Object.entries(input).filter(
+    ([name, value]) => value !== undefined && value !== false && !SAME_COMMAND_WITH_ANY.has(name),
+  );
+  if (settings.length === 0) return {};
+  const exact = JSON.stringify(canonical(Object.fromEntries(settings)));
+  return { settings: createHash("sha256").update(exact).digest("hex") };
+};
+
 /**
  * What the hook is asked about `request`: each outward thing its command line does, or the
  * connector call it is. Empty for anything else, which stays an ordinary card. A push that
@@ -17,9 +37,12 @@ const APP_TOOLS_SERVER = "gram";
  * Only the command line is read (`isForcePush`): a push that a remote's `push` refspec or `mirror`,
  * set beforehand, makes a rewrite goes as an ordinary push. The remote's own check of the update is
  * what holds that; Gram's Push button always names its destination, so config can't force it.
+ * `settings` is a digest of how else the command runs (its folder, its environment, outside the
+ * sandbox), and `asks` one of what a connector's own prompt says, so an answer for one is none for
+ * another.
  */
 export const requestActions = (
-  request: Pick<ApprovalRequest, "toolName" | "input">,
+  request: Pick<ApprovalRequest, "toolName" | "input" | "description">,
 ): ReadonlyArray<RequestAction> => {
   if (request.toolName.startsWith("mcp__")) {
     const rest = request.toolName.slice("mcp__".length);
@@ -27,10 +50,14 @@ export const requestActions = (
     if (at <= 0) return [];
     const [server, tool] = [rest.slice(0, at), rest.slice(at + 2)];
     if (server === APP_TOOLS_SERVER && !tool.includes("__")) return [];
+    const asks =
+      isElicitation(request) && request.description !== undefined
+        ? { asks: createHash("sha256").update(request.description).digest("hex") }
+        : {};
     return [
       {
         action: "connector.call",
-        detail: { server, tool, input: request.input, toolName: request.toolName },
+        detail: { server, tool, input: request.input, toolName: request.toolName, ...asks },
       },
     ];
   }
@@ -38,9 +65,10 @@ export const requestActions = (
   if (!SHELL_TOOL.test(request.toolName) || typeof command !== "string") return [];
   const actions: ReadonlyArray<DecisionAction> = outwardActions(command) ?? ["outward"];
   const force = actions.includes("push") && isForcePush(command);
+  const run = { command, ...settingsOf(request.input) };
   return actions.map((action) => ({
     action,
-    detail: action === "push" && force ? { command, force: true } : { command },
+    detail: action === "push" && force ? { ...run, force: true } : run,
   }));
 };
 
@@ -53,6 +81,8 @@ export const hookedSessionOptions: Pick<OpenSessionOptions, "outwardGate" | "gat
 /** A card the hook sent to a person, kept so its approval is put to the hook again. */
 export interface AskedRequest {
   readonly threadId: ThreadId;
+  /** Its card's `helper`: a helper agent's request outlives the thread's turn. */
+  readonly helper?: true;
   /** The actions an approval is put to the hook about again, each with its first call's id. */
   readonly actions: ReadonlyArray<RequestAction & { readonly decisionId: string }>;
 }
@@ -78,8 +108,11 @@ export interface HookedRequests {
   /** Requests put to the hook and not yet answered or made a card. */
   readonly deciding: Map<HookedKey, DecidingRequest>;
   readonly asked: Map<HookedKey, AskedRequest>;
-  /** A thread's requests were withdrawn (its turn stopped, its session went): forget them. */
-  readonly forget: (threadId: ThreadId) => void;
+  /**
+   * A thread's requests were withdrawn (its turn stopped, its session went): forget them.
+   * `keepHelpers` when only its own turn ended, which its helper agents' requests outlive.
+   */
+  readonly forget: (threadId: ThreadId, keepHelpers?: boolean) => void;
 }
 
 export const makeHookedRequests = (): HookedRequests => {
@@ -88,9 +121,11 @@ export const makeHookedRequests = (): HookedRequests => {
   return {
     deciding,
     asked,
-    forget: (threadId) => {
-      for (const [id, of] of deciding) if (of.threadId === threadId) deciding.delete(id);
-      for (const [id, request] of asked) if (request.threadId === threadId) asked.delete(id);
+    forget: (threadId, keepHelpers = false) => {
+      const goes = (of: { readonly threadId: ThreadId }, helper: true | undefined) =>
+        of.threadId === threadId && !(keepHelpers && helper === true);
+      for (const [id, of] of deciding) if (goes(of, of.request.helper)) deciding.delete(id);
+      for (const [id, request] of asked) if (goes(request, request.helper)) asked.delete(id);
     },
   };
 };

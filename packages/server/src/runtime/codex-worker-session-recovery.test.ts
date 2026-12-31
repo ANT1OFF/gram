@@ -245,115 +245,119 @@ const alive = (f: ReturnType<typeof fixture>) =>
   );
 
 describe.skipIf(process.platform === "win32")("ordinary worker saved-session recovery", () => {
-  it.live("resumes once after eviction with an active sibling and metadata operation", () =>
-    withFixture((f) =>
-      Effect.gen(function* () {
-        const r = yield* ThreadRuntimes,
-          store = yield* ThreadStore,
-          servers = yield* CodexServers,
-          host = yield* CodexHost;
-        yield* r.setSessionPolicy({
-          forThread: () => Effect.succeed({ audience: "worker", outwardGate: undefined }),
-        });
-        const target = yield* create("finish target", f.root);
-        yield* status(target.id, "idle");
-        const sibling = yield* create("hold active sibling", f.root);
-        yield* status(sibling.id, "running");
-        const saved = (yield* store.getThread(target.id)).agentSessionId!,
-          siblingSaved = (yield* store.getThread(sibling.id)).agentSessionId!;
-        const targetPid = pidFor(f, saved),
-          siblingPid = pidFor(f, siblingSaved);
-        const siblingServer = f.sessionServers.get(sibling.id)!,
-          metadataServer = yield* servers.acquire(undefined, "user");
-        // Only the metadata RPC: the resume reads its own config on another child meanwhile.
-        writeFileSync(join(f.root, "invented-hold-rpc"), "model/list");
-        const metadata = yield* host.listModels().pipe(Effect.forkScoped);
-        yield* waitFor(
-          "metadata RPC held",
-          Effect.sync(() => f.log().some((v) => v.msg.heldRpc === "model/list")),
-        );
-        const metadataPid = f.log().findLast((v) => v.msg.heldRpc === "model/list")!.pid;
-        yield* r.updateThread(target.id, (t) => ({ ...t, parked: true }));
-        yield* status(target.id, "cold");
-        yield* r.updateThread(target.id, (t) => ({ ...t, parked: false }));
-        yield* r.send(target.id, { text: "resume saved worker" });
-        yield* waitFor(
-          "worker resume settles",
-          r.status(target.id).pipe(Effect.map((s) => s === "idle" || s === "error")),
-        );
-        expect((yield* store.getThread(target.id)).lastError).toBeUndefined();
-        expect(yield* r.status(target.id)).toBe("idle");
-        expect((yield* store.getThread(target.id)).agentSessionId).toBe(saved);
-        const resumes = resumesFor(f, saved);
-        expect(resumes).toHaveLength(1);
-        expect(resumes[0]!.pid).not.toBe(targetPid);
-        expect(
-          f.log().findIndex((v) => v.pid === targetPid && v.msg.observedExit),
-        ).toBeGreaterThanOrEqual(0);
-        expect(f.log().findIndex((v) => v.pid === targetPid && v.msg.observedExit)).toBeLessThan(
-          f
-            .log()
-            .findIndex((v) => v.msg.method === "thread/resume" && v.msg.params?.threadId === saved),
-        );
-        expect(f.log().some((v) => v.pid === siblingPid && v.msg.exited)).toBe(false);
-        expect(f.log().some((v) => v.pid === metadataPid && v.msg.exited)).toBe(false);
-        expect(yield* r.status(sibling.id)).toBe("running");
-        yield* siblingServer.rpc.request("thread/read", { threadId: `stream:${siblingSaved}` });
-        yield* waitFor(
-          "sibling streams",
-          store
-            .listMessages(sibling.id)
-            .pipe(
-              Effect.map((ms) =>
-                ms.some((m) =>
-                  m.parts.some((p) => p.type === "text" && p.text.includes("still streaming")),
-                ),
-              ),
-            ),
-        );
-        yield* metadataServer.rpc.request("thread/read", { threadId: "release-rpc:" });
-        expect(yield* Fiber.join(metadata)).toEqual([]);
-        rmSync(join(f.root, "invented-hold-rpc"));
-        expect(yield* store.listTurns(target.id)).toHaveLength(2);
-        expect(new Set([siblingPid, metadataPid, resumes[0]!.pid]).size).toBe(3);
-        expect(alive(f).size).toBe(3);
-        // Repeated eviction replaces only the target child, never accumulating live children or starts.
-        for (let n = 0; n < 2; n++) {
-          const oldPid = pidFor(f, saved);
+  it.live.each(["worker", "plain"] as const)(
+    "%s: resumes once after eviction with an active sibling and metadata operation",
+    (audience) =>
+      withFixture((f) =>
+        Effect.gen(function* () {
+          const r = yield* ThreadRuntimes,
+            store = yield* ThreadStore,
+            servers = yield* CodexServers,
+            host = yield* CodexHost;
+          yield* r.setSessionPolicy({
+            forThread: () => Effect.succeed({ audience, outwardGate: undefined }),
+          });
+          const target = yield* create("finish target", f.root);
+          yield* status(target.id, "idle");
+          const sibling = yield* create("hold active sibling", f.root);
+          yield* status(sibling.id, "running");
+          const saved = (yield* store.getThread(target.id)).agentSessionId!,
+            siblingSaved = (yield* store.getThread(sibling.id)).agentSessionId!;
+          const targetPid = pidFor(f, saved),
+            siblingPid = pidFor(f, siblingSaved);
+          const siblingServer = f.sessionServers.get(sibling.id)!,
+            metadataServer = yield* servers.acquire(undefined, "user");
+          // Only the metadata RPC: the resume reads its own config on another child meanwhile.
+          writeFileSync(join(f.root, "invented-hold-rpc"), "model/list");
+          const metadata = yield* host.listModels().pipe(Effect.forkScoped);
+          yield* waitFor(
+            "metadata RPC held",
+            Effect.sync(() => f.log().some((v) => v.msg.heldRpc === "model/list")),
+          );
+          const metadataPid = f.log().findLast((v) => v.msg.heldRpc === "model/list")!.pid;
           yield* r.updateThread(target.id, (t) => ({ ...t, parked: true }));
           yield* status(target.id, "cold");
-          yield* metadataServer.rpc.request("thread/read", { threadId: "barrier:" });
-          expect(resumesFor(f, saved)).toHaveLength(n + 1); // manual park does not auto-wake
           yield* r.updateThread(target.id, (t) => ({ ...t, parked: false }));
-          yield* r.send(target.id, { text: "another saved worker follow-up" });
-          yield* status(target.id, "idle");
-          expect(resumesFor(f, saved)).toHaveLength(n + 2);
-          expect(f.log().findIndex((v) => v.pid === oldPid && v.msg.observedExit)).toBeLessThan(
+          yield* r.send(target.id, { text: "resume saved worker" });
+          yield* waitFor(
+            "worker resume settles",
+            r.status(target.id).pipe(Effect.map((s) => s === "idle" || s === "error")),
+          );
+          expect((yield* store.getThread(target.id)).lastError).toBeUndefined();
+          expect(yield* r.status(target.id)).toBe("idle");
+          expect((yield* store.getThread(target.id)).agentSessionId).toBe(saved);
+          const resumes = resumesFor(f, saved);
+          expect(resumes).toHaveLength(1);
+          expect(resumes[0]!.pid).not.toBe(targetPid);
+          expect(
+            f.log().findIndex((v) => v.pid === targetPid && v.msg.observedExit),
+          ).toBeGreaterThanOrEqual(0);
+          expect(f.log().findIndex((v) => v.pid === targetPid && v.msg.observedExit)).toBeLessThan(
             f
               .log()
               .findIndex(
-                (v) =>
-                  v.msg.method === "thread/resume" &&
-                  v.msg.params?.threadId === saved &&
-                  v.pid !== oldPid &&
-                  v.pid === pidFor(f, saved),
+                (v) => v.msg.method === "thread/resume" && v.msg.params?.threadId === saved,
               ),
           );
-          expect((yield* store.getThread(target.id)).agentSessionId).toBe(saved);
+          expect(f.log().some((v) => v.pid === siblingPid && v.msg.exited)).toBe(false);
+          expect(f.log().some((v) => v.pid === metadataPid && v.msg.exited)).toBe(false);
+          expect(yield* r.status(sibling.id)).toBe("running");
+          yield* siblingServer.rpc.request("thread/read", { threadId: `stream:${siblingSaved}` });
+          yield* waitFor(
+            "sibling streams",
+            store
+              .listMessages(sibling.id)
+              .pipe(
+                Effect.map((ms) =>
+                  ms.some((m) =>
+                    m.parts.some((p) => p.type === "text" && p.text.includes("still streaming")),
+                  ),
+                ),
+              ),
+          );
+          yield* metadataServer.rpc.request("thread/read", { threadId: "release-rpc:" });
+          expect(yield* Fiber.join(metadata)).toEqual([]);
+          rmSync(join(f.root, "invented-hold-rpc"));
+          expect(yield* store.listTurns(target.id)).toHaveLength(2);
+          expect(new Set([siblingPid, metadataPid, resumes[0]!.pid]).size).toBe(3);
           expect(alive(f).size).toBe(3);
-        }
-        // Cancel affects only the target turn; it neither starts a replacement nor wakes parked work.
-        const opens = f.log().filter((v) => v.msg.opened === saved).length;
-        yield* r.send(target.id, { text: "hold cancellable worker" });
-        yield* status(target.id, "running");
-        yield* r.interrupt(target.id);
-        yield* status(target.id, "idle");
-        expect(f.log().filter((v) => v.msg.opened === saved)).toHaveLength(opens);
-        expect(yield* r.status(sibling.id)).toBe("running");
-        expect(yield* store.listTurns(target.id)).toHaveLength(5);
-        expect(f.log().filter((v) => v.msg.method === "thread/start")).toHaveLength(2);
-      }),
-    ),
+          // Repeated eviction replaces only the target child, never accumulating live children or starts.
+          for (let n = 0; n < 2; n++) {
+            const oldPid = pidFor(f, saved);
+            yield* r.updateThread(target.id, (t) => ({ ...t, parked: true }));
+            yield* status(target.id, "cold");
+            yield* metadataServer.rpc.request("thread/read", { threadId: "barrier:" });
+            expect(resumesFor(f, saved)).toHaveLength(n + 1); // manual park does not auto-wake
+            yield* r.updateThread(target.id, (t) => ({ ...t, parked: false }));
+            yield* r.send(target.id, { text: "another saved worker follow-up" });
+            yield* status(target.id, "idle");
+            expect(resumesFor(f, saved)).toHaveLength(n + 2);
+            expect(f.log().findIndex((v) => v.pid === oldPid && v.msg.observedExit)).toBeLessThan(
+              f
+                .log()
+                .findIndex(
+                  (v) =>
+                    v.msg.method === "thread/resume" &&
+                    v.msg.params?.threadId === saved &&
+                    v.pid !== oldPid &&
+                    v.pid === pidFor(f, saved),
+                ),
+            );
+            expect((yield* store.getThread(target.id)).agentSessionId).toBe(saved);
+            expect(alive(f).size).toBe(3);
+          }
+          // Cancel affects only the target turn; it neither starts a replacement nor wakes parked work.
+          const opens = f.log().filter((v) => v.msg.opened === saved).length;
+          yield* r.send(target.id, { text: "hold cancellable worker" });
+          yield* status(target.id, "running");
+          yield* r.interrupt(target.id);
+          yield* status(target.id, "idle");
+          expect(f.log().filter((v) => v.msg.opened === saved)).toHaveLength(opens);
+          expect(yield* r.status(sibling.id)).toBe("running");
+          expect(yield* store.listTurns(target.id)).toHaveLength(5);
+          expect(f.log().filter((v) => v.msg.method === "thread/start")).toHaveLength(2);
+        }),
+      ),
   );
 });
 
@@ -488,7 +492,9 @@ describe.skipIf(process.platform === "win32")("worker partition ownership bounda
           yield* Fiber.join(accepted);
           expect(resumesFor(f, saved)).toHaveLength(1);
           expect(f.log().some((v) => v.pid === pid && v.msg.observedExit)).toBe(true);
-          expect(f.log().filter((v) => v.msg.method === "initialize")).toHaveLength(2);
+          // The shared owner, one for each refused or cancelled attempt, stopped with it, and the
+          // accepted one.
+          expect(f.log().filter((v) => v.msg.method === "initialize")).toHaveLength(5);
           expect(alive(f).size).toBe(1);
         }),
       ),

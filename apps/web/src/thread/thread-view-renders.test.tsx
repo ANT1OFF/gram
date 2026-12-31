@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /* oxlint-disable anti-slop/no-module-mocking -- wraps ToolCard to count each card's renders */
 import type { GramUIMessage, GramUIMessageChunk, MessageId, ThreadId } from "@gram/contracts";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMockApi, type MockApi } from "@/api/mock";
@@ -171,7 +171,8 @@ describe("ThreadView while a reply streams", () => {
     await renderInRouter(<ThreadView threadId={THREAD} focused={false} />, {
       api: Object.assign(Object.create(api) as MockApi, { threadFeed: feed.threadFeed }),
     });
-    expect(await screen.findByText("Find sleep-based tests")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /1 subagent/ }));
+    expect(await screen.findByText(/Searching for/)).toBeTruthy();
     feed.push(chunk({ type: "start", messageId: "a2" }), chunk({ type: "text-start", id: "t" }));
     await nextFrame();
     await waitFor(() => expect(document.querySelector('[data-message-id="a2"]')).not.toBeNull());

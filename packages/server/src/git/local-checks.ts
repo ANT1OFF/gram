@@ -9,6 +9,7 @@ import {
   type ThreadId,
 } from "@gram/contracts";
 import { type HostCheckResult, hostServes } from "@gram/contracts/host";
+import { unservedReason } from "../host/commands-none.ts";
 import {
   canonicalizeOrOwned,
   git,
@@ -78,8 +79,8 @@ import {
   repositorySetupRefused,
   runRepositoryCheckSetup,
 } from "./repository-check-setup.ts";
+import { ServerRecords } from "../persistence/server-records.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
-import { SqlClient, type SqlError } from "../platform/unstable.ts";
 import { dropOldest } from "../bounded.ts";
 import { DAY_MS } from "../zone-time.ts";
 import { evidenceBytes, removeEvidence } from "./check-evidence.ts";
@@ -563,9 +564,6 @@ const keyOf = (
     ? `${head}:${base}:${tree ?? "conflict"}:${runIdOf(run)}`
     : `machine:${run.machine}:${head}:${base}:${runIdOf(run)}`;
 
-const run = <A>(effect: Effect.Effect<A, SqlError>) =>
-  effect.pipe(Effect.catch((error) => Effect.die(error)));
-
 const fixedIdentity = {
   GIT_AUTHOR_NAME: "Gram",
   GIT_AUTHOR_EMAIL: "gram@localhost",
@@ -820,7 +818,7 @@ export const LocalChecksLive = Layer.effect(
   LocalChecks,
   Effect.gen(function* () {
     const store = yield* ThreadStore;
-    const sql = yield* SqlClient.SqlClient;
+    const { checks: stored } = yield* ServerRecords;
     const proc = yield* Proc;
     const runner = yield* LocalCheckRunner;
     const { dataDir } = yield* ServerConfig;
@@ -898,9 +896,7 @@ export const LocalChecksLive = Layer.effect(
     const trees = new Map<string, string | null>();
 
     const rekeyed = new Set<string>();
-    for (const row of yield* run(
-      sql<{ key: string; data: string }>`SELECT key, data FROM local_checks`,
-    )) {
+    for (const row of yield* stored.all) {
       const record = decode(row.data);
       if (record._tag === "None") continue;
       if (record.value.status === "running") {
@@ -911,7 +907,7 @@ export const LocalChecksLive = Layer.effect(
       const key = keyOf(head, base, tree === "" ? null : tree, record.value);
       if (key !== row.key) {
         rekeyed.add(key);
-        yield* run(sql`DELETE FROM local_checks WHERE key = ${row.key}`);
+        yield* stored.remove(row.key);
       }
       const other = records.get(key);
       if (other === undefined || (other.finishedAt ?? 0) <= (record.value.finishedAt ?? 0))
@@ -919,10 +915,7 @@ export const LocalChecksLive = Layer.effect(
     }
     for (const key of rekeyed) {
       const check = records.get(key)!;
-      yield* run(
-        sql`INSERT INTO local_checks (key, data) VALUES (${key}, ${encode(check)})
-          ON CONFLICT(key) DO UPDATE SET data = excluded.data`,
-      );
+      yield* stored.put(key, encode(check));
     }
 
     const ran = ranOn(proc);
@@ -1112,10 +1105,7 @@ export const LocalChecksLive = Layer.effect(
     const save = (key: string, check: LocalCheck) =>
       Effect.gen(function* () {
         remember(key, check);
-        yield* run(
-          sql`INSERT INTO local_checks (key, data) VALUES (${key}, ${encode(check)})
-            ON CONFLICT(key) DO UPDATE SET data = excluded.data`,
-        );
+        yield* stored.put(key, encode(check));
       });
 
     const finish = (key: string, check: LocalCheck) =>
@@ -1421,7 +1411,7 @@ export const LocalChecksLive = Layer.effect(
         const online = yield* remoteHosts.connection(site.hostId).pipe(Effect.option);
         if (Option.isSome(online) && online.value.checks === undefined)
           return off(
-            `no local check on ${name}: its gram-host is older than this Gram and runs none (run the install command there again to update it)`,
+            `no local check on ${name}: ${unservedReason(online.value.hello, "its gram-host is older than this Gram and runs none (run the install command there again to update it)")}`,
           );
         const refused =
           config.refusal === undefined && config.preparation !== undefined
@@ -1830,7 +1820,7 @@ export const LocalChecksLive = Layer.effect(
         for (const [key, record] of records) {
           if (keptCheck(record, now)) continue;
           records.delete(key);
-          yield* run(sql`DELETE FROM local_checks WHERE key = ${key}`);
+          yield* stored.remove(key);
           forgotten++;
         }
         latestByPair.clear();

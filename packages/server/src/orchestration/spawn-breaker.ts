@@ -99,6 +99,8 @@ interface Dependencies {
   readonly rosterHere: (
     roster: ReadonlyArray<WorkerModel>,
     charter: OrchestratorCharter,
+    hostId: undefined,
+    holder: Thread,
   ) => Effect.Effect<Here>;
   readonly readOutbox: (id: WorkspaceId) => Effect.Effect<OutboxState>;
   readonly updateOutbox: <A>(
@@ -263,6 +265,8 @@ export const makeSpawnBreaker = (deps: Dependencies) =>
         const here = yield* deps.rosterHere(
           workspace.charter.workerModels ?? [caller.model],
           workspace.charter,
+          undefined,
+          caller,
         );
         const picked = yield* deps
           .workerModel("spawn_worker", caller, workspace.charter, input.model, here)

@@ -9,7 +9,15 @@ import {
   type TurnId,
   type TurnUndoData,
 } from "@gram/contracts";
-import { use, useCallback, useMemo, useRef, useState, type ComponentType } from "react";
+import {
+  use,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 
@@ -533,12 +541,15 @@ export function ThreadTrace({
   threadId,
   turn,
   working,
+  waiting,
   onReveal,
 }: {
   TraceView: ComponentType<Parameters<typeof TraceView>[0]>;
   threadId: ThreadId;
   turn: string | undefined;
   working: boolean;
+  /** What the thread asks the person now, answered over its steps. */
+  waiting?: ReactNode;
   onReveal: (messageId: string) => void;
 }) {
   const messages = useThreadFeed(threadId, (s) => s.messages);
@@ -551,6 +562,7 @@ export function ThreadTrace({
       subagentUsage={subagentUsage}
       turn={turn}
       working={working}
+      waiting={waiting}
       onTurn={(next) => useTraceViewStore.getState().show(threadId, next)}
       onClose={() => useTraceViewStore.getState().close(threadId)}
       onReveal={(messageId) => {

@@ -1,7 +1,8 @@
-import type { HostId, WorkspaceId } from "@gram/contracts";
+import type { HostId, Thread, WorkspaceId } from "@gram/contracts";
 import type { SharedListing } from "@gram/contracts/server";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import type { SharedToolDelete } from "./shared-log.ts";
+import type { SharedLog, SharedToolDelete, SharedVersion } from "./shared-log.ts";
 import type { SharedRefused, SharedStoreAccess, SharedStoreChanging } from "./store-actions.ts";
 import type { SharedPlan, SharedSide } from "./sync.ts";
 import type { SharedTree } from "./tree.ts";
@@ -61,6 +62,8 @@ export interface SharedStore {
     host: SharedSide,
     options: { readonly counting: boolean; readonly enough: () => boolean },
   ) => Effect.Effect<SharedRoundStore>;
+  /** Every folder watched, listed into its log once what waits to be logged is. */
+  readonly settle: Effect.Effect<void>;
   /** The workspace's latest version; `undefined` when the log can't be read in time. */
   readonly last: (workspaceId: WorkspaceId) => Effect.Effect<number | undefined>;
   /**
@@ -98,3 +101,32 @@ export const unkeptRound = (server: SharedSide, host: SharedSide): SharedRoundSt
   ended: Effect.void,
   counted: Effect.succeed(undefined),
 });
+
+/** What the shared store is made with. */
+export interface SharedStoreOptions {
+  readonly log: SharedLog;
+  /** The threads now, to name the one that wrote a change when it was alone on its machine. */
+  readonly threads: Effect.Effect<ReadonlyArray<Thread>>;
+  /** Told each outcome: `true` while `trouble` holds for the workspace, `false` once it doesn't. */
+  readonly trouble: (
+    workspaceId: WorkspaceId,
+    trouble: SharedStoreTrouble,
+    holds: boolean,
+    path: string,
+    version?: string,
+    outage?: boolean,
+  ) => Effect.Effect<void>;
+  readonly stopped?: (workspaceId: WorkspaceId, paths: readonly string[]) => Effect.Effect<void>;
+  readonly every: Duration.Input;
+  readonly maxBytes?: number;
+  /** How long an earlier version is kept once replaced; `SHARED_STORE_KEEP_FOR` unless given. */
+  readonly keepFor?: Duration.Input;
+  /** How long what an archive took out is kept; `SHARED_ARCHIVE_KEEP_FOR` unless given. */
+  readonly archiveKeepFor?: Duration.Input;
+  /** Run with each age sweep: the folder as the log has it, for the orchestrator's tidy line. */
+  readonly swept?: (
+    workspaceId: WorkspaceId,
+    latest: ReadonlyMap<string, SharedVersion>,
+    now: number,
+  ) => Effect.Effect<void>;
+}

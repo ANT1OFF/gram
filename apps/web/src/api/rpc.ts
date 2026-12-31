@@ -33,7 +33,6 @@ import { settingsRpc } from "./settings/rpc";
 import { speechRpc } from "./speech/rpc";
 import { terminalRpc } from "./terminal/rpc";
 import { browserViewRpc } from "./browser-view/rpc";
-import { computerViewRpc } from "./computer-view/rpc";
 import { hostedCompanionRpc } from "./hosted-companion/rpc";
 import { sideChatsRpc } from "./side-chats/rpc";
 import { threadsRpc } from "./threads/rpc";
@@ -142,7 +141,6 @@ export async function createRpcApi(url: string, session?: GramServer["session"])
     ...speechRpc(),
     ...terminalRpc(domain),
     ...browserViewRpc(domain),
-    ...computerViewRpc(domain),
     ...hostedCompanionRpc(domain),
     ...threadsRpc(domain),
     ...waitsRpc(domain),

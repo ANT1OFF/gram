@@ -13,23 +13,26 @@ The shape is `ThreadProfile` in
 the shape doesn't name is refused rather than dropped, so a supplier never believes something
 was applied that this version doesn't know. A profile that is refused leaves nothing behind.
 
-| Part         | What it is                                                     | What Gram does with it                                                                                                                                                            |
-| ------------ | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `version`    | `1`                                                            | Refuses any other.                                                                                                                                                                |
-| `name`       | The profile's name                                             | The thread's title until it gets one of its own.                                                                                                                                  |
-| `source`     | An id and a version, in the supplier's words                   | Kept on the thread as given, so the supplier can tell which of its records a thread came from.                                                                                    |
-| `agent`      | `claude` or `codex`                                            | The agent the thread runs on.                                                                                                                                                     |
-| `charter`    | Standing instructions                                          | Added to the agent's system prompt at every session open, so it outlives a resume and a compaction.                                                                               |
-| `files`      | Text files, each at a path relative to the thread's folder     | Written into the folder before the first session opens. `AGENTS.md` goes here.                                                                                                    |
-| `skills`     | A name, a description, a body and further files each           | Written where the thread's agent reads a folder's skills: `.claude/skills` for Claude Code, `.agents/skills` for Codex.                                                           |
-| `model`      | A model, an effort, a gateway profile's id, fallbacks, choices | The thread's model. The gateway profile must exist here; its address and key are this Gram's settings. Fallbacks are recorded only. `choices` limits the thread's models (below). |
-| `connectors` | One MCP server by name and address, or none                    | Every session of the thread is held to that one server beside Gram's own, or to none, whatever the agent is configured with.                                                      |
-| `autonomy`   | `supervised`, `publish` or `full`; `publish` when absent       | The thread's outward gate, as a workspace's autonomy sets a worker's.                                                                                                             |
-| `workplace`  | `none`, `scratch`, or one to eight repositories                | `none` and `scratch` get a new folder of the thread's own under the data folder. Repositories are cloned and the thread works in worktrees of them (below).                       |
-| `input`      | The first message                                              | Sent once the thread exists. Without it the session opens and waits.                                                                                                              |
-| `role`       | `worker`, or `orchestrator` with the workspace's name          | `worker` when absent. `orchestrator` starts the orchestrator of a workspace made for it ([An orchestrator](#an-orchestrator)).                                                    |
-| `replies`    | `sent`, or absent                                              | The agent sends what it tells the person with `message_user` ([below](#answers-that-are-sent)).                                                                                   |
-| `unattended` | `true`, or absent                                              | Nobody is there to answer its cards: one left open for 30 minutes is declined, and the agent is told to go on without it. A form only a person can fill in stays.                 |
+| Part           | What it is                                                     | What Gram does with it                                                                                                                                                                          |
+| -------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`      | `1`                                                            | Refuses any other.                                                                                                                                                                              |
+| `name`         | The profile's name                                             | The thread's title until it gets one of its own.                                                                                                                                                |
+| `source`       | An id and a version, in the supplier's words                   | Kept on the thread as given, so the supplier can tell which of its records a thread came from.                                                                                                  |
+| `agent`        | `claude` or `codex`                                            | The agent the thread runs on.                                                                                                                                                                   |
+| `charter`      | Standing instructions                                          | Added to the agent's system prompt at every session open, so it outlives a resume and a compaction.                                                                                             |
+| `files`        | Text files, each at a path relative to the thread's folder     | Written into the folder before the first session opens. `AGENTS.md` goes here.                                                                                                                  |
+| `skills`       | A name, a description, a body and further files each           | Written where the thread's agent reads a folder's skills: `.claude/skills` for Claude Code, `.agents/skills` for Codex.                                                                         |
+| `model`        | A model, an effort, a gateway profile's id, fallbacks, choices | The thread's model. The gateway profile must exist here; its address and key are this Gram's settings. A fallback may name another agent (below). `choices` limits the thread's models (below). |
+| `connectors`   | One MCP server by name and address, or none                    | Every session of the thread is held to that one server beside Gram's own, or to none, whatever the agent is configured with.                                                                    |
+| `autonomy`     | `supervised`, `publish` or `full`; `publish` when absent       | The thread's outward gate, as a workspace's autonomy sets a worker's.                                                                                                                           |
+| `workplace`    | `none`, `scratch`, or one to eight repositories                | `none` and `scratch` get a new folder of the thread's own under the data folder. Repositories are cloned and the thread works in worktrees of them (below).                                     |
+| `input`        | The first message                                              | Sent once the thread exists. Without it the session opens and waits.                                                                                                                            |
+| `role`         | `worker`, or `orchestrator` with the workspace's name          | `worker` when absent. `orchestrator` starts the orchestrator of a workspace made for it ([An orchestrator](#an-orchestrator)).                                                                  |
+| `workerModels` | A list of `{ agent, model, effort? }`, or absent               | For an orchestrator: what its workers may run on beside the profile's model.                                                                                                                    |
+| `replies`      | `sent`, or absent                                              | The agent sends what it tells the person with `message_user` ([below](#answers-that-are-sent)).                                                                                                 |
+| `unattended`   | `true`, or absent                                              | Nobody is there to answer its cards: one left open for 30 minutes is declined, and the agent is told to go on without it. A form only a person can fill in stays.                               |
+| `commands`     | `none`, or absent                                              | The thread's sessions run no commands ([No commands](#no-commands)).                                                                                                                            |
+| `sharedFolder` | `none`, or absent                                              | The thread has no part in its workspace's shared folder: its sessions aren't given it, and the `shared_*` tools say it has none. For a thread that reads what strangers wrote.                  |
 
 ## Answers that are sent
 
@@ -77,8 +80,10 @@ a message, and it answers small things itself and hands real work to workers.
 - **The workspace.** Made by the first start, under the thread's own id, and marked `fromProfile`
   (`Workspace` in `@gram/contracts`). It is named as the profile says, with a number after the
   name where another workspace has it. Its charter is a new workspace's at the profile's
-  `autonomy`, with the profile's model as the orchestrator's and as the one model its workers run
-  on. Its one project is a folder of no repository under `profile-homes` in the data folder, which
+  `autonomy`, with the profile's model as the orchestrator's and as its workers' default. The
+  profile's `workerModels` (`{ agent, model, effort? }` each) are the others its workers may run
+  on, of any agent, so one orchestrator can hand work to Claude Code, Codex and Grok Build side by
+  side; absent, its workers run on its own model alone. Its one project is a folder of no repository under `profile-homes` in the data folder, which
   also keeps the profile for its workers.
 - **The orchestrator.** In a folder of its own, made where a profile thread's folder is made (on
   `hostId`, or a headless server's default machine), laid with the profile's files and skills. It
@@ -88,7 +93,7 @@ a message, and it answers small things itself and hands real work to workers.
   slot. Gram refuses to open it on another model than the profile's.
 - **Its workers.** A worker it spawns in the workspace's folder (`project` named as the workspace)
   gets a new folder of its own on the orchestrator's machine, laid with the profile's files and
-  skills, held to its MCP server and level, and without its charter, which is the orchestrator's:
+  its skills where the worker's own agent reads them, held to its MCP server and level, and without its charter, which is the orchestrator's:
   the brief is the worker's. It works on no branch, and can't be given repositories beside it. A
   worker spawned in a repository works in a worktree, as in any workspace, once the repository is
   in the workspace.
@@ -101,6 +106,40 @@ a message, and it answers small things itself and hands real work to workers.
   nothing. A start that fails takes back the workspace, its folder and the thread.
 - **What is refused.** A workplace of repositories (`profileProblems` says so), and a start with
   the machine named later: start it once the machine is online, with `hostId`.
+
+## No commands
+
+`commands: "none"` holds every session of the thread to running no commands, so its machine may be
+one other threads share, each under a Linux user of its own. The Linux user is the outer wall:
+what follows is what Gram adds inside it, and it doesn't replace it.
+
+- **Which profiles.** An agent that can be held to it, which is Claude Code or Grok Build; a
+  workplace of `none` or `scratch`; a worker. Any other profile is refused, and every other
+  agent's session refuses to open. It holds on a resume, a recovery, a fresh session, a model
+  change, a fork and a side chat, and the thread can't be switched to another agent.
+- **Claude Code** has Read, Write, Edit, Glob, Grep, Skill, TodoWrite and WebSearch (where its
+  gateway has it) beside the MCP tools, and no other. It may start helper agents (Agent), which
+  have the same tools, work in the same folder and are held to the same checks. Every call is checked again before it runs:
+  a file tool reaches the thread's own folder and its temp folder only, after links are followed,
+  and writes in no `.git`. It loads no settings file, so nobody's hooks, plugins, permission rules,
+  `.mcp.json` or `CLAUDE.md` apply, the folder's own included; say in the charter what the agent
+  must know. The skills in the folder's `.claude/skills` are copied when a session opens, without
+  their hooks, tool grants and inline commands.
+- **Grok Build** has its file, search and connector tools, held to the same folders. A session
+  opens only once Grok has said which tools it has and they are no more than those, and stops if
+  that list grows. It starts no helper agents, since a helper there brings tools of its own. It doesn't open in a folder whose path has a glob character in it. Its skills
+  are the folder's `.grok/skills`. In Plan it makes no edits. It also reads what Grok kept of
+  sessions in this same folder, where Grok saves long connector answers, and no other's.
+- **What is typed.** An `@` mention of a file outside the folder stays words, and so does a slash
+  command that isn't one of the few that are safe. A file a person attaches is readable.
+- **Gram's own tools** are the ones that show the thread to its person, wait on them and reconnect
+  a connector ([held-tools.ts](../packages/server/src/app-tools/held-tools.ts)). No other is listed
+  or can be called. `send_file` sends a copy, from the thread's folder only.
+- **Its machine** needs a `gram-host` that keeps to this; an older one is refused. A host that runs
+  no commands for anyone is [`GRAM_HOST_COMMANDS=none`](MACHINES.md#a-machine-that-runs-no-commands).
+
+Approval gates and the profile's one MCP server hold as they do for any profile. What a connector
+does is the connector's: one that runs commands somewhere runs them there.
 
 ## Asking again
 
@@ -346,6 +385,12 @@ Content-Type: application/json
   nothing queued, the thread is asked, for up to three hours after the loss, to carry that turn on there, told to look before it repeats
   anything that reaches outside; `"continueTurn": false` leaves the turn to the thread's people.
   Without `lost`, a thread at work stays.
+- **What comes with it.** The folder is made again from the profile, so what the thread had written
+  is gone, unless the platform put the folder on the new machine first and says `"keepFolder": true`:
+  what is there then stays. With `"replaceProfile": true` the profile given takes the place of the
+  one the thread was started from, for a thread that ran no commands (`"commands": "none"`) and may
+  now: only the charter and `commands` may differ. `continueWith` is what the thread is told as its
+  turn is carried on, in place of Gram's words for a lost machine.
 - **The answer.** `{ "threadId": "...", "hostId": "...", "moved": true }`. `moved` is false for a
   thread on that machine already. Refusals are as for a start: `409` with `{ "error": "..." }`,
   `400` for a body that isn't the shape, `404` with the hosted features off.
@@ -422,7 +467,7 @@ out, by an allowlist that doesn't name it or a denylist that does, the session o
 ## What the thread keeps
 
 The thread keeps the charter, the autonomy level, the MCP server, the fallbacks, the models it
-may run and the supplier's `name` and `source` as `Thread.profile`. They are given to every session it opens,
+may run, whether it runs no commands and the supplier's `name` and `source` as `Thread.profile`. They are given to every session it opens,
 after a restart, a close and a reopen, and to a fork of it. The files are in the folder and
 nowhere else.
 
@@ -445,7 +490,12 @@ composer.
   and branches, so it needs credentials for them as well as the machine does.
 - What a headless control plane can't run yet, a profile can't ask for there: Codex, and a model
   on a gateway profile.
-- `fallbacks` are recorded and nothing switches a thread's model by them yet.
+- `fallbacks` are the thread's backups, in order, each on the profile's agent unless it names
+  another. When its provider can't be reached, or is out of usage for more than ten minutes, the
+  thread moves to the next by itself: a fresh session with the recent turns, under a divider, told
+  to go on. A usage limit is the whole login's, so only a fallback on another agent is a way out of
+  one. A safety refusal, a spend cap, a lost sign-in and a model the provider doesn't have never
+  move it: there a person presses Continue on. An orchestrator and a fork don't move by themselves.
 - `model.choices`, given even empty, limits the thread to its model, its fallbacks and these
   (`Thread.profile.models`), for a supplier whose deployment serves it no other. Its pickers (the
   prompt box, Continue in…, and for an orchestrator its workspace's Models) list only those, and a

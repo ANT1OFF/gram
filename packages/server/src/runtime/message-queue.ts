@@ -42,6 +42,7 @@ import {
   editedInput,
   withSender,
   inputForAgent,
+  runsCommand,
 } from "./user-input.ts";
 import type { AgentSession, CutOffBy, SteerUnconfirmed } from "@gram/agents";
 import { randomUUID } from "node:crypto";
@@ -59,6 +60,8 @@ import { type Outlive, putFirst, stopsForInput } from "./steer-landed.ts";
 import { makeSteerNow } from "./steer-now.ts";
 import { makeSteerHolds } from "./turn-holds.ts";
 import { restsOnModelUntil } from "./thread-error.ts";
+import * as Unsent from "./unsent-queue.ts";
+import { MACHINE_FORGOTTEN } from "../host/worker-host.ts";
 import { QueuedAs } from "./queued-as.ts";
 import { TurnAnswers } from "./turn-answers.ts";
 import { makeKeepLooking, makeSteerDeliveries, supersedeSteered } from "./steered-delivery.ts";
@@ -127,7 +130,15 @@ export interface MessageQueueDeps {
    * machine can join.
    */
   readonly restoreGate?: ((thread: Thread) => "wait" | "blocked" | undefined) | undefined;
+  /** Whether a machine is still known (`WorkerHostsShape.paired`): one removed for good is not. */
+  readonly paired: (id: HostId) => boolean;
+  readonly publishUpsert: (thread: Thread) => Effect.Effect<void>;
 }
+
+const switchHoldOf = ({ sessionSwitch: change }: Thread) =>
+  change !== undefined && (change.phase !== "checkpoint" || change.checkpointTurnId !== undefined)
+    ? change
+    : undefined;
 
 /** A thread's queued input and system deliveries, and `send`, which every input goes through. */
 export const makeMessageQueue = ({
@@ -161,6 +172,8 @@ export const makeMessageQueue = ({
   becomeIdle,
   outlive,
   restoreGate,
+  paired,
+  publishUpsert,
 }: MessageQueueDeps) => {
   const awaitsMachine = (rt: Runtime) =>
     store.getThread(rt.threadId).pipe(
@@ -265,8 +278,7 @@ export const makeMessageQueue = ({
           turn.id,
         );
       }
-      yield* markRunning(rt, turn);
-      yield* markSessionUsed(rt);
+      yield* markSessionUsed(rt, yield* markRunning(rt, turn));
       yield* Effect.logDebug("thread input dispatched").pipe(
         Effect.annotateLogs({
           threadId: rt.threadId,
@@ -278,10 +290,10 @@ export const makeMessageQueue = ({
       const seed = rt.lostSession;
       const hookNote = rt.worktreeHookNote;
       const stopped = rt.stopNote;
-      const forAgentInput = yield* inputForAgent(store, rt.threadId, input);
+      const forAgentInput = yield* inputForAgent(store, rt.threadId, input, rt.identity?.commands);
       const prelude = [seed, hookNote, stopped].filter((value) => value !== undefined).join("\n");
       const read =
-        prelude === "" || forAgentInput.text.trimStart().startsWith("/")
+        prelude === "" || runsCommand(forAgentInput.text, rt.identity?.commands)
           ? forAgentInput
           : { ...forAgentInput, text: `${prelude}\n${forAgentInput.text}` };
       const lost = yield* session.send(read, { messageId }).pipe(
@@ -374,16 +386,7 @@ export const makeMessageQueue = ({
   });
 
   const switchHold = (rt: Runtime) =>
-    store.getThread(rt.threadId).pipe(
-      Effect.map((thread) => {
-        const change = thread.sessionSwitch;
-        return change !== undefined &&
-          (change.phase !== "checkpoint" || change.checkpointTurnId !== undefined)
-          ? change
-          : undefined;
-      }),
-      Effect.orDie,
-    );
+    store.getThread(rt.threadId).pipe(Effect.map(switchHoldOf), Effect.orDie);
 
   const steerNow = makeSteerNow({
     store,
@@ -472,9 +475,9 @@ export const makeMessageQueue = ({
       return turnId;
     });
 
-  const refuseMissingFolder = (rt: Runtime) =>
+  const refuseMissingFolder = (rt: Runtime, known?: Thread) =>
     Effect.gen(function* () {
-      const thread = yield* store.getThread(rt.threadId);
+      const thread = known ?? (yield* store.getThread(rt.threadId));
       if (thread.transferredTo !== undefined) {
         return yield* new InvalidState({
           message: `This thread moved to ${thread.transferredTo.name}. Carry on there; this copy is read-only.`,
@@ -482,9 +485,15 @@ export const makeMessageQueue = ({
           status: rt.status,
         });
       }
+      if (!paired(sessionHostOf(thread)))
+        return yield* new InvalidState({
+          message: MACHINE_FORGOTTEN,
+          threadId: rt.threadId,
+          status: rt.status,
+        });
       const path = thread.checkout.path;
-      if (restoreGate?.(thread) !== undefined) return;
-      if (yield* checkouts.present(path)) return;
+      if (restoreGate?.(thread) !== undefined || (yield* checkouts.present(path)))
+        return yield* Unsent.clearUnsent({ publishUpsert, store }, thread);
       yield* forkStopInMissing(rt);
       return yield* new InvalidState({
         message: missingThreadFolder(path),
@@ -531,13 +540,13 @@ export const makeMessageQueue = ({
               status: rt.status,
             });
           }
-          if ((yield* store.getThread(threadId)).sentTo !== undefined)
+          const asked = yield* store.getThread(threadId);
+          if (asked.sentTo !== undefined)
             return yield* new InvalidState({ message: RUNS_ON_SERVER, threadId });
-          const awaiting = yield* awaitsMachine(rt);
-          if (!awaiting) yield* refuseMissingFolder(rt);
-          const noticeThread =
-            noticeKey === undefined ? undefined : yield* store.getThread(threadId);
-          if (noticeThread?.parked) {
+          const awaiting = asked.awaitingMachine !== undefined;
+          if (!awaiting) yield* refuseMissingFolder(rt, asked);
+          const current = yield* store.getThread(threadId);
+          if (noticeKey !== undefined && current.parked) {
             return yield* new InvalidState({ message: ARCHIVED_FIRST, threadId });
           }
           const enqueue = () =>
@@ -593,10 +602,10 @@ export const makeMessageQueue = ({
               return { queued: true };
             });
           if (awaiting) return yield* enqueue();
-          if ((yield* switchHold(rt)) !== undefined) return yield* enqueue();
+          if (switchHoldOf(current) !== undefined) return yield* enqueue();
           const typed =
             input.origin === undefined && input.notice === undefined && noticeKey === undefined;
-          if (typed) yield* endWaitForUser(rt);
+          if (typed) yield* endWaitForUser(rt, current);
           else if (yield* waitWithAccount(rt)) return yield* enqueue();
           else if (yield* queueHoldsFor(threadId)) return yield* enqueue();
           if (rt.activeWorktreeHook === true) return yield* enqueue();
@@ -658,7 +667,7 @@ export const makeMessageQueue = ({
               }
               if (stopHeld(rt)) return yield* enqueue();
               if (rt.session !== undefined && rt.turn === undefined) {
-                if (noticeThread && isWorktreeWake(noticeKey) && hasWorkerWorktree(noticeThread)) {
+                if (isWorktreeWake(noticeKey) && hasWorkerWorktree(current)) {
                   const result = yield* enqueue();
                   yield* becomeIdle(rt);
                   return result;
@@ -677,6 +686,7 @@ export const makeMessageQueue = ({
               break;
             case "starting":
               if (
+                rt.stopping !== "interrupt" &&
                 noticeKey === undefined &&
                 rt.turn === undefined &&
                 rt.queue.length === 0 &&
@@ -831,8 +841,7 @@ export interface QueueMethodsDeps {
    */
   readonly claimStop: (
     rt: Runtime,
-    turnId?: TurnId,
-    by?: CutOffBy,
+    options: { readonly turnId: TurnId; readonly by?: CutOffBy },
   ) => Effect.Effect<StopClaim | undefined>;
   readonly runStop: (rt: Runtime, target: StopClaim) => Effect.Effect<void>;
   /**
@@ -841,6 +850,7 @@ export interface QueueMethodsDeps {
    * restart would fail the thread again and count as its activity. Moving the thread sends it.
    */
   readonly paired?: (id: HostId) => boolean;
+  readonly publishUpsert: (thread: Thread) => Effect.Effect<void>;
 }
 
 const queueFirst = (
@@ -892,10 +902,12 @@ export const makeQueueMethods = ({
   claimStop,
   runStop,
   paired = () => true,
+  publishUpsert,
 }: QueueMethodsDeps): Pick<
   ThreadRuntimesShape,
   | "sendQueuedAtBoot"
   | "sendQueuedOn"
+  | "leaveUnsentOn"
   | "sendOrJoin"
   | "sendNotice"
   | "dropNotices"
@@ -910,12 +922,12 @@ export const makeQueueMethods = ({
 > => ({
   sendQueuedAtBoot: Effect.gen(function* () {
     let sent = 0;
-    const threads = yield* store.listThreads;
+    const { threads, queued } = yield* store.loadThreads;
     for (const account of new Set(threads.flatMap((thread) => thread.limitWait?.account ?? []))) {
       yield* scheduleAccount(account);
     }
     for (const thread of threads) {
-      if (thread.limitWait?.kind === "backoff") {
+      if (thread.limitWait?.kind === "backoff" || thread.limitWait?.backup !== undefined) {
         yield* getRuntime(thread.id).pipe(
           Effect.andThen(scheduleAccount(thread.limitWait.account, thread.id)),
           Effect.ignore,
@@ -926,12 +938,13 @@ export const makeQueueMethods = ({
     let resting = 0;
     const now = yield* Clock.currentTimeMillis;
     for (const thread of threads) {
-      const queued = yield* store.listQueue(thread.id);
-      if (thread.parked || queued.length === 0) continue;
+      if (thread.parked || !queued.has(thread.id)) continue;
       if (thread.awaitingMachine === undefined && !paired(sessionHostOf(thread))) {
         unplaced++;
+        yield* Unsent.leaveUnsent({ publishUpsert, store }, thread);
         continue;
       }
+      if (thread.lastError?.code === Unsent.MACHINE_REMOVED_CODE) continue;
       if (restsOnModelUntil(thread.lastError, now) !== undefined) {
         resting++;
         continue;
@@ -964,7 +977,7 @@ export const makeQueueMethods = ({
   }),
   sendQueuedOn: (hostId) =>
     Effect.gen(function* () {
-      const threads = yield* store.listThreads;
+      const { threads, queued } = yield* store.loadThreads;
       const now = yield* Clock.currentTimeMillis;
       for (const thread of threads) {
         if (thread.parked) continue;
@@ -977,13 +990,14 @@ export const makeQueueMethods = ({
         const live = runtimes.get(thread.id);
         const waiting =
           live === undefined
-            ? (yield* store.listQueue(thread.id)).length > 0
+            ? queued.has(thread.id)
             : live.queue.length > 0 || live.launch !== undefined;
         if (!waiting) continue;
         const { lastError } = thread;
         if (
           lastError !== undefined &&
-          restsOnModelUntil(lastError, now) !== undefined &&
+          (lastError.code === Unsent.MACHINE_REMOVED_CODE ||
+            restsOnModelUntil(lastError, now) !== undefined) &&
           !sentSince(live, lastError.at)
         )
           continue;
@@ -997,6 +1011,7 @@ export const makeQueueMethods = ({
         );
       }
     }),
+  leaveUnsentOn: (hostId) => Unsent.leaveUnsentOn({ paired, publishUpsert, store }, hostId),
   sendOrJoin: (threadId, input, join, joinsWith) =>
     sendInput(threadId, input, join, undefined, joinsWith).pipe(
       Effect.tap(() => userTyped(threadId, input)),
@@ -1047,13 +1062,15 @@ export const makeQueueMethods = ({
               return Effect.fail(waitingOnUser(threadId, rt.status));
             if (interrupting)
               return queueFirst({ switchHold, syncQueue }, rt, input, options?.messageId).pipe(
-                Effect.andThen(claimStop(rt, turn.id, { kind: "user" })),
+                Effect.andThen(claimStop(rt, { turnId: turn.id, by: { kind: "user" } })),
               );
-          } else if (interrupting && stopsForInput(rt, input) !== undefined)
+          }
+          const by = interrupting ? stopsForInput(rt, input) : undefined;
+          if (by !== undefined)
             return queueFirst({ switchHold, syncQueue }, rt, input, options?.messageId).pipe(
-              Effect.andThen(claimStop(rt, turn.id, stopsForInput(rt, input))),
+              Effect.andThen(claimStop(rt, { turnId: turn.id, by })),
             );
-          else if (interrupting && rt.capabilities?.steerInterrupt !== true)
+          if (interrupting && rt.capabilities?.steerInterrupt !== true)
             return Effect.fail(
               new InvalidState({
                 message: "this agent can't be interrupted for input; stop it and send instead",

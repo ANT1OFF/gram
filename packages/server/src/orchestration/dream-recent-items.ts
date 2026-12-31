@@ -1,4 +1,4 @@
-import type { DreamPlan, Thread, WorkspaceId, WorkspaceState } from "@gram/contracts";
+import type { DreamPlan, ProjectId, Thread, WorkspaceId, WorkspaceState } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { readableByOfWorkspace, readerMay } from "../embedding/readable-by.ts";
@@ -16,14 +16,42 @@ import { readOutbox } from "./outbox.ts";
 import { questionsOf } from "./worker-questions.ts";
 
 /**
- * A thread whose finish a memory update reads: a worker or conversation of the workspace marked
- * complete by its agent or the user, or by its merged pull request. A reply ending or going idle
- * is not a finish; memory update and orchestrator threads and helpers never count.
+ * The workspace's projects that are its alone: no other workspace holds them, and it has no owner.
+ * A conversation there that is in no workspace can only be about this one.
  */
-export const eligibleCompletion = (thread: Thread, state: WorkspaceState): boolean =>
+export const projectsAlone = (
+  { workspace, owner }: WorkspaceState,
+  all: ReadonlyArray<WorkspaceState>,
+): ReadonlySet<ProjectId> =>
+  new Set(
+    owner !== undefined
+      ? []
+      : workspace.projectIds.filter(
+          (id) =>
+            !all.some(
+              (other) =>
+                other.workspace.id !== workspace.id && other.workspace.projectIds.includes(id),
+            ),
+        ),
+  );
+
+/**
+ * A thread whose finish a memory update reads: one of the workspace's own, or a conversation in no
+ * workspace in a project that is its alone (`projectsAlone`), marked complete by its agent or the
+ * user, or by its merged pull request. Another workspace's threads never count, though it works in
+ * the same project. A reply ending or going idle is not a finish; memory update and orchestrator
+ * threads and helpers never count.
+ */
+export const eligibleCompletion = (
+  thread: Thread,
+  state: WorkspaceState,
+  alone: ReadonlySet<ProjectId>,
+): boolean =>
   thread.role === undefined &&
   state.workspace.projectIds.includes(thread.projectId) &&
-  (thread.spawnedBy === undefined || thread.workspaceId === state.workspace.id) &&
+  (thread.workspaceId === undefined
+    ? thread.spawnedBy === undefined && alone.has(thread.projectId)
+    : thread.workspaceId === state.workspace.id) &&
   thread.completedAt !== undefined &&
   (thread.completedReason === "agent" ||
     thread.completedReason === "user" ||
@@ -34,6 +62,7 @@ const cursorOfStore = (store: ThreadStoreShape, workspaceId: WorkspaceId) =>
 
 const finishedSince = (
   state: WorkspaceState,
+  all: ReadonlyArray<WorkspaceState>,
   cursor: DreamCursor,
   open: ReadonlyArray<Thread>,
   closed: ReadonlyArray<Thread>,
@@ -41,10 +70,11 @@ const finishedSince = (
   const reader = {
     subject: readableByOfWorkspace(state.workspace.id, state.workspace.orchestratorThreadId),
   };
+  const alone = projectsAlone(state, all);
   const live = new Set<string>(open.map((thread) => thread.id));
   return [...open, ...closed.filter((one) => !live.has(one.id))].filter(
     (thread) =>
-      eligibleCompletion(thread, state) &&
+      eligibleCompletion(thread, state, alone) &&
       thread.completedAt! > cursor.at &&
       readerMay(reader, thread.readableBy),
   );
@@ -89,6 +119,7 @@ export const countActivity = (store: ThreadStoreShape, state: WorkspaceState) =>
     ).length;
     const threads = finishedSince(
       state,
+      yield* store.listWorkspaces,
       cursor,
       yield* store.listThreads,
       (yield* store.listClosed).map((entry) => entry.thread),
@@ -157,7 +188,13 @@ export const makePlanRecent = (store: ThreadStoreShape, memory: OrchestrationMem
         });
       }
       const live = new Set<string>(open.map((thread) => thread.id));
-      for (const thread of finishedSince(state, cursor, open, closed)) {
+      for (const thread of finishedSince(
+        state,
+        yield* store.listWorkspaces,
+        cursor,
+        open,
+        closed,
+      )) {
         const recap = live.has(thread.id)
           ? latestRecap(yield* store.lastMessages(thread.id, RECAP_LOOKBACK_MESSAGES))
           : latestRecap(

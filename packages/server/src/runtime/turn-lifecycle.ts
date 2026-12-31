@@ -34,7 +34,6 @@ import type {
   Thread,
   TurnEndReason,
   ThreadId,
-  UsageSummary,
 } from "@gram/contracts";
 import { LOCAL_HOST_ID, sessionHostOf } from "@gram/contracts";
 import { followSpendCap } from "./spend-cap-waits.ts";
@@ -49,6 +48,7 @@ import {
 import { missingThreadFolder } from "../fs/folders.ts";
 import { KEPT_WORK_GONE_REASON } from "../host/stop.ts";
 import { settleEstimate } from "./cost-ledger.ts";
+import { replyUsage } from "./reply-usage.ts";
 import { waitAgain } from "./steered-delivery.ts";
 import type {
   ObservedTurnEnd,
@@ -88,7 +88,8 @@ export interface TurnLifecycleDeps {
   readonly closeOpenMessages: FeedWriter["closeOpenMessages"];
   readonly stampTurnEnd: FeedWriter["stampTurnEnd"];
   readonly setRetrying: (rt: Runtime, retrying: boolean, detail?: string) => Effect.Effect<void>;
-  readonly clearPendingRequests: (rt: Runtime, reason: string) => Effect.Effect<void>;
+  readonly clearPendingRequests: (rt: Runtime, why: string, keep?: boolean) => Effect.Effect<void>;
+  readonly withdrawKeptCards: (threadId: ThreadId, how?: "withAnswers") => Effect.Effect<void>;
   /** Looks at the deliveries that wait, as the thread starts running (`makeKeepLooking`). */
   readonly keepLooking: (rt: Runtime) => Effect.Effect<void>;
   /**
@@ -127,6 +128,7 @@ export const makeTurnLifecycle = ({
   stampTurnEnd,
   setRetrying,
   clearPendingRequests,
+  withdrawKeptCards,
   keepLooking,
   awayMachine,
   restoreGate,
@@ -401,22 +403,22 @@ export const makeTurnLifecycle = ({
   const stopSession = (
     rt: Runtime,
     reason: NonNullable<Runtime["stopping"]>,
-    when?: () => boolean,
+    when: Effect.Effect<boolean> = Effect.succeed(true),
   ) =>
     Effect.gen(function* () {
       const stop = yield* locked(
         rt,
-        Effect.sync(() => {
-          if (when !== undefined && !when()) return false;
+        Effect.map(when, (may) => {
+          if (!may) return false;
           if (rt.session !== undefined || FiberMap.hasUnsafe(sessions, rt.threadId)) {
             rt.stopping = reason;
           }
           return true;
         }),
       );
-      if (!stop) return false;
-      yield* FiberMap.remove(sessions, rt.threadId);
-      return true;
+      if (stop) yield* FiberMap.remove(sessions, rt.threadId);
+      if (stop && reason === "rewind") yield* withdrawKeptCards(rt.threadId, "withAnswers");
+      return stop;
     });
 
   const startIdleTimer = (rt: Runtime) =>
@@ -552,17 +554,17 @@ export const makeTurnLifecycle = ({
           turnId: turn.id,
         });
       }
-      if (turn.reply !== undefined) {
+      if (turn.stoppedLaunch !== undefined || turn.reply !== undefined) {
         const end = { at: endedAt, reason: limited ? ("interrupted" as const) : reason };
         yield* guarded(
           rt.threadId,
           "turn end stamp",
-          stampTurnEnd(rt, turn.reply, end, replyUsage(turn.usage)),
+          stampTurnEnd(rt, turn, end, replyUsage(turn.usage)),
         );
       }
       yield* Deferred.succeed(turn.done, undefined);
-      yield* clearPendingRequests(rt, `turn-${reason}`);
-      if (rt.cwd !== undefined) {
+      yield* clearPendingRequests(rt, `turn-${reason}`, true);
+      if (rt.cwd !== undefined && turn.stoppedLaunch === undefined) {
         yield* runHook(
           rt,
           "onTurnEnd",
@@ -677,7 +679,10 @@ export const makeTurnLifecycle = ({
         sessionHostOf(opening) === LOCAL_HOST_ID,
         now,
       );
-      if (adopted === undefined) yield* store.startTurn(rt.threadId, turn.id, now);
+      if (adopted === undefined) {
+        yield* store.startTurn(rt.threadId, turn.id, now);
+        yield* withdrawKeptCards(rt.threadId);
+      }
       return { turn, now };
     });
 
@@ -691,11 +696,11 @@ export const makeTurnLifecycle = ({
       yield* notifyObservers(rt.threadId, "onTurnStart", (observer) =>
         observer.onTurnStart?.(thread, turn.id),
       );
+      return thread;
     });
 
-  const markSessionUsed = (rt: Runtime) =>
+  const markSessionUsed = (rt: Runtime, thread: Thread) =>
     Effect.gen(function* () {
-      const thread = yield* store.getThread(rt.threadId).pipe(Effect.orDie);
       if (thread.agentSessionUnused !== true) return;
       const updated = yield* store
         .updateThread(rt.threadId, (current) => {
@@ -732,14 +737,3 @@ export const makeTurnLifecycle = ({
 
 /** What `makeTurnLifecycle` gives the rest of `ThreadRuntimes`. */
 export type TurnLifecycle = ReturnType<typeof makeTurnLifecycle>;
-
-/**
- * What a turn's reply keeps of its usage: the tokens the turn used and the context it left, which
- * the reply's token line reads. Not the dollars, which are the whole thread's so far, nor when its
- * cache was last written, which only the idle compaction reads from the thread.
- */
-export const replyUsage = (usage: UsageSummary | undefined): UsageSummary | undefined => {
-  if (usage === undefined) return undefined;
-  const { costUsd: _cost, costEstimated: _estimated, lastRequestAt: _lastRequest, ...kept } = usage;
-  return kept;
-};

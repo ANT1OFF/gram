@@ -12,6 +12,7 @@ import {
   rename,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -20,11 +21,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ServerConfig } from "../config.ts";
 import { EventHub } from "../events/event-hub.ts";
-import { TEST_CONFIG } from "../runtime/test-harness.ts";
+import { TEST_CONFIG } from "../runtime/test-config.ts";
 import { Embedding } from "./embedding.ts";
 import {
   attachmentKey,
   changesKey,
+  DELETES_FILE,
   ObjectStore,
   ObjectStoreLive,
   outputKey,
@@ -40,6 +42,8 @@ interface Bucket {
   readonly calls: Array<string>;
   readonly auths: Set<string | undefined>;
   status: number | undefined;
+  /** The one method it refuses. */
+  refused?: string | undefined;
 }
 
 /** An object store kept in memory, speaking the calls the server makes. */
@@ -58,6 +62,7 @@ const bucket = Effect.acquireRelease(
             calls.push(`${req.method} ${req.url}`);
             auths.add(req.headers.authorization);
             if (state.status !== undefined) return void res.writeHead(state.status).end();
+            if (state.refused === req.method) return void res.writeHead(503).end();
             const prefix = url.searchParams.get("prefix");
             const key = decodeURIComponent(url.pathname.replace("/v1/objects/", ""));
             if (prefix !== null) {
@@ -443,5 +448,253 @@ describe("ObjectStore", () => {
       expect(attachmentKey(dir, T1, join(dir, "attachments", "thread-2", "b.txt"))).toBeUndefined();
       expect(attachmentKey(dir, T1, join(dir, "attachments", T1, "..", "x"))).toBeUndefined();
     }).pipe(Effect.scoped),
+  );
+
+  it.live("keeps docs archived and deleted, with their history, over a lost disk", () =>
+    Effect.gen(function* () {
+      const store = yield* bucket;
+      const dir = yield* dataDir;
+      const docs = join(dir, "docs", "ws-1");
+      yield* put(join(docs, "plan.doc"), "plan");
+      yield* put(join(docs, "gone.doc"), "gone");
+      yield* put(join(docs, ".tmp-1", "x.doc"), "half");
+      yield* put(join(docs, "history", "plan", "1.doc"), "first plan");
+      yield* withStore(dir, { url: store.url }, (objects) =>
+        Effect.gen(function* () {
+          yield* objects.sweep;
+          yield* put(join(docs, "archive", "plan.doc"), "plan, archived");
+          yield* Effect.promise(() => rm(join(docs, "plan.doc")));
+          yield* Effect.promise(() => rm(join(docs, "gone.doc")));
+        }),
+      );
+      const left = ["docs/ws-1/archive/plan.doc", "docs/ws-1/history/plan/1.doc"];
+      expect([...store.objects.keys()].toSorted()).toEqual(left);
+      const fresh = yield* dataDir;
+      yield* withStore(fresh, { url: store.url }, () => Effect.void);
+      expect(left.every((key) => existsSync(join(fresh, key)))).toBe(true);
+      expect(existsSync(join(fresh, "docs", "ws-1", "plan.doc"))).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("deletes nothing of a moved doc until its new copy is kept", () =>
+    Effect.gen(function* () {
+      const store = yield* bucket;
+      const dir = yield* dataDir;
+      const docs = join(dir, "docs", "ws-1");
+      yield* put(join(docs, "plan.doc"), "plan");
+      yield* put(join(docs, "gone.doc"), "gone");
+      yield* withStore(dir, { url: store.url }, (objects) =>
+        Effect.gen(function* () {
+          yield* objects.sweep;
+          yield* put(join(docs, "archive", "plan.doc"), "plan");
+          yield* Effect.promise(() => rm(join(docs, "plan.doc")));
+          yield* Effect.promise(() => rm(join(docs, "gone.doc")));
+          store.refused = "PUT";
+          yield* objects.sweep;
+          expect([...store.objects.keys()]).toEqual(["docs/ws-1/plan.doc"]);
+          store.refused = undefined;
+          yield* objects.sweep;
+          expect([...store.objects.keys()]).toEqual(["docs/ws-1/archive/plan.doc"]);
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("keeps a doc's last copy until it has replaced an older one it was moved over", () =>
+    Effect.gen(function* () {
+      const store = yield* bucket;
+      const dir = yield* dataDir;
+      const docs = join(dir, "docs", "ws-1");
+      yield* put(join(docs, "plan.doc"), "the new plan");
+      yield* put(join(docs, "archive", "plan.doc"), "old");
+      yield* withStore(dir, { url: store.url }, (objects) =>
+        Effect.gen(function* () {
+          yield* objects.sweep;
+          yield* put(join(docs, "archive", "plan.doc"), "the new plan");
+          yield* Effect.promise(() => rm(join(docs, "plan.doc")));
+          store.refused = "PUT";
+          yield* objects.sweep;
+          expect(store.objects.has("docs/ws-1/plan.doc")).toBe(true);
+          store.refused = undefined;
+          yield* objects.sweep;
+          expect([...store.objects.keys()]).toEqual(["docs/ws-1/archive/plan.doc"]);
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("keeps a doc put back where its deletion was still owed", () =>
+    Effect.gen(function* () {
+      const store = yield* bucket;
+      const dir = yield* dataDir;
+      const doc = join(dir, "docs", "ws-1", "plan.doc");
+      yield* put(doc, "plan");
+      yield* withStore(dir, { url: store.url }, (objects) =>
+        Effect.gen(function* () {
+          yield* objects.sweep;
+          yield* Effect.promise(() => rm(doc));
+          store.refused = "DELETE";
+          yield* objects.sweep;
+          expect(existsSync(join(dir, DELETES_FILE))).toBe(true);
+          yield* put(doc, "plan, put back");
+          yield* objects.sweep;
+          store.refused = undefined;
+          yield* objects.sweep;
+        }),
+      );
+      expect(String(store.objects.get("docs/ws-1/plan.doc"))).toBe("plan, put back");
+      expect(existsSync(join(dir, DELETES_FILE))).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("has a file kept before it says so", () =>
+    Effect.gen(function* () {
+      const store = yield* bucket;
+      const dir = yield* dataDir;
+      const file = join(dir, "attachments", T1, "a.txt");
+      yield* put(file, "a");
+      yield* put(join(dir, "elsewhere.txt"), "not a kept folder's");
+      yield* withStore(dir, { url: store.url }, (objects) =>
+        Effect.gen(function* () {
+          yield* objects.keep(file);
+          expect([...store.objects.keys()]).toEqual([`attachments/${T1}/a.txt`]);
+          yield* objects.keep(join(dir, "elsewhere.txt"));
+          yield* objects.keep(join(dir, "attachments", T1, "none.txt"));
+          store.status = 503;
+          yield* put(file, "changed");
+          yield* objects.keep(file);
+          store.status = undefined;
+        }),
+      );
+      expect(store.objects.size).toBe(1);
+      expect(String(store.objects.get(`attachments/${T1}/a.txt`))).toBe("changed");
+    }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "goes on bringing files back after a start whose store was down, over none made meanwhile",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* bucket;
+        const dir = yield* dataDir;
+        store.objects.set("docs/ws-1/a.doc", Buffer.from("a"));
+        store.objects.set("docs/ws-1/b.doc", Buffer.from("b"));
+        store.status = 503;
+        yield* withStore(dir, { url: store.url }, (objects) =>
+          Effect.gen(function* () {
+            yield* put(join(dir, "docs", "ws-1", "b.doc"), "b, written since");
+            store.status = undefined;
+            yield* eventually("a.doc", () => existsSync(join(dir, "docs", "ws-1", "a.doc")));
+            yield* objects.sweep;
+          }),
+        );
+        expect(String(store.objects.get("docs/ws-1/b.doc"))).toBe("b, written since");
+      }).pipe(Effect.scoped),
+    15_000,
+  );
+
+  it.live("remembers what is to be deleted when its disk is lost before the store answers", () =>
+    Effect.gen(function* () {
+      const store = yield* bucket;
+      const dir = yield* dataDir;
+      const key = `sessions/${T1}/s.jsonl`;
+      store.objects.set(key, Buffer.from("a session"));
+      yield* withStore(dir, { url: store.url }, (objects) =>
+        Effect.gen(function* () {
+          store.status = 503;
+          yield* objects.removeUnder(`sessions/${T1}/`);
+        }),
+      );
+      store.status = undefined;
+      const fresh = yield* dataDir;
+      yield* Effect.promise(() => rename(join(dir, DELETES_FILE), join(fresh, DELETES_FILE)));
+      yield* withStore(fresh, { url: store.url }, (objects) => objects.sweep);
+      expect(store.objects.has(key)).toBe(false);
+      expect(existsSync(join(fresh, DELETES_FILE))).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "keeps pages, last good scripts and finished checks' output, and lets go of what went",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* bucket;
+        const dir = yield* dataDir;
+        const old = new Date(Date.now() - 10 * 60_000);
+        const page = join(dir, "pages", "ws-1", "page-1");
+        yield* put(join(page, "page.json"), "{}");
+        yield* put(join(page, "v1", "a.js"), "1");
+        yield* put(join(page, "v1", "a.js.map"), "map");
+        yield* put(join(page, "v2", "a.js"), "2");
+        yield* put(join(dir, "pages", "ws-1", ".copy-abc", "a.js"), "half a copy");
+        yield* put(join(dir, "profile-homes", "home-1", "profile.json"), "{}");
+        yield* put(join(dir, "profile-homes", "home-1", "notes.md"), "not the profile");
+        yield* put(join(dir, "project-scripts", "p-1.last-good.json"), "[]");
+        yield* put(join(dir, "project-scripts", "p-1.error"), "broken");
+        const log = join(dir, "local-checks", "aaaa-bbbb-run.log");
+        yield* put(log, "passed");
+        yield* put(join(`${log}.evidence`, "shot.png"), "png");
+        yield* put(join(dir, "local-checks", "cccc-dddd-run.log"), "still running");
+        yield* put(join(dir, "local-checks", "work", "checkout.log"), "a checkout's own");
+        yield* Effect.promise(async () => {
+          for (const path of [log, join(`${log}.evidence`, "shot.png")])
+            await utimes(path, old, old);
+        });
+        const all = [
+          "local-checks/aaaa-bbbb-run.log",
+          "local-checks/aaaa-bbbb-run.log.evidence/shot.png",
+          "pages/ws-1/page-1/page.json",
+          "pages/ws-1/page-1/v1/a.js",
+          "pages/ws-1/page-1/v1/a.js.map",
+          "pages/ws-1/page-1/v2/a.js",
+          "profile-homes/home-1/profile.json",
+          "project-scripts/p-1.error",
+          "project-scripts/p-1.last-good.json",
+        ];
+        const kept = () => [...store.objects.keys()].toSorted();
+        yield* withStore(dir, { url: store.url }, (objects) =>
+          Effect.gen(function* () {
+            yield* objects.sweep;
+            expect(kept()).toEqual(all);
+          }),
+        );
+
+        const fresh = yield* dataDir;
+        yield* withStore(fresh, { url: store.url }, () =>
+          Effect.promise(async () => {
+            for (const key of all)
+              expect(await readFile(join(fresh, key))).toEqual(store.objects.get(key));
+          }),
+        );
+
+        yield* withStore(dir, { url: store.url }, (objects) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(async () => {
+              await rm(join(page, "v1"), { recursive: true });
+              await rm(join(dir, "project-scripts", "p-1.error"));
+              await rm(log);
+              await rm(`${log}.evidence`, { recursive: true });
+            });
+            yield* objects.sweep;
+            expect(kept()).toEqual([
+              "pages/ws-1/page-1/page.json",
+              "pages/ws-1/page-1/v2/a.js",
+              "profile-homes/home-1/profile.json",
+              "project-scripts/p-1.last-good.json",
+            ]);
+            // A whole folder that is missing is a lost disk, not a person's delete.
+            yield* Effect.promise(() => rm(join(dir, "pages"), { recursive: true }));
+            yield* objects.sweep;
+            expect(kept()).toHaveLength(4);
+            yield* put(join(dir, "pages", "ws-1", "page-2", "page.json"), "{}");
+            yield* objects.sweep;
+            expect(kept()).toEqual([
+              "pages/ws-1/page-2/page.json",
+              "profile-homes/home-1/profile.json",
+              "project-scripts/p-1.last-good.json",
+            ]);
+          }),
+        );
+      }).pipe(Effect.scoped),
   );
 });

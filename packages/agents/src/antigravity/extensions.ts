@@ -98,7 +98,7 @@ export const antigravityCurrentModel = (
 };
 
 /**
- * Antigravity's mode for a Gram mode. Plan and Accept edits are its own; Auto is its own auto mode,
+ * Antigravity's mode for a Gram mode. Plan and Allow edits are its own; Auto is its own auto mode,
  * whose classifier still asks about what it won't run. Bypass asks, and Gram answers every request
  * itself (`autoAnswer`), so leaving Bypass takes effect at once; `--dangerously-skip-permissions`
  * would hold for the process's life. Under an outward gate Auto asks too, so Gram sees each command.

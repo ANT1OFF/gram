@@ -105,9 +105,9 @@ export interface CheckoutServiceShape {
     options: ReleaseCheckoutOptions,
   ): Effect.Effect<void, GitError | WorktreeDirty>;
   /**
-   * Takes back a worktree `prepare` made for a thread that was then never created. It never forces,
-   * so a checkout `prepare` reused with work already in it stays, and it never fails: a worktree it
-   * couldn't remove is only logged.
+   * Takes back a worktree `prepare` made for a thread that was then never created. One `prepare`
+   * reused stays (it has no `worktreeSetup`), and so does one with uncommitted work, since it never
+   * forces. It never fails: a worktree it couldn't remove is only logged.
    */
   discard(checkout: Checkout): Effect.Effect<void>;
   /**
@@ -118,11 +118,13 @@ export interface CheckoutServiceShape {
   present(path: string): Effect.Effect<boolean>;
   /**
    * Recreates the thread's worktree (`effectiveCheckout`: a followed one too), deleted outside
-   * Gram, at its recorded path on its branch (`Worktrees.restore`); `fromPr` is the PR whose head recreates a branch gone everywhere.
+   * Gram, at its recorded path on its branch (`Worktrees.restore`); `fromPr` is the PR whose head recreates a branch gone everywhere,
+   * and `afresh` makes such a branch anew from the default one, without its work.
    */
   restore(
     thread: Thread,
     fromPr: number | undefined,
+    afresh?: boolean,
   ): Effect.Effect<RestoredWorktree, GitError | InvalidState | CheckoutInUse>;
 }
 

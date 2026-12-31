@@ -194,6 +194,68 @@ describe("a joined machine's thread's files", () => {
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
+  it.effect("search and list the names of another of its checkouts, and of no other folder", () =>
+    Effect.gen(function* () {
+      const { here, threadId } = yield* remoteThread;
+      const store = yield* ThreadStore;
+      const extra = "/work/web";
+      yield* store.updateThread(threadId, (thread) => ({
+        ...thread,
+        extraCheckouts: [{ kind: "worktree", path: extra, branch: "work", hostId: MACHINE }],
+      }));
+      const asked: Array<string> = [];
+      const local = (yield* WorkerHosts).local;
+      const box = machineHost([])(local);
+      const hosts = WorkerHosts.fromHosts(
+        local,
+        [
+          {
+            ...box,
+            reads: {
+              ...box.reads!,
+              scope: (path, roots) =>
+                Effect.sync(() => {
+                  asked.push(`scope ${path} in ${roots.join(" ")}`);
+                  return path === "." ? roots[0]! : path;
+                }),
+            },
+            files: {
+              ...box.files,
+              search: (root) =>
+                Effect.sync(() => {
+                  asked.push(`search ${root}`);
+                  return { matches: [] };
+                }),
+              names: (root) =>
+                Effect.sync(() => {
+                  asked.push(`names ${root}`);
+                  return { entries: [], truncated: false };
+                }),
+            },
+          },
+        ],
+        (id) => Effect.fail(new HostUnavailable({ hostId: id, message: "offline" })),
+      );
+      const handlers = yield* Effect.provideService(fsHandlers, WorkerHosts, hosts);
+      yield* handlers["fs.search"]({ threadId, root: extra, query: "x" });
+      yield* handlers["fs.files"]({ threadId, path: extra });
+      expect(asked).toEqual([
+        `scope . in ${extra}`,
+        `search ${extra}`,
+        `scope ${extra} in ${here} ${extra}`,
+        `names ${extra}`,
+      ]);
+      // A folder in a checkout may have a git configuration of its own, so none is searched alone.
+      for (const root of [join(here, "vendor"), "/work", "."]) {
+        const refused = yield* handlers["fs.search"]({ threadId, root, query: "x" }).pipe(
+          Effect.flip,
+        );
+        expect(refused.message).toContain("isn't one of this thread's folders");
+      }
+      expect(asked).toHaveLength(4);
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
   it.effect("ask the transcript about a path outside the folders, and let the host check it", () =>
     Effect.gen(function* () {
       const { threadId } = yield* remoteThread;

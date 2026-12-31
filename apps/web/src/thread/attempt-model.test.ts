@@ -212,6 +212,13 @@ describe("stopOf", () => {
     });
   });
 
+  it("shows a launch stopped before dispatch even after a reload", () => {
+    const input = user("u1", "Go", 1);
+    const stopped = { ...input, metadata: { ...input.metadata, ...interrupted(105) } };
+    expect(stopOf([stopped], undefined)).toEqual({ at: 105, byYou: false });
+    expect(stopOf([stopped, user("u2", "Again", 200)], undefined)).toBeUndefined();
+  });
+
   it("is the user's stop before any reply came", () => {
     expect(stopOf([user("u1", "Go", 1)], 100)).toEqual({ at: 100, byYou: true });
   });

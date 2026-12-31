@@ -36,6 +36,7 @@ import type {
 import {
   coversRelease,
   locked,
+  makeQueueItemId,
   makeThreadId,
   type Runtime,
   atRest,
@@ -55,6 +56,9 @@ import type { CheckoutServiceShape } from "./hooks.ts";
 import type { ThreadPlansShape } from "../plans/service.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { MessageQueue } from "./message-queue.ts";
+import { authored, typedInput } from "./user-input.ts";
+import { storedActor } from "../host/ownership.ts";
+import { openInNewFolders } from "../host/restored-folder.ts";
 import * as FiberSet from "effect/FiberSet";
 
 type Seen = { readonly readableBy: string; readonly readers: ReadonlyArray<string> };
@@ -73,7 +77,9 @@ export interface ThreadLifecycleDeps {
   readonly hub: EventHubShape;
   readonly checkouts: CheckoutServiceShape;
   readonly hosts: AgentHosts["Service"];
-  readonly remoteHosts?: Pick<RemoteHostsShape, "list"> | undefined;
+  readonly remoteHosts?:
+    | (Pick<RemoteHostsShape, "list"> & Partial<Pick<RemoteHostsShape, "stops">>)
+    | undefined;
   readonly plans: ThreadPlansShape;
   readonly mcpTokens: Option.Option<McpTokens["Service"]>;
   readonly proxyTokens: Option.Option<SharedProxyTokens["Service"]>;
@@ -101,6 +107,10 @@ export interface ThreadLifecycleDeps {
   readonly stopSession: TurnLifecycle["stopSession"];
   readonly failPendingDeliveries: TurnLifecycle["failPendingDeliveries"];
   readonly send: MessageQueue["send"];
+  readonly drainQueue: MessageQueue["drainQueue"];
+  readonly userTyped: MessageQueue["userTyped"];
+  /** Stops the save of the thread's files that still runs (`TurnsHere`). */
+  readonly dropSave: (threadId: ThreadId) => Effect.Effect<void>;
   readonly openSession: (
     rt: Runtime,
     thread: Thread,
@@ -134,6 +144,9 @@ export const makeThreadLifecycle = ({
   stopSession,
   failPendingDeliveries,
   send,
+  drainQueue,
+  userTyped,
+  dropSave,
   openSession,
 }: ThreadLifecycleDeps) => {
   const claimClose = (threadId: ThreadId, options: CloseThreadOptions) =>
@@ -200,6 +213,7 @@ export const makeThreadLifecycle = ({
         yield* FiberMap.remove(recoveries, threadId);
         yield* stopSession(rt, "close");
         yield* locked(rt, failPendingDeliveries(rt, "ended"));
+        yield* dropSave(threadId);
         yield* checkouts.release(thread, release);
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
@@ -261,7 +275,10 @@ export const makeThreadLifecycle = ({
       const thread: Thread = {
         id: input.id ?? makeThreadId(),
         projectId: project.id,
-        title: input.title ?? derivedTitle(input.input?.text),
+        title:
+          input.title ??
+          (input.input === undefined ? input.branched?.title : undefined) ??
+          derivedTitle(input.input?.text),
         userNamed: input.title !== undefined,
         model,
         mode: input.mode ?? settings.agents.defaultMode,
@@ -292,6 +309,9 @@ export const makeThreadLifecycle = ({
           : { extraCheckouts: [...input.extraCheckouts] }),
         ...(input.browser === true ? { browser: true } : {}),
         ...input.kept,
+        ...(input.branched === undefined
+          ? {}
+          : { forkedFrom: input.branched.forkedFrom, branchedAt: input.branched.branchedAt }),
       };
       const parentSeen = (id: ThreadId | undefined): Effect.Effect<Seen | undefined> =>
         id === undefined
@@ -344,13 +364,33 @@ export const makeThreadLifecycle = ({
             (yield* ActingPerson))
           : yield* parentPerson(input.spawnedBy.threadId));
       if (startedBy !== undefined) (thread as { startedBy?: string }).startedBy = startedBy;
-      const stored = yield* store.insertThread(thread);
+      const { branched } = input;
+      const stored =
+        branched === undefined
+          ? yield* store.insertThread(thread)
+          : yield* store.insertBranch(thread, {
+              from: branched.from,
+              messages: branched.messages,
+              queued:
+                input.input === undefined
+                  ? []
+                  : [
+                      {
+                        id: makeQueueItemId(),
+                        input: authored(typedInput(input.input)),
+                        actor: yield* storedActor,
+                      },
+                    ],
+            });
+      if (remoteHosts?.stops !== undefined) yield* openInNewFolders(remoteHosts.stops, stored);
       if (input.restoreClosedHistory === true) yield* store.restoreClosedHistory(thread.id);
       if (eventSink !== undefined && thread.spawnedBy === undefined) {
         const person = yield* ActingPerson;
         if (person !== undefined) yield* eventSink.noteCreator(thread.id, person);
       }
       yield* publishUpsert(stored);
+      if (input.branched !== undefined)
+        yield* hub.publishOwn({ type: "messages.replaced", threadId: thread.id });
       if (input.restoreClosedHistory === true) {
         yield* plans.publish(thread.id);
         yield* hub.publishOwn({ type: "messages.replaced", threadId: thread.id });
@@ -358,7 +398,11 @@ export const makeThreadLifecycle = ({
       if (input.modelHostId !== undefined) {
         (yield* getRuntime(thread.id).pipe(Effect.orDie)).modelHostId = input.modelHostId;
       }
-      if (input.input !== undefined) {
+      if (branched !== undefined && input.input !== undefined) {
+        const rt = yield* getRuntime(thread.id).pipe(Effect.orDie);
+        yield* locked(rt, drainQueue(rt));
+        yield* userTyped(thread.id, authored(typedInput(input.input)));
+      } else if (input.input !== undefined) {
         yield* send(thread.id, input.input).pipe(Effect.catchTag("ThreadNotFound", Effect.die));
       } else if (
         input.resumeSessionId === undefined &&

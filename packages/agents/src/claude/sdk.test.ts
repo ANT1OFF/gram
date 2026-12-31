@@ -1,6 +1,5 @@
 import { createSdkMcpServer, query, tool, type Options } from "@anthropic-ai/claude-agent-sdk";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -12,7 +11,7 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { AppTool, AppToolRegistryPort } from "../host.ts";
-import { buildAppToolServer } from "./apptools.ts";
+import { buildAppToolServer, buildRemoteAppToolServer } from "./apptools.ts";
 import { CLAUDE_AGENT_SDK_VERSION } from "./sdk.ts";
 
 const readJson = (path: string) =>
@@ -75,6 +74,33 @@ describe("the app tool server on the installed SDK", () => {
     const wrong = await client.callTool({ name: "merge", arguments: { number: "13" } });
     expect(wrong.isError).toBe(true);
     expect(seen).toHaveLength(2);
+    await client.close();
+  });
+
+  it("passes on a remote tool's result, less structured content its MCP v1 server would refuse", async () => {
+    const content = [{ type: "text" as const, text: "ok" }];
+    const structured: Record<string, unknown> = { object: { approved: true }, list: [1, 2] };
+    const server = buildRemoteAppToolServer(
+      {
+        tools: Object.keys(structured).map((name) => ({
+          name,
+          description: name,
+          inputSchema: { type: "object" },
+          alwaysLoad: false,
+        })),
+        call: (name) => Promise.resolve({ content, structuredContent: structured[name] }),
+      },
+      { tool, createSdkMcpServer },
+    )!;
+    const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
+    await server.config.instance.connect(serverSide);
+    const client = new Client({ name: "test", version: "1.0.0" });
+    await client.connect(clientSide);
+    expect(await client.callTool({ name: "object", arguments: {} })).toEqual({
+      content,
+      structuredContent: { approved: true },
+    });
+    expect(await client.callTool({ name: "list", arguments: {} })).toEqual({ content });
     await client.close();
   });
 });

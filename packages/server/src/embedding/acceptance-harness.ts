@@ -18,6 +18,7 @@ import { EventHub } from "../events/event-hub.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl, makeFakeAgentAdapter } from "../runtime/fake-agent.ts";
 import { CheckoutService, TurnHooks } from "../runtime/hooks.ts";
+import { KeptAnswersRecord } from "../runtime/kept-cards.ts";
 import { TEST_CONFIG } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
@@ -97,6 +98,7 @@ export const serverLayer = (
     ),
     Layer.provideMerge(makeFakeAgentAdapter({ reply: "echo", toolStepDelay })),
     Layer.provideMerge(TurnHooks.layerNoop),
+    Layer.provideMerge(dir === undefined ? Layer.empty : KeptAnswersRecord.layer(dir)),
     Layer.provideMerge(CheckoutService.layerNoGit),
     Layer.provideMerge(
       ServerConfig.layer({

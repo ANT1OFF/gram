@@ -464,7 +464,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "send_message",
         class: "crossThread",
         description:
-          'Use `message` for message text (`text` and `content` are aliases). Send it to another Gram thread by the exact full threadId from list_threads (an orchestrator\'s list_workers too); shortened IDs are refused. For your parent, use message_orchestrator without an ID. `mode`: "queue" (after the turn; only what wouldn\'t change this turn), "steer" (mid-turn after the tool calls under way; cancels nothing) or "interrupt" (stops the turn now, cutting off tool calls; urgent only). Default steer: leave `mode` out for what would. Your own workers need no approval. A current worker may also message its bound workspace orchestrator or a current sibling worker without approval; these keep the back-to-back, chain and rate limits. Paused workspaces refuse these. Other targets ask approval per call, even in Bypass. `clientRequestId` retries an own-worker or worker send without sending it twice. An orchestrator\'s `userMessages` (1–5) appends the user\'s latest messages word for word, and `userAnswers` (question ids) their answers to those worker questions.',
+          'Use `message` for message text (`text` and `content` are aliases). Send it to another Gram thread by the exact full threadId from list_threads (an orchestrator\'s list_workers too); shortened IDs are refused. For your parent, use message_orchestrator without an ID. `mode`: "queue" (after the turn; only what wouldn\'t change this turn), "steer" (mid-turn after the tool calls under way; cancels nothing) or "interrupt" (stops the turn now, cutting off tool calls; urgent only). Default steer: leave `mode` out for what would. Your own workers need no approval. A current worker may also message its bound workspace orchestrator or a current sibling worker without approval; these keep the back-to-back, chain and rate limits. Paused workspaces refuse these. Other targets ask approval per call, even in Allow all. `clientRequestId` retries an own-worker or worker send without sending it twice. An orchestrator\'s `userMessages` (1–5) appends the user\'s latest messages word for word, and `userAnswers` (question ids) their answers to those worker questions.',
       },
       input: inputAliases(
         Schema.Struct({
@@ -671,6 +671,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
           const stopper = yield* store.getThread(caller).pipe(Effect.option);
           yield* runtimes.interrupt(target.thread.id, {
             endLimitWait: true,
+            launch: true,
             ...(toldByWrapUp || Option.isNone(stopper) ? {} : { by: threadCutOff(stopper.value) }),
           });
           return { threadId: target.thread.id, stopped: true };
@@ -896,23 +897,26 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "restore_worktree",
         class: "crossThread",
         description:
-          "Recreate another thread's worktree deleted outside Gram (its git state reads missing; a worker's ledger row says `worktree missing`) at its recorded path and branch, from the local branch or else origin's, seeded with `.worktreeinclude` and permissions like a new worktree. What was uncommitted in it is gone for good. If the branch is gone everywhere it answers branchGone, naming the PR whose head `fromPr: true` recreates it from. The thread is cold afterwards; message it to carry on. On your own worker this needs no approval; elsewhere the user approves it.",
+          "Recreate another thread's worktree deleted outside Gram (its git state, or a worker's ledger row, says missing) at its path, from its local branch or else origin's. What was uncommitted in it is gone. With the branch gone everywhere it answers branchGone, naming the PR whose head `fromPr: true` recreates it from; `afresh: true` makes it anew from the default branch, without the earlier work: tell the thread so. It is cold afterwards; message it to carry on. The user approves `afresh`, and any but your own worker.",
       },
       input: Schema.Struct({
         threadId: Schema.NonEmptyString,
         fromPr: Schema.optionalKey(Schema.Boolean),
+        afresh: Schema.optionalKey(Schema.Boolean),
       }),
-      needsApproval,
-      describe: (_caller, { threadId, fromPr }) =>
+      needsApproval: (caller, { threadId, afresh }) =>
+        afresh === true ? Effect.succeed(true) : needsApproval(caller, { threadId }),
+      describe: (_caller, { threadId, fromPr, afresh }) =>
         titleOf(threadId).pipe(
           Effect.map(
-            (t) => `Restore the worktree of ${t}${fromPr === true ? " from its PR's head" : ""}`,
+            (t) =>
+              `Restore the worktree of ${t}${fromPr === true ? " from its PR's head" : afresh === true ? " from the default branch if its own is gone, without the earlier work" : ""}`,
           ),
         ),
-      handle: (caller, { threadId, fromPr }) =>
+      handle: (caller, { threadId, ...from }) =>
         Effect.gen(function* () {
           const target = yield* otherThread("restore_worktree", caller, threadId, "restore");
-          return yield* restoreThreadWorktree(target.thread.id, fromPr === true).pipe(
+          return yield* restoreThreadWorktree(target.thread.id, from).pipe(
             Effect.provideService(ThreadStore, store),
             Effect.provideService(CheckoutService, checkouts),
             publisher === undefined

@@ -121,6 +121,21 @@ export const onPrivatePlaced = (
   return () => void placedListeners.delete(listener);
 };
 
+const workspaceListeners = new Set<(workspaceId: string) => void>();
+
+/** Listens for who may see a workspace changing; the answer stops listening. */
+export const onWorkspacePrivacy = (listener: (workspaceId: string) => void): (() => void) => {
+  workspaceListeners.add(listener);
+  return () => void workspaceListeners.delete(listener);
+};
+
+const tellOfWorkspace = (workspaceId: string): void => {
+  for (const listener of workspaceListeners) listener(workspaceId);
+};
+
+const sameMembers = (a: ReadonlySet<string> | undefined, b: ReadonlySet<string>): boolean =>
+  a !== undefined && a.size === b.size && [...a].every((each) => b.has(each));
+
 /** The machine a checkout is on as the privacy notes key it: `undefined` for this one. */
 export const machineKey = (hostId: string | undefined): string | undefined =>
   hostId === undefined || hostId === "local" ? undefined : hostId;
@@ -134,8 +149,10 @@ export const notePrivacy = (
   if (thread.readableBy === undefined) return;
   if (!known.has(thread.id)) known.set(thread.id, thread.readableBy);
   if (!readersKnown.has(thread.id)) noteReaders(thread);
-  if (typeof thread.workspaceId === "string" && !workspaceReaders.has(thread.workspaceId))
+  if (typeof thread.workspaceId === "string" && !workspaceReaders.has(thread.workspaceId)) {
     workspaceReaders.set(thread.workspaceId, thread.readableBy);
+    tellOfWorkspace(thread.workspaceId);
+  }
   const paths = [thread.checkout, thread.currentCheckout, ...(thread.extraCheckouts ?? [])];
   for (const each of paths) {
     if (each === undefined || typeof each.path !== "string" || !isAbsolute(each.path)) continue;
@@ -168,7 +185,10 @@ export const noteReaders = (
       ? NO_READERS
       : new Set(thread.readers);
   readersKnown.set(thread.id, readers);
-  if (typeof thread.workspaceId === "string") workspaceReaderSets.set(thread.workspaceId, readers);
+  if (typeof thread.workspaceId !== "string") return;
+  const before = workspaceReaderSets.get(thread.workspaceId);
+  workspaceReaderSets.set(thread.workspaceId, readers);
+  if (!sameMembers(before, readers)) tellOfWorkspace(thread.workspaceId);
 };
 
 /**

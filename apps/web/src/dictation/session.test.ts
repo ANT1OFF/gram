@@ -344,6 +344,42 @@ describe("dictation", () => {
     expect(noDevice.session.closed()).toBe(true);
   });
 
+  it("says the microphone went away while it was starting, or when no last words come", async () => {
+    let lose: (() => void) | undefined;
+    const capture = { flush: async () => {}, stop: vi.fn() };
+    const late = fakePort();
+    const { promise, resolve } = Promise.withResolvers<{ ok: true; port: DictationPort }>();
+    const gone = {
+      phase: "error",
+      code: "microphone-unavailable",
+      message: "The microphone was disconnected.",
+    };
+    const startCapture: DictationDeps["startCapture"] = async (_onFrame, onLost) => {
+      lose = onLost;
+      return capture;
+    };
+    const starting = setup({ open: () => promise, startCapture });
+    const started = starting.dictation.start({ modelId: "m" });
+    await vi.waitFor(() => expect(lose).toBeDefined());
+    lose?.();
+    expect(starting.dictation.state()).toEqual(gone);
+    resolve({ ok: true, port: late.port });
+    await started;
+    expect(late.closed()).toBe(true);
+    expect(starting.dictation.state()).toEqual(gone);
+
+    const silent = setup({ startCapture, stopTimeoutMs: 1 });
+    await silent.dictation.start({ modelId: "m" });
+    silent.session.say({ type: "partial", text: "Half a" });
+    lose?.();
+    await vi.waitFor(() => expect(silent.dictation.state()).toEqual(gone));
+    expect(silent.commits).toEqual(["Half a"]);
+
+    await silent.dictation.start({ modelId: "m" });
+    silent.dictation.stop();
+    await vi.waitFor(() => expect(silent.dictation.state()).toEqual({ phase: "idle" }));
+  });
+
   it("drops a start that a cancel overtook, closing the port it opened late", async () => {
     const late = fakePort();
     const { promise, resolve } = Promise.withResolvers<{ ok: true; port: DictationPort }>();

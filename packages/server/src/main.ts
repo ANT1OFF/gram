@@ -14,7 +14,6 @@ import {
   antigravityMcpConfigFile,
 } from "@gram/agents/antigravity";
 import { GrokHost, GrokHostLive } from "@gram/agents/grok";
-import { CopilotHost, CopilotHostLive } from "@gram/agents/copilot";
 import { OpenCodeHost, OpenCodeHostLive } from "@gram/agents/opencode";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -23,8 +22,6 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import { homedir } from "node:os";
 import { ManagedRuntimes } from "./agent-runtime/service.ts";
-import { CopilotAccounts, copilotManagedRuntime } from "./agent-runtime/copilot-account.ts";
-import { makeRuntimeStore, runtimeRoot } from "./agent-runtime/store.ts";
 import { ServerConfig } from "./config.ts";
 import { McpCli, McpCliLive } from "./connectors/mcp-cli.ts";
 import {
@@ -69,6 +66,7 @@ import {
   SHUTDOWN_DEADLINE_MS,
   shutdownDiagnostics,
   SIGNAL_STOP_DEADLINE_MS,
+  STORED_STOP_DEADLINE_MS,
   stopForShutdown,
   noteSessionTitles,
   refusedEssentials,
@@ -139,7 +137,6 @@ const ClaudeAgents: Layer.Layer<AgentHosts, never, AgentNeeds> = Layer.effect(
       yield* OpenCodeHost,
       yield* GrokHost,
       yield* AntigravityHost,
-      yield* CopilotHost,
     ]);
   }),
 ).pipe(
@@ -157,14 +154,6 @@ const ClaudeAgents: Layer.Layer<AgentHosts, never, AgentNeeds> = Layer.effect(
       ownedHome: (userEnv) => prepareOwnedAntigravityHome(config.dataDir, homedir(), userEnv),
       geminiDir: antigravityGeminiDir(config.dataDir),
       mcpConfigFile: antigravityMcpConfigFile(homedir()),
-    }),
-  ),
-  Layer.provide(
-    CopilotHostLive({
-      dataDir: config.dataDir,
-      managedRuntime: copilotManagedRuntime(
-        makeRuntimeStore(runtimeRoot(config.dataDir), "copilot"),
-      ),
     }),
   ),
   Layer.provide(GatewayCredentials.layerProvider),
@@ -256,6 +245,10 @@ const sealEssentials = async (requestedAt: number) => {
 let signalled = false;
 
 if (parentPort === undefined) {
+  const deadline =
+    (process.env["GRAM_OBJECT_STORE_URL"] ?? "") === ""
+      ? SIGNAL_STOP_DEADLINE_MS
+      : STORED_STOP_DEADLINE_MS;
   const onSignal = () => {
     if (shutdownRequestedAt !== undefined) return;
     const requestedAt = Date.now();
@@ -274,7 +267,7 @@ if (parentPort === undefined) {
         "shutdown: teardown didn't end in time; exiting",
       );
       process.exit(1);
-    }, SIGNAL_STOP_DEADLINE_MS).unref();
+    }, deadline).unref();
   };
   process.on("SIGTERM", onSignal);
   process.on("SIGINT", onSignal);
@@ -375,7 +368,6 @@ program.pipe(
       Layer.provide(McpCatalogueLayer),
       Layer.provideMerge(GatewayCredentials.layer),
       Layer.provideMerge(ManagedRuntimes.layer),
-      Layer.provideMerge(config.headless || fakeAgent ? Layer.empty : CopilotAccounts.layer),
       Layer.provide(GitTurnHooksLive),
       Layer.provide(GitPlatformLive),
       Layer.provide(ServerConfig.layer(config)),

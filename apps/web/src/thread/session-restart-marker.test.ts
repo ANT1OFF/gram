@@ -12,3 +12,12 @@ it("says a new session isn't the earlier conversation, and what it was given of 
     "New session · the earlier conversation wasn't found · starts without it · 12:32",
   );
 });
+
+it("says where a branch or a rewind started a new session given the turns", () => {
+  expect(sessionRestartLabel({ at: AT, retold: "branch" }, AT + 60_000, UTC)).toBe(
+    "Branched here · a new session, given the turns above · 12:32",
+  );
+  expect(sessionRestartLabel({ at: AT, retold: "rewind" }, AT + 60_000, UTC)).toBe(
+    "Went back to here · a new session, given the turns above · 12:32",
+  );
+});

@@ -29,7 +29,7 @@ import { serverLogLayer } from "../logging/service.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { fenceConversation } from "./material.ts";
 import { makeHelperScheduler, type HelperJob, type HelperSchedulerDeps } from "./scheduler.ts";
-import { makeHelperStore } from "./store.ts";
+import { ServerRecords } from "../persistence/server-records.ts";
 import { waitPrompt } from "./wait.ts";
 
 const SENTINEL = "purple-elephant-sentinel-4417";
@@ -200,7 +200,7 @@ describe("helper privacy", () => {
             ...settings,
             helpers: { ...settings.helpers, source: "gateway" },
           }));
-          const helperStore = yield* makeHelperStore;
+          const helperStore = (yield* ServerRecords).helper;
 
           const deps = (generate: GenerateHelperText | undefined): HelperSchedulerDeps => ({
             store,

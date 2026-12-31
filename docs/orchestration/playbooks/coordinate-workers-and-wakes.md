@@ -34,6 +34,18 @@ wherever this page is shorter.
   repository's top folder (a plain folder can't join; `request_directory` reads one). The call asks
   the user to add it, at every autonomy level. If they decline, carry on without it.
 
+## Keep What's next ready
+
+- **Three to five pieces** the user could start now, best first, set as a whole with `suggest_next`.
+  Look at their goals in memory, what a merged feature left out, what they asked for and dropped, and
+  what workers noticed. A piece that is under way, waits on the user already or is only tidying
+  doesn't belong there.
+- **Each says what it gives them**, how big it is, which running work it would clash with, and what
+  only they can give first. Order those that touch the same files, or say one starts from the other.
+- **Starting one is the go-ahead.** Spawn its worker with the brief you had in mind, attach the user's
+  message, and set the list again without it.
+- **Set it again** when work finishes or their goals change, without a message about it.
+
 ## Write the spawn
 
 - **The brief stands alone:** the goal, the invariants, the constraints, what done looks like, the
@@ -150,8 +162,9 @@ Never sleep or poll inside a turn. Pick what wakes you, then end the turn:
   nothing it does now; `mode: "interrupt"` is for an urgent stop only. `stop_thread` stops its turn.
 - **`main` moved, or a convention changed**: `broadcast_message` once, not a send to each worker.
 - **Its worktree is missing**: `restore_worktree` recreates it from the branch. What was uncommitted is
-  gone. If the branch is gone everywhere, `fromPr: true` recreates it from its pull request's head. The
-  thread is cold afterwards: message it to carry on.
+  gone. If the branch is gone everywhere, `fromPr: true` recreates it from its pull request's head.
+  `afresh: true` starts it from the default branch without the earlier work, once the user approves.
+  The thread is cold afterwards: message it to carry on.
 - **Its setup changed** (settings, MCP servers, CLAUDE.md or AGENTS.md, skills): `restart_session`.
 - **The wrong model**: `set_thread_model` (no card on your own worker; another model of the same
   agent).

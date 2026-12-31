@@ -1,5 +1,5 @@
-import { describeClaudeEntry, SteerUnconfirmed } from "@gram/agents";
-import type { AgentCapabilities, AgentModel } from "@gram/contracts";
+import { describeClaudeEntry, type OpenSessionOptions, SteerUnconfirmed } from "@gram/agents";
+import { type AgentCapabilities, type AgentModel, AppToolError } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type { McpCliShape } from "../connectors/mcp-cli.ts";
 
@@ -29,6 +29,22 @@ export const rejectedSteer = (fails: true | "unconfirmed") =>
   fails === "unconfirmed"
     ? new SteerUnconfirmed({ message: "The agent may or may not have taken it." })
     : new Error("the agent rejected the steer");
+
+/** Runs a tool that a session on a machine of its own has from the server it serves. */
+export const runServedTool = (
+  served: OpenSessionOptions["remoteAppTools"],
+  name: string,
+  input: unknown,
+) =>
+  served?.tools.some((each) => each.name === name) === true
+    ? Effect.promise((signal) => served.call(name, input, signal)).pipe(
+        Effect.flatMap((result) =>
+          result.isError === true
+            ? Effect.fail(new AppToolError({ tool: name, message: JSON.stringify(result.content) }))
+            : Effect.succeed(result.content),
+        ),
+      )
+    : Effect.fail(new AppToolError({ tool: name, message: `unknown tool ${name}` }));
 
 /** Server name → scope, shared by `makeFakeMcpCli` and the fake sessions. */
 export type FakeMcpServers = Map<string, string>;

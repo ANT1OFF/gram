@@ -1,6 +1,14 @@
-import type { FsFile, ThreadId } from "@gram/contracts";
+import { effectiveCheckout, type FsFile, type ThreadId } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { AtSign, FileCode, FolderOpen, History, SquareArrowUpRightExit, X } from "lucide-react";
+import {
+  AtSign,
+  Check,
+  FileCode,
+  FolderOpen,
+  History,
+  SquareArrowUpRightExit,
+  X,
+} from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { shikiLanguage } from "@/lib/code-highlighting";
 
@@ -9,17 +17,19 @@ import { CodeBlockContent } from "@/components/ai-elements/code-block";
 import { Button } from "@/components/ui/button";
 import { useEmbedShell } from "@/embed/store";
 import { SelectionNote } from "@/composer/selection-note";
-import { mentionInMessage, pathDragProps } from "@/composer/path-drag";
+import { mentionInMessage, mentionOfPath, pathDragProps } from "@/composer/path-drag";
 import {
   revealLabel,
   useOpenInEditor,
   useOpensLocally,
   useRevealInFileManager,
 } from "@/editor/use-open-in-editor";
+import { useFlash } from "@/lib/timers";
 import { SegmentSlab, Shimmer } from "@/motion";
 import { PanelMessage } from "@/panels/panel-message";
 
-import { revealInFiles } from "./files-store";
+import { useFilesAlone, type FilesAlone } from "./alone";
+import { revealInFiles, showInTree } from "./files-store";
 import { filesProblem } from "./files-problem";
 import { formatSize } from "./format";
 import { ImagePreview } from "./image-preview";
@@ -113,7 +123,8 @@ export function FilePreview({
   const scroller = useRef<HTMLDivElement>(null);
   const openInEditor = useOpenInEditor();
   const revealInFileManager = useRevealInFileManager();
-  const local = useOpensLocally();
+  const alone = useFilesAlone();
+  const local = useOpensLocally() && alone === undefined;
   const query = useQuery({
     queryKey:
       writes === undefined ? ["fs.file", threadId, path] : ["fs.file", threadId, path, writes],
@@ -163,7 +174,9 @@ export function FilePreview({
         path={path}
         elsewhere={elsewhere}
         content={file.content}
-        onOpen={(target) => revealInFiles(threadId, root, target)}
+        onOpen={(target) =>
+          (alone === undefined ? revealInFiles : showInTree)(threadId, root, target)
+        }
       />
     );
   } else if (html && view === "preview" && !fallback) {
@@ -243,16 +256,20 @@ export function FilePreview({
         )}
         {actions}
         {file && <span className="shrink-0 text-muted-foreground">{formatSize(file.size)}</span>}
-        <Button
-          type="button"
-          size="icon-xs"
-          variant="ghost"
-          aria-label="Mention in message"
-          title="Mention in message"
-          onClick={() => mentionInMessage(threadId, path, "file")}
-        >
-          <AtSign />
-        </Button>
+        {alone === undefined ? (
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Mention in message"
+            title="Mention in message"
+            onClick={() => mentionInMessage(threadId, path, "file")}
+          >
+            <AtSign />
+          </Button>
+        ) : (
+          <MentionElsewhere alone={alone} path={path} />
+        )}
         {local && (
           <>
             <Button
@@ -292,11 +309,41 @@ export function FilePreview({
       <div ref={scroller} className="min-h-0 flex-1 overflow-auto text-meta">
         {body}
       </div>
-      <SelectionNote
-        threadId={threadId}
-        container={scroller}
-        source={{ kind: "file", label: relative }}
-      />
+      {alone === undefined && (
+        <SelectionNote
+          threadId={threadId}
+          container={scroller}
+          source={{ kind: "file", label: relative }}
+        />
+      )}
     </div>
+  );
+}
+
+const ADDED_MS = 2_000;
+
+function MentionElsewhere({ alone, path }: { alone: FilesAlone; path: string }) {
+  const [added, flash] = useFlash(ADDED_MS);
+  const { onMention, thread } = alone;
+  if (onMention === undefined) return null;
+  return (
+    <>
+      <Button
+        type="button"
+        size="icon-xs"
+        variant="ghost"
+        aria-label="Mention in message"
+        title="Mention in message"
+        onClick={() => {
+          onMention(mentionOfPath(path, "file", effectiveCheckout(thread).path));
+          flash(true);
+        }}
+      >
+        {added ? <Check /> : <AtSign />}
+      </Button>
+      <span role="status" className="shrink-0 text-muted-foreground empty:hidden">
+        {added && "Added"}
+      </span>
+    </>
   );
 }

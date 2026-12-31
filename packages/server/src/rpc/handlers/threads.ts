@@ -203,6 +203,7 @@ export const threadHandlers = Effect.gen(function* () {
         isLocalHost(source.checkout)
       ) {
         const checkpoint = plan.role === "user" ? plan.turnId : endCheckpointId(plan.turnId);
+        yield* runtimes.filesSettled(source.id);
         yield* checkpoints
           .restoreFiles(checkout.path, checkpointRef(source.id, checkpoint))
           .pipe(
@@ -457,8 +458,8 @@ export const threadHandlers = Effect.gen(function* () {
         if (unknown !== undefined) return yield* new NotFound({ entity: "label", id: unknown });
         yield* runtimes.updateThread(threadId, (t) => ({ ...t, labels }));
       }),
-    "thread.restoreWorktree": ({ threadId, fromPr }) =>
-      restoreThreadWorktree(threadId, fromPr === true).pipe(
+    "thread.restoreWorktree": ({ threadId, ...from }) =>
+      restoreThreadWorktree(threadId, from).pipe(
         Effect.provideService(ThreadStore, store),
         Effect.provideService(CheckoutService, checkouts),
         Option.isSome(publisher)
@@ -558,6 +559,7 @@ export const threadHandlers = Effect.gen(function* () {
         const target = yield* runtimes.rewindTarget(threadId, toMessageId);
         let restoreFiles: Effect.Effect<void, GitError> | undefined;
         if (files) {
+          yield* runtimes.filesSettled(threadId);
           if (target.turnId === undefined) {
             return yield* new InvalidState({
               message: "that message has no checkpoint",
@@ -575,7 +577,8 @@ export const threadHandlers = Effect.gen(function* () {
         yield* runtimes.rewind(threadId, target, restoreFiles);
       }),
 
-    "thread.undoTurn": ({ threadId, turnId }) => undoTurn(threadId, turnId),
+    "thread.undoTurn": ({ threadId, turnId }) =>
+      Effect.andThen(runtimes.filesSettled(threadId), undoTurn(threadId, turnId)),
 
     "thread.fork": ({ threadId, fromMessageId, checkout, title }) =>
       Effect.gen(function* () {

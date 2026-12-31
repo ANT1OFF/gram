@@ -29,6 +29,8 @@ export interface AntigravityHostLiveConfig {
    * a change the agent makes there shows its card outside Bypass.
    */
   readonly geminiDir: string;
+  /** The file the machine says in how the person's Google plan stands (`withPlanStart`). */
+  readonly startingFile?: string | undefined;
   /** Login shell for the PATH probe; defaults to `$SHELL`, then the platform's. */
   readonly shell?: string;
   /** An `agy` to use instead of the one on the login-shell PATH. */
@@ -62,6 +64,7 @@ export const AntigravityHostLive = (
         env: cli.env.pipe(Effect.flatMap(config.ownedHome)),
         usageEnv: cli.env,
         geminiDir: config.geminiDir,
+        startingFile: config.startingFile,
         start: startAcpAgent,
         newMessageId: () => MessageId.make(randomUUID()),
       });

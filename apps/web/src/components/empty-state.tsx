@@ -2,7 +2,7 @@ import type { ComponentType, ReactNode, Ref } from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { drawOn } from "@/motion";
+import { drawOn } from "@/motion/draw-on";
 
 /**
  * The one thing to do from an empty state: a verb, and what it does. Its words alone: a glyph

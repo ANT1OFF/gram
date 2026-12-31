@@ -14,8 +14,9 @@ import {
   ThreadError,
 } from "./agent-failure.ts";
 import { BabysitState, HumanReviewNotice, ReviewNotice } from "./babysit.ts";
+import { BranchedAt, ForkedFrom } from "./thread-origin.ts";
 import { CodexHome } from "./codex-home.ts";
-import { ThreadRelocated } from "./session-carry.ts";
+import { ThreadMoveFields } from "./session-carry.ts";
 import { DocId } from "./docs.ts";
 import { ConversationRef, OwnedConversation } from "./conversations.ts";
 import { ScreenContext } from "./companion-awareness.ts";
@@ -32,6 +33,7 @@ import {
   HANDOFF_NOTE_MAX_CHARS,
   SwitchNoteMode,
 } from "./orchestration.ts";
+import { NumberGoal } from "./number-goal.ts";
 import { LockWait, WorkerJob } from "./worker-job.ts";
 import { AllowElsewhereFields, RequestFields } from "./request-fields.ts";
 import { RunWatch } from "./run-watch.ts";
@@ -40,6 +42,8 @@ import { CompactionActivity, ThreadStatus } from "./thread-status.ts";
 import { ThreadWorktreeHook } from "./worktree-hooks.ts";
 
 import { AgentKind } from "./agent-kind.ts";
+import { ProfileFallback } from "./profile-fallback.ts";
+import { ReasoningVariant } from "./reasoning-variant.ts";
 export { AgentKind };
 
 /** Claude's permission modes. `dontAsk` is SDK-only but can arrive in a `setMode` suggestion. */
@@ -54,8 +58,7 @@ export const PermissionMode = Schema.Literals([
 export type PermissionMode = typeof PermissionMode.Type;
 
 /** Reasoning efforts, lowest first; a gateway takes `max` only on `/responses` (see `gatewayEfforts`). */
-export const ReasoningVariant = Schema.Literals(["none", "low", "medium", "high", "xhigh", "max"]);
-export type ReasoningVariant = typeof ReasoningVariant.Type;
+export { ReasoningVariant };
 
 /** Provider processing speed, independent of reasoning effort. */
 export const SpeedMode = Schema.Literals(["standard", "fast"]);
@@ -758,6 +761,31 @@ export const ProfileConnectorServer = Schema.Struct({
 export type ProfileConnectorServer = typeof ProfileConnectorServer.Type;
 
 /**
+ * `none`: the thread's sessions have no way to run a program. Its agent keeps the tools that read,
+ * write and search files in the thread's own folder, its skills, the model's own web search and its
+ * MCP servers, and gets no shell and no web fetch. Claude Code may start helper agents, held to the
+ * same tools in the same folder; Grok Build may not, since its helpers bring tools of their own
+ * (`docs/THREAD_PROFILES.md#no-commands`).
+ */
+export const ProfileCommands = Schema.Literal("none");
+export type ProfileCommands = typeof ProfileCommands.Type;
+
+const WITHOUT_COMMANDS: ReadonlyArray<AgentKind> = ["claude", "grok"];
+
+/** Whether `agent`'s sessions can be held to no commands (`ProfileCommands`). */
+export const runsWithoutCommands = (agent: AgentKind): boolean => WITHOUT_COMMANDS.includes(agent);
+
+/** Whether `thread` runs no commands and so can't have a session of `agent`'s. */
+export const commandsNeeded = (
+  thread: { readonly profile?: { readonly commands?: ProfileCommands } },
+  agent: AgentKind,
+): boolean => thread.profile?.commands === "none" && !runsWithoutCommands(agent);
+
+/** Why a thread whose profile gives it no commands can't run on `agent`; read with `commandsNeeded`. */
+export const COMMANDS_NEEDED =
+  "This thread may run no commands, and only Claude Code and Grok Build can be held to that. Nothing was changed.";
+
+/**
  * What a thread started from a profile (`thread.createFromProfile`) keeps of it: what every
  * session it opens is given again, and who supplied it. The files the profile laid into the
  * thread's folder are there and not here.
@@ -782,14 +810,11 @@ export const ThreadProfileBinding = Schema.Struct({
    */
   server: Schema.optionalKey(ProfileConnectorServer),
   /**
-   * The models the profile names to fall back to, in order. Recorded as supplied: nothing switches
-   * a thread's model by them yet.
+   * The models the profile names to fall back to, in order, each on its `agent` (absent: the
+   * thread's own). A thread whose provider goes down or runs out of usage moves to the next of them
+   * by itself (`LimitWait.backup`), never after a safety refusal, a spend cap or a lost sign-in.
    */
-  fallbacks: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({ model: Schema.String, effort: Schema.optionalKey(ReasoningVariant) }),
-    ),
-  ),
+  fallbacks: Schema.optionalKey(Schema.Array(ProfileFallback)),
   /**
    * The only models the thread's sessions may run, lower-cased: the profile's model, fallbacks and
    * choices, where it named choices (`ProfileModel.choices`). Absent: any model.
@@ -799,6 +824,10 @@ export const ThreadProfileBinding = Schema.Struct({
   replies: Schema.optionalKey(ProfileReplies),
   /** Nobody follows it: a card left unanswered is declined in time. Absent: it waits for a person. */
   unattended: Schema.optionalKey(Schema.Literal(true)),
+  /** Its sessions run no commands (`ThreadProfile.commands`). Absent: they may. */
+  commands: Schema.optionalKey(ProfileCommands),
+  /** It is kept from the shared folder (`ThreadProfile.sharedFolder`). Absent: it has it. */
+  sharedFolder: Schema.optionalKey(Schema.Literal("none")),
 });
 export type ThreadProfileBinding = typeof ThreadProfileBinding.Type;
 
@@ -933,6 +962,11 @@ export const Thread = Schema.Struct({
    */
   agentSessionUnused: Schema.optionalKey(Schema.Boolean),
   /**
+   * The agent message the thread was last rewound to. While that is still the last the thread heard,
+   * its session is resumed there, since the session's own file also holds the turns taken away.
+   */
+  rewoundTo: Schema.optionalKey(Schema.String),
+  /**
    * Codex: the `CODEX_HOME` the agent session lives in, recorded when it first opens. Absent for
    * other agents, and for a session resumed by id without one, which lives in the user's own.
    */
@@ -949,8 +983,7 @@ export const Thread = Schema.Struct({
    * shown as a notice, not a failure. Cleared when the session ends.
    */
   machineMove: Schema.optionalKey(MachineMove),
-  /** The thread was moved here from another machine with its work (`ThreadRelocated`). */
-  relocated: Schema.optionalKey(ThreadRelocated),
+  ...ThreadMoveFields,
   /**
    * The last save of its work on a joined machine that reached the remote (`wip-keeper.ts`): when,
    * and the files it held. What a lost machine gives back.
@@ -972,13 +1005,13 @@ export const Thread = Schema.Struct({
    */
   parkedAt: Schema.optionalKey(Schema.Number),
   /** Older persisted forks may only identify the source conversation, not its Gram thread. */
-  forkedFrom: Schema.optionalKey(
-    Schema.Struct({
-      threadId: Schema.optionalKey(ThreadId),
-      agentSessionId: Schema.optionalKey(Schema.String),
-      codexHome: Schema.optionalKey(CodexHome),
-    }),
-  ),
+  forkedFrom: Schema.optionalKey(ForkedFrom),
+  /**
+   * Branched off `forkedFrom` at one of its messages: which was the last kept (absent when none
+   * was), whether the agent's session went on or a new one was told the turns, and whether the
+   * files are those of that point or the source's latest.
+   */
+  branchedAt: Schema.optionalKey(BranchedAt),
   /**
    * Moved here from another Gram with its conversation (`thread.transfer.import`). Until `seeded`,
    * its first session here opens fresh and reads the recent turns, since no agent session moves.
@@ -1053,6 +1086,8 @@ export const Thread = Schema.Struct({
    */
   extraPrs: Schema.optionalKey(Schema.Array(BoundPr).check(Schema.isMaxLength(MAX_EXTRA_PRS))),
   jobs: Schema.optionalKey(Schema.Array(WorkerJob)),
+  /** The number the thread works towards (`set_number_goal`); the last one stays once it ended. */
+  numberGoal: Schema.optionalKey(NumberGoal),
   lockWaits: Schema.optionalKey(Schema.Array(LockWait)),
   /** Workflow runs the thread waits on, oldest first; each goes once its run completes. */
   runWatches: Schema.optionalKey(Schema.Array(RunWatch).check(Schema.isMaxLength(MAX_RUN_WATCHES))),

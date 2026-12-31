@@ -105,7 +105,11 @@ orchestrator's chat and the Inbox.
   why Tailscale is down on this computer (a mark says the connection was lost, and when), and the
   time of each refused dial after the first, since a badly signed dial can be repeated by anyone
   on the tailnet and is no news to every window.
-- A thread whose machine was removed says "not joined".
+- A thread whose machine was removed says "not joined". A message to it is refused, with why, and
+  isn't queued. One that was already queued stays, and the thread says it wasn't delivered. Nothing
+  sends it by itself after that, not a restart nor the same machine's joining again, as it may be
+  long out of date. Moving the thread to another machine sends it, and so does the next message once
+  the machine is back.
 - An orchestrator reads the same on `list_workers`: a worker's row has `machine`, its name and
   `online`, when it runs on another machine.
 
@@ -492,12 +496,30 @@ up without the other CLIs (Codex's app-server, OpenCode's server) taking its CPU
 thread's session opens. Unset, empty, or naming no agent Gram knows, the host runs every agent;
 a name that is no agent is left out, with a warning in the host's log.
 
+## A machine that runs no commands
+
+A host started with `GRAM_HOST_COMMANDS=none` runs no commands for its control plane, whatever it
+is asked: no terminal, job, dev server, verify step, check, hook, clone, worktree or repository
+setup, and no tunnel to a port there. It is for a machine that threads which don't belong together
+share, each thread's host under a Linux user of its own, with that user as the outer wall.
+
+It opens a session only for a thread whose profile says it
+[runs no commands](THREAD_PROFILES.md#no-commands), and a Claude Code side chat, which only reads;
+it holds both to that itself. Its hello says so (`runs-no-commands`) and leaves out the features it
+refuses, so Gram offers none of them and refuses any other thread there: "This machine runs no
+commands (GRAM_HOST_COMMANDS=none): it takes only threads whose profile says they run none. Pick
+another machine." Gram's own git, run to read a folder's state, runs no hook and no monitor there.
+
+Unset or empty, the host runs commands as ever. Any other value stops `gram-host run` from
+starting, so a misspelt one never starts a host that runs them. The service that `gram-host join`
+installs keeps the variable it was run with.
+
 ## A machine made for its threads
 
 A host started with `GRAM_HOST_HOLDS_THREADS=1` says the machine was made for its threads' work
 alone and is itself what holds them in, such as a container a platform starts, where Codex's own
 command sandbox often can't start. A Codex session in Auto then runs commands and edits there
-without that sandbox and without a card, as in Bypass permissions, and still asks before what the
+without that sandbox and without a card, as in Allow all, and still asks before what the
 workspace's rules ask about, such as a push. A Codex side chat there may run plain reads (`cat`,
 `rg`, `ls` and the like) and nothing else; when the machine's Codex has exec-policy rules of its
 own ("always allow"), it reads no files, since such a rule runs unseen. Never set it on a person's
@@ -735,6 +757,10 @@ the local app, as the other `/machines/*` routes are.
   (see [When its machine is replaced](#when-its-machine-is-replaced)), if it is back within the
   move's time of the session starting to wait and the stop was asked for no more than
   twenty-five minutes before.
+- `"keepCards": true` also puts a thread to rest whose turn only waits for an answer, when a
+  restart of the server would keep every card it has open (docs/EMBEDDING.md). The cards stay
+  open and nothing wants the machine for them. The answer wakes it, and a yes lets that exact call
+  through once. A machine lost without a stop keeps such cards the same way.
 - `"remote"` names where the ref is pushed, a git remote's name or an https or ssh URL. The
   default is `origin`. The ref holds every file git doesn't ignore, untracked ones included, and
   whoever can read that remote can read it, so name a private mirror when that matters. A push
@@ -851,7 +877,10 @@ the local app, as the other `/machines/*` routes are.
   SIGTERM too, so it doesn't do this.
 - `POST /machines/stop/status` lists each joined machine: `online`, `stoppedAt` when it was
   readied and hasn't dialled in since, `wanted` when a thread waits on it now, and `resuming`
-  when it dialled in after a stop and hasn't been resumed: resume it, however it was started. A message sent
+  when it dialled in after a stop and hasn't been resumed: resume it, however it was started. Asked
+  with `waitMs` (25,000 at most), the answer has a `version`: send it back as `seen`, with `waitMs`
+  again, and the call answers as soon as anything in the list changes, so you needn't ask every
+  second. A message sent
   to a thread on a machine that is away, or readied and not yet stopped, waits up to five minutes
   for it, so start a host (or take the stop back) when `wanted` turns true. With the setting on,
   this wait applies to any joined machine that is away. A thread started
@@ -919,7 +948,12 @@ the local app, as the other `/machines/*` routes are.
   periodic keep leave that folder alone, so whatever is at its path never replaces the kept work
   at the remote. The next resume asks the host about it again, even if the path is there now.
   A folder with nothing kept at the remote, and none this Gram knows of, opens its thread as soon
-  as the user has it made again (**Restore worktree**), once the thread's other folders are back.
+  as the user has it made again (**Restore worktree**), once the thread's other folders are back. With
+  its branch gone everywhere too, the user can start again from the default branch: the folder is made
+  on a new branch of the same name, with none of the earlier work, and says so. That also opens a
+  thread whose kept work is gone from the remote. A host from before this can't, and is said to be too
+  old. A thread with several folders there stays held off when this one had work kept, as that work
+  may still be at the remote. An orchestrator starts one again only on the user's approval.
 - Resume asks the machine whether each folder is there once, before any is put back. A folder made
   from a clone is always the host's to decide: it puts it back or says it is there already. So a
   clone that another folder's restore made first doesn't count as restored, and a folder the machine
@@ -1258,7 +1292,9 @@ folders is looked up on this machine, even where the same path happens to exist 
   file in your editor or file manager, which start on this machine. Gram says so, naming the
   machine, rather than opening a file here.
 - **`shared_status` and `shared_get`.** A thread there asks how its copy of the workspace's
-  shared folder stands, or brings files into it, waiting for them to be written if need be; see
+  shared folder stands, or brings files into it, waiting for them to be written if need be. A file
+  is `here` only once the machine itself says it has it, and a machine back on another disk is told
+  nothing of what the old one held; see
   [the shared folder](AGENTS_AND_FEATURES.md#workspace-shared-folder).
 - **`send_file`.** A file an agent there sends is read on its machine (a regular file of at most
   20 MB, never one that may hold credentials) and copied into the thread's attachments on this
@@ -1365,6 +1401,10 @@ PATH your terminal has (Homebrew, `~/.local/bin`).
   When in doubt, remove the machines in Settings → Machines and join them again instead: their old
   keys, and every dial signed with them, are then refused.
 
+- **One control plane at a time.** A server whose state is kept elsewhere ([DOCKER.md](DOCKER.md),
+  "Stored state elsewhere") holds it under a number that rises with each holder. It tells a machine
+  the number as it connects (`host.epoch`), and the machine refuses a server with a lower one, so a
+  server that lost the state commands nothing. A machine that restarts takes any number.
 - **Not a browser.** The install, join and dial endpoints answer only requests addressed to the tailnet
   name (which Tailscale Serve forwards over loopback), and refuse any request with an `Origin`, so
   no web page can reach them. They take no browser cookie, and a browser's cookie grants nothing

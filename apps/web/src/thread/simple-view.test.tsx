@@ -357,6 +357,7 @@ describe("a chat in the simple view", () => {
 
 describe("a silent turn of a thread Gram is about to remind", () => {
   it("waits a moment before it says the agent stopped", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
     await show(
       [
         person("u1", "How many orders are open?"),
@@ -365,6 +366,9 @@ describe("a silent turn of a thread Gram is about to remind", () => {
       { replies: "sent" },
     );
     expect(screen.queryByTestId("silent-turn")).toBeNull();
+    act(() => void vi.advanceTimersByTime(SILENT_AFTER_MS - 1));
+    expect(screen.queryByTestId("silent-turn")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
     expect(
       await screen.findByTestId("silent-turn", undefined, { timeout: SILENT_AFTER_MS + 3_000 }),
     ).toBeTruthy();

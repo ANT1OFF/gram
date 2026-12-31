@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { InvalidState, type ConnectorList, type ThreadId } from "@gram/contracts";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useThreadsStore } from "@/stores/threads";
@@ -14,6 +14,7 @@ const T = "t-flaky" as ThreadId;
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   useThreadsStore.setState({ byId: {} });
 });
@@ -181,6 +182,7 @@ describe("ConnectorsPanel", () => {
     const listConnectors = vi.fn(async () =>
       listConnectors.mock.calls.length > 1 ? loaded : loading,
     );
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     renderWithApi(<ConnectorsPanel threadId={T} />, { listConnectors });
 
     await screen.findAllByTestId("connector");
@@ -190,10 +192,10 @@ describe("ConnectorsPanel", () => {
     expect(within(row("kong")).getByText("Connected")).toBeTruthy();
     expect(within(row("sentinel")).getByText("Not given to this thread")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Not signed in" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
     await waitFor(() => expect(within(row("sonar")).getByText("Connected")).toBeTruthy(), {
       timeout: 8_000,
     });
-    // The panel looks again every 3 s while a server is checked; the default 5 s is too tight.
   }, 10_000);
 
   it("reconnects and toggles through the api, then refetches", async () => {
@@ -354,10 +356,14 @@ describe("ConnectorsPanel", () => {
     expect(screen.queryByTestId("connectors-snapshot")).toBeNull();
 
     // Evicted while idle, then the tab opened again: the button, not another start.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     statusOf("cold");
     fireEvent.click(screen.getByRole("button", { name: "Remount" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("The session stopped after it sat idle.")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(START_AFTER_MS + 100));
+    vi.useRealTimers();
     expect(await screen.findByText("The session stopped after it sat idle.")).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, START_AFTER_MS + 100));
     expect(startSession).toHaveBeenCalledTimes(1);
 
     startSession.mockImplementationOnce(async () => {

@@ -14,6 +14,7 @@ import {
 import * as Effect from "effect/Effect";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { portLinkNote } from "../../ports/link-note.ts";
 import type { SessionPolicy } from "../../runtime/thread-runtimes.ts";
 import { dreamRolePromptFor } from "../dream-prompt.ts";
 import { plainPrompt, rolePrompt, type SessionPlace, workerPrompt } from "../prompt.ts";
@@ -42,11 +43,11 @@ export const makeSessionPolicy = (kit: OrchestrationKit) => {
     const machine = joinedMachines().find((each) => each.id === hostOf(checkout));
     if (machine === undefined) return undefined;
     return machine.kind === "provisioned"
-      ? { kind: "provisioned", name: machine.name }
+      ? { kind: "provisioned" }
       : { kind: "joined", name: machine.name };
   };
 
-  const policyFor = (thread: Thread): Effect.Effect<SessionPolicy> =>
+  const rolePolicyFor = (thread: Thread): Effect.Effect<SessionPolicy> =>
     Effect.gen(function* () {
       const settings = yield* store.getSettings;
       const confined = thread.role === "dream" ? { confineWrites: true } : {};
@@ -55,6 +56,7 @@ export const makeSessionPolicy = (kit: OrchestrationKit) => {
         const instructions = plainPrompt({
           agent: thread.model.agent,
           ...(place === undefined ? {} : { place }),
+          profiled: thread.profile !== undefined,
         });
         return {
           audience: "plain",
@@ -171,6 +173,15 @@ export const makeSessionPolicy = (kit: OrchestrationKit) => {
         };
       }
       return { audience: "plain", outwardGate, ...confined };
+    });
+
+  const policyFor = (thread: Thread): Effect.Effect<SessionPolicy> =>
+    Effect.map(rolePolicyFor(thread), (policy) => {
+      const note =
+        thread.role === "dream" ? undefined : portLinkNote(kit.config.threadPortUrl, thread);
+      return note === undefined
+        ? policy
+        : { ...policy, instructions: [policy.instructions, note].filter(Boolean).join("\n\n") };
     });
 
   const opening = (thread: Thread): Effect.Effect<void> =>

@@ -73,6 +73,7 @@ export const sharedMirrors = (
   >,
 ) => {
   const waits = new Map<string, number>();
+  const left = new Map<string, { readonly hostId: HostId; readonly workspaceId: WorkspaceId }>();
   const round = (
     hostId: HostId,
     workspaceId: WorkspaceId,
@@ -101,6 +102,7 @@ export const sharedMirrors = (
       }
       waits.delete(keyOf(hostId, workspaceId));
       mirrored.get(hostId)?.delete(workspaceId);
+      left.set(keyOf(hostId, workspaceId), { hostId, workspaceId });
       yield* Effect.logInfo("shared folder: stopped comparing an unavailable machine").pipe(
         Effect.annotateLogs({ hostId, workspaceId, away }),
       );
@@ -116,11 +118,18 @@ export const sharedMirrors = (
           mirrored.set(hostId, set);
         }
         set.add(workspaceId);
+        left.delete(keyOf(hostId, workspaceId));
         yield* FiberMap.run(mirrors, keyOf(hostId, workspaceId), mirror(hostId, workspaceId), {
           onlyIfMissing: true,
         });
       });
 
-    return { round, keep, comparing: (key: string) => FiberMap.hasUnsafe(mirrors, key) };
+    return {
+      round,
+      keep,
+      comparing: (key: string) => FiberMap.hasUnsafe(mirrors, key),
+      /** What it stopped comparing as the machine was away, and hasn't been asked for since. */
+      stopped: () => [...left.values()],
+    };
   });
 };

@@ -31,6 +31,7 @@ import {
   type EarlierAttempt,
   type RetryReceipt,
 } from "./attempt-model";
+import { anotherProviderHelps, ContinueOn } from "./continue-on";
 import { failureLabel, USAGE_LIMIT, USAGE_LIMIT_SHORT } from "./failure-kinds";
 import { HOLD_UNDER_POINTER } from "./hold-under-pointer";
 import { MachineLostCard } from "./machine-lost-card";
@@ -248,6 +249,8 @@ function ErrorCard({
   const throttledAgain =
     limited && repeat && error.retryable && !early && current && retried === undefined && !waiting;
   const otherModel = throttledAgain || (error.kind === "modelUnavailable" && current);
+  const elsewhere =
+    current && retried === undefined && !waiting && !keptGone && anotherProviderHelps(error);
   const retryLater = (again: string, at: number, margin?: number) =>
     useRetrySchedule.getState().schedule(
       key,
@@ -375,11 +378,12 @@ function ErrorCard({
                 Retry now
               </Button>
             )}
+            {elsewhere && <ContinueOn threadId={threadId} />}
             {usage}
           </div>
         ) : (
-          (canRetryNow || otherModel) && (
-            <div className="mt-2 flex flex-wrap items-center gap-2">
+          (canRetryNow || otherModel || elsewhere) && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden">
               {canRetryNow && (
                 <Button
                   size="sm"
@@ -409,6 +413,7 @@ function ErrorCard({
                   Try another model
                 </Button>
               )}
+              {elsewhere && <ContinueOn threadId={threadId} />}
             </div>
           )
         )}

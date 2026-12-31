@@ -3,7 +3,7 @@ import type {
   McpSdkServerConfigWithInstance,
   tool,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 import type { ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -61,14 +61,24 @@ export const toZodObject = (schema: Schema.Codec<unknown, unknown>): z.ZodObject
   return zod.loose();
 };
 
-const textResult = (text: string, isError = false): CallToolResult =>
+type AgentSdkToolResult = Awaited<ReturnType<Parameters<typeof tool>[3]>>;
+
+const withObjectStructuredContent = ({
+  structuredContent,
+  ...result
+}: CallToolResult): AgentSdkToolResult => ({
+  ...result,
+  ...(Predicate.isObject(structuredContent) ? { structuredContent } : {}),
+});
+
+const textResult = (text: string, isError = false): AgentSdkToolResult =>
   isError
     ? { isError: true, content: [{ type: "text", text }] }
     : { content: [{ type: "text", text }] };
 
-const runAppTool = (appTool: AppTool, args: unknown): Effect.Effect<CallToolResult> =>
+const runAppTool = (appTool: AppTool, args: unknown): Effect.Effect<AgentSdkToolResult> =>
   appTool.run(args).pipe(
-    Effect.map((output): CallToolResult => ({ content: appToolResultContent(output) })),
+    Effect.map((output): AgentSdkToolResult => ({ content: appToolResultContent(output) })),
     Effect.catchTag("AppToolError", (error) => Effect.succeed(textResult(error.message, true))),
   );
 
@@ -150,6 +160,7 @@ export const buildRemoteAppToolServer = (
         (args, extra) =>
           remote
             .call(listed.name, args, signalOf(extra))
+            .then(withObjectStructuredContent)
             .catch((error: unknown) =>
               textResult(error instanceof Error ? error.message : String(error), true),
             ),

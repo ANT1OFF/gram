@@ -96,7 +96,7 @@ describe("the charter's autonomy", () => {
       expect(level.description.split(/\s+/).length).toBeLessThanOrEqual(15);
     }
     // A chip names a level this build doesn't know by its own word, not as another level.
-    expect(presentAutonomy("full")).toMatchObject({ label: "Full", warn: true });
+    expect(presentAutonomy("full")).toMatchObject({ label: "Allow", warn: true });
     expect(presentAutonomy("unattended")).toMatchObject({ label: "unattended", warn: false });
   });
 
@@ -241,7 +241,7 @@ describe("worker models", () => {
       "default",
       "bypassPermissions",
     ]);
-    expect(workerModeLabel("acceptEdits")).toBe("Accept edits");
+    expect(workerModeLabel("acceptEdits")).toBe("Allow edits");
     expect(workerModeLabel(undefined)).toBe("Follow the default");
   });
 
@@ -288,7 +288,9 @@ describe("worker models", () => {
       expect(issues.map(({ index, unavailable }) => ({ index, unavailable }))).toEqual(
         [1, 2, 3].map((index) => ({ index, unavailable: { fix: "workspaces" } })),
       );
-      expect(issues[0]?.message).toContain("Antigravity workers need Full autonomy");
+      expect(issues[0]?.message).toContain(
+        "Antigravity workers need pushes and merges set to Allow",
+      );
     }
   });
 

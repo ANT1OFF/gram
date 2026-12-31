@@ -9,6 +9,8 @@ import {
   DEFAULT_SETTINGS,
   HostId,
   InvalidState,
+  type Project,
+  ProjectId,
   type Thread,
   ThreadId,
   ThreadNotFound,
@@ -17,16 +19,18 @@ import { Proc, ProcLive, type ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { ActingPerson } from "../embedding/person.ts";
 import { hasGit, removeDir, tempDir } from "../git/test-repo.ts";
 import { headlessPlacement, placeRequest } from "../host/headless.ts";
+import { cloneIdentityOf } from "../host/repos.ts";
 import { NOT_YOUR_MACHINE, ownedMachines, RoutedFor, ServerWork } from "../host/ownership.ts";
 import type { WorkerHost } from "../host/worker-host.ts";
 import { makeThreadCreator } from "../runtime/create-in-checkout.ts";
 import {
   fileOrigin,
+  fileOriginsAgain,
   makeProfileRepositories,
   PROFILE_ORIGINS_DIR,
   PROFILE_REPOS_DIR,
@@ -42,6 +46,14 @@ const DOCS = "https://git.example.test/acme/docs.git";
 
 const git = (cwd: string, ...args: ReadonlyArray<string>) =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+
+const madeProject = (id: string, root: string, more: Partial<Project>): Project => ({
+  id: ProjectId.make(id),
+  name: id,
+  root,
+  bookmarked: false,
+  ...more,
+});
 
 /** Every git command this server runs, and the machine's prepare as the server sees it. */
 const setup = (proc: ProcShape) => {
@@ -178,6 +190,25 @@ describe.skipIf(!hasGit)("a profile's repositories on a joined machine", () => {
         expect(refused.message).toMatch(/isn't an https or ssh URL/);
         expect(asked).toEqual([]);
         expect(existsSync(join(dataDir, PROFILE_ORIGINS_DIR))).toBe(false);
+      }),
+    ),
+  );
+
+  it.live("a repository is filed again on an empty disk, where its project says it is", () =>
+    withSetup(({ dataDir, proc }) =>
+      Effect.gen(function* () {
+        const { path } = yield* fileOrigin(proc, dataDir, APP);
+        const originIdentity = cloneIdentityOf(APP);
+        yield* Effect.sync(() =>
+          rmSync(join(dataDir, PROFILE_ORIGINS_DIR), { recursive: true, force: true }),
+        );
+        yield* fileOriginsAgain(proc, dataDir, [
+          madeProject("app", path, { originIdentity: originIdentity! }),
+          madeProject("unknown", `${path}-other`, {}),
+          madeProject("elsewhere", "/work/app", { originIdentity: originIdentity! }),
+        ]);
+        expect(git(path, "config", "--local", "--get", "remote.origin.url")).toBe(APP);
+        expect(existsSync(`${path}-other`)).toBe(false);
       }),
     ),
   );

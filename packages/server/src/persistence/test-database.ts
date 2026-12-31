@@ -1,8 +1,10 @@
+import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MigrationsLayer } from "./migrations.ts";
 import { ThreadStore } from "./thread-store.ts";
 
 let image: Uint8Array | undefined;
@@ -34,4 +36,10 @@ export const clonedTestDatabase = Effect.gen(function* () {
 
 export const clonedTestStore = Layer.unwrap(
   Effect.map(clonedTestDatabase, (file) => ThreadStore.layerSqlite(file)),
+);
+
+export const clonedTestSqlite = Layer.unwrap(
+  Effect.map(clonedTestDatabase, (filename) =>
+    MigrationsLayer.pipe(Layer.provideMerge(SqliteClient.layer({ filename }))),
+  ),
 );

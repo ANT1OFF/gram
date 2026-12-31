@@ -89,12 +89,13 @@ export const makeBoot = (kit: OrchestrationKit, deps: BootDeps) => {
           ),
         ),
       );
+      const requests = yield* store.openRequests;
       for (const worker of workersOf(threads, state)) {
         workerWorkspaces.set(worker.id, state.workspace.id);
         if (worker.parked) parkedWorkers.add(worker.id);
         if (worker.completedAt !== undefined) completedSeen.add(worker.id);
         yield* sampleExtras(worker);
-        for (const request of yield* store.listRequests(worker.id)) {
+        for (const request of requests.get(worker.id) ?? []) {
           yield* onRequest(worker.id, request.id, request.kind);
         }
       }

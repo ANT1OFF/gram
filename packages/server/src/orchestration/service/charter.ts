@@ -21,9 +21,13 @@ import {
   slotAgent,
   profileAllowsModel,
   profileModelRefusal,
+  narrowedCharter,
+  pastSharedLimits,
+  sameValue,
+  withSharedDefaults,
 } from "@gram/contracts";
 import * as Cause from "effect/Cause";
-import { changeHolds } from "../../persistence/words-sources.ts";
+import { byNobodyKnown, changeHolds } from "../../persistence/words-sources.ts";
 import { FOOTER, routineText, type TextKey, textsOf } from "../../persistence/workspace-texts.ts";
 import * as Effect from "effect/Effect";
 import type { SettingsAuditEntry } from "../../persistence/thread-store.ts";
@@ -51,6 +55,8 @@ import { tellNotes, type ToldNote } from "./tell-notes.ts";
 import type { Digests } from "./digests.ts";
 import { randomUUID } from "node:crypto";
 import type { OutboxState } from "../outbox.ts";
+import { sharedLines } from "./charter-lines.ts";
+import { subscriptionTaskCharter } from "../task-models.ts";
 import { packingLine } from "../worker-packing.ts";
 
 const routinesKey = (charter: Pick<OrchestratorCharter, "routines">): string =>
@@ -128,6 +134,7 @@ const charterChangeNotes = (
     | "heavySteps"
   >,
   after: OrchestratorCharter,
+  who: string,
 ): ReadonlyArray<ToldNote> => {
   const notes: Array<ToldNote> = [];
   const say = (tells: ReadonlyArray<TextKey>, text: string) => void notes.push({ text, tells });
@@ -136,22 +143,22 @@ const charterChangeNotes = (
     say(
       [FOOTER],
       footer === undefined
-        ? "The user removed the worker brief footer: Gram appends nothing to briefs now, so put what a worker needs in its brief."
-        : `The user changed your charter's ${footerLine(footer)}`,
+        ? `${who} removed the worker brief footer: Gram appends nothing to briefs now, so put what a worker needs in its brief.`
+        : `${who} changed your charter's ${footerLine(footer)}`,
     );
   }
   if ((before.routeAtLimit === true) !== (after.routeAtLimit === true)) {
     say(
       [],
       after.routeAtLimit === true
-        ? `The user turned on your charter's ${ROUTE_AT_LIMIT_LINE}.`
-        : "The user turned off offering another worker model at a limit: spawns stop at limits as before, with no alternatives.",
+        ? `${who} turned on your charter's ${ROUTE_AT_LIMIT_LINE}.`
+        : `${who} turned off offering another worker model at a limit: spawns stop at limits as before, with no alternatives.`,
     );
   }
   if (packingLine(before) !== packingLine(after)) {
     say(
       [],
-      `The user changed your charter's line on where workers run: ${packingLine(after)}. Workers already running stay where they are.`,
+      `${who} changed your charter's line on where workers run: ${packingLine(after)}. Workers already running stay where they are.`,
     );
   }
   const setByOrchestrator = heavyStepsSetOf(after)?.by === "orchestrator";
@@ -159,16 +166,16 @@ const charterChangeNotes = (
     say(
       [],
       heavyStepsOf(after) === "grow"
-        ? "The user set heavy steps on shared machines to grow: when more workers ask for room than a machine runs, it is asked for the next size up."
-        : "The user set heavy steps on shared machines to take turns: when more workers ask for room than a machine runs, the rest wait and are told when it is their turn.",
+        ? `${who} set heavy steps on shared machines to grow: when more workers ask for room than a machine runs, it is asked for the next size up.`
+        : `${who} set heavy steps on shared machines to take turns: when more workers ask for room than a machine runs, the rest wait and are told when it is their turn.`,
     );
   }
   if ((before.otherWorkerModels === true) !== (after.otherWorkerModels === true)) {
     say(
       [],
       after.otherWorkerModels === true
-        ? `The user turned on your charter's ${OTHER_WORKER_MODELS_LINE}.`
-        : "The user turned off other worker models: spawn workers only on the charter's worker models now.",
+        ? `${who} turned on your charter's ${OTHER_WORKER_MODELS_LINE}.`
+        : `${who} turned off other worker models: spawn workers only on the charter's worker models now.`,
     );
   }
   if ((before.mergeDefault === "whenReady") !== (after.mergeDefault === "whenReady"))
@@ -176,14 +183,14 @@ const charterChangeNotes = (
       [],
       after.mergeDefault === "whenReady"
         ? "At full autonomy, Gram can now queue new main pull requests opened in the Create PR dialog for workers. Use spawn_worker holdMerge for work that must wait for your release."
-        : "The user turned off automatic merging for worker pull requests. Gram removed automatically queued pull requests. Manual merges stay queued. Earlier pull requests need manual arming even if the setting is turned back on.",
+        : `${who} turned off automatic merging for worker pull requests. Gram removed automatically queued pull requests. Manual merges stay queued. Earlier pull requests need manual arming even if the setting is turned back on.`,
     );
   if ((before.watchDefaultBranch === true) !== (after.watchDefaultBranch === true)) {
     say(
       [],
       after.watchDefaultBranch === true
-        ? `The user turned on your charter's ${WATCH_DEFAULT_BRANCH_LINE}.`
-        : "The user turned off watching the default branch after merges: you are no longer told when it turns red.",
+        ? `${who} turned on your charter's ${WATCH_DEFAULT_BRANCH_LINE}.`
+        : `${who} turned off watching the default branch after merges: you are no longer told when it turns red.`,
     );
   }
   if (routinesKey(before) !== routinesKey(after)) {
@@ -279,6 +286,9 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
           return yield* new InvalidState({ message: profileModelRefusal(profile, slot.model) });
       }
       yield* refuseConnectorEntries(charter);
+      const past =
+        standing?.shared === undefined ? undefined : pastSharedLimits(charter, standing.shared);
+      if (past !== undefined) return yield* new InvalidState({ message: past });
       const gate = gateOfAutonomy(autonomyOf(charter));
       if (
         standing !== undefined &&
@@ -347,8 +357,10 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
     workspaceId: WorkspaceId,
     state: WorkspaceState,
     prior: OrchestratorCharter,
+    who = "The user",
   ) =>
     Effect.gen(function* () {
+      const whose = `${who.charAt(0).toLowerCase()}${who.slice(1)}`;
       const before = autonomyOf(prior);
       const rosterBefore = prior.workerModels;
       const connectorsBefore: ConnectorSet | undefined = connectorSetOf(prior);
@@ -362,14 +374,14 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
         if (thread !== undefined) {
           const here = yield* rosterFor(thread, charter);
           const note = rosterText(
-            "The user changed your worker models. From now on, pick from these (agent:model, then what the user wants it used for):",
+            `${who} changed your worker models. From now on, pick from these (agent:model, then what ${whose} wants it used for):`,
             here.roster,
             here.unavailable,
             here.catalogue,
           );
           const tells = [...textsOf(state).keys()].filter((key) => key.startsWith("model:"));
           yield* tellNotes(kit, workspaceId, [{ text: note, tells }]);
-          yield* wake(workspaceId, "the user changed the worker models", true);
+          yield* wake(workspaceId, `${whose} changed the worker models`, true);
         }
       }
       if (routinesKey(prior) !== routinesKey(charter)) {
@@ -379,10 +391,10 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
         ]);
         yield* deps.routinesChanged(workspaceId);
       }
-      const changed = charterChangeNotes(prior, charter);
+      const changed = charterChangeNotes(prior, charter, who);
       if (holder !== undefined && changed.length > 0) {
         yield* tellNotes(kit, workspaceId, changed);
-        yield* wake(workspaceId, "the user changed how workers are briefed or routed", true);
+        yield* wake(workspaceId, `${whose} changed how workers are briefed or routed`, true);
       }
       const connectorsChanged =
         JSON.stringify(connectorsBefore) !== JSON.stringify(connectorSetOf(charter));
@@ -510,7 +522,73 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
     compute: (standing: OrchestratorCharter) => OrchestratorCharter | undefined,
   ) => writeCharter(workspaceId, compute).pipe(Effect.map(({ state }) => state));
 
-  return { setCharter, changeCharter, checkCharter, afterCharter, editCharter };
+  const setShared: OrchestrationShape["setShared"] = (workspaceId, { owner, shared }) =>
+    Effect.gen(function* () {
+      const settings = yield* store.getSettings;
+      const done = yield* underKeysOf(
+        taskStartupLock,
+        workspaceStartupKeys(workspaceId),
+        Effect.gen(function* () {
+          const before = yield* store.getWorkspace(workspaceId);
+          const held = before.shared;
+          if (shared !== null && held?.id === shared.id && shared.version < held.version)
+            return { before, after: before, narrowed: [] };
+          const defaulted =
+            shared === null
+              ? before.charter
+              : withSharedDefaults(
+                  before.charter,
+                  held?.defaults,
+                  shared.defaults,
+                  subscriptionTaskCharter(settings.agents),
+                );
+          const { charter, narrowed } =
+            shared === null
+              ? { charter: defaulted, narrowed: [] }
+              : narrowedCharter(defaulted, shared.limits, settings.agents);
+          const { shared: _held, ...rest } = before;
+          const next: WorkspaceState = {
+            ...rest,
+            owner,
+            charter,
+            ...(shared === null ? {} : { shared }),
+          };
+          if (sameValue(next, before)) return { before, after: before, narrowed };
+          const after = yield* store.updateWorkspace(workspaceId, (current) => {
+            const { shared: _was, ...kept } = current;
+            return { ...kept, owner, charter, ...(shared === null ? {} : { shared }) };
+          });
+          return { before, after, narrowed };
+        }),
+      ).pipe(byNobodyKnown, publishWithdrawals(kit));
+      const { before, after, narrowed } = done;
+      if (after !== before) {
+        yield* workspacesChanged;
+        yield* orchestrationChanged(workspaceId);
+        yield* tellShared(after, before);
+        yield* afterCharter(
+          workspaceId,
+          after,
+          before.charter,
+          `The shared project “${(after.shared ?? before.shared)?.name}”`,
+        );
+      }
+      return { applied: after.shared?.version, narrowed };
+    }).pipe(Effect.uninterruptible);
+
+  const tellShared = ({ workspace, shared }: WorkspaceState, before: WorkspaceState) => {
+    const was = before.shared;
+    const lines = sharedLines(shared);
+    if (workspace.orchestratorThreadId === undefined || sameValue(lines, sharedLines(was)))
+      return Effect.void;
+    const text =
+      shared === undefined
+        ? `This workspace is no longer part of the shared project “${was?.name}”: its limits and its standing instructions are gone.`
+        : `Your charter now says: ${lines.join(". ")}.`;
+    return tellNotes(kit, workspace.id, [{ text, tells: [] }]);
+  };
+
+  return { setShared, setCharter, changeCharter, checkCharter, afterCharter, editCharter };
 };
 
 /** What `makeCharter` makes, for the parts whose `deps` take some of it. */

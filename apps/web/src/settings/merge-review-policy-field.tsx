@@ -74,7 +74,7 @@ export function MergeReviewPolicyField({
     <div className="flex flex-col gap-4" data-testid="merge-review-policy">
       <Toggle
         label="Merge worker pull requests"
-        description="At full autonomy, new pull requests are queued. Off clears that queue."
+        description="With pushes and merges on Allow, new pull requests are queued. Off clears that queue."
         learnMore={
           <p>
             Only main pull requests opened with Create PR on a worker’s own local branch qualify.

@@ -14,6 +14,7 @@ export type WaitRowsShape = Pick<
   | "getWait"
   | "putWait"
   | "replaceWait"
+  | "threadsWithWaits"
   | "resolveWait"
   | "listWaitNews"
   | "markWaitsTold"
@@ -146,6 +147,10 @@ export const makeWaitRows = ({
       ),
     getWait: (threadId, id) => run(readWait(threadId, id)),
     putWait: (threadId, item, toldAt) => run(writeWait(threadId, item, toldAt ?? null)),
+    threadsWithWaits: run(
+      sql<{ thread_id: ThreadId }>`SELECT DISTINCT thread_id FROM wait_items
+        WHERE resolved_at IS NULL`.pipe(Effect.map((rows) => rows.map((row) => row.thread_id))),
+    ),
     replaceWait: (threadId, item) => run(writeWait(threadId, item, undefined)),
     resolveWait: (threadId, id, resolution) =>
       tx(

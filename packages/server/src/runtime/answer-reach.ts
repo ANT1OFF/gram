@@ -60,6 +60,16 @@ const NOT_YOUR_DEVICE = "Only the person whose computer this is about can answer
 
 const ANSWER_IN_LOCAL_APP = "Answer this card in Gram on the computer it runs on.";
 
+/** What a person signed in through a proxy can't answer of a card of `reach`, and why. */
+export const withheldFromSignedIn = (
+  reach: ApprovalReach,
+): { readonly allowWithheld?: string; readonly answerWithheld?: string } | undefined =>
+  reach === "localAppOnly"
+    ? { answerWithheld: ANSWER_IN_LOCAL_APP }
+    : reach === "localApp" || reach === "deployment"
+      ? { allowWithheld: DEPLOYMENT_APPROVAL }
+      : undefined;
+
 /** Why this fiber's caller may not answer a card of `reach`; undefined when they may. */
 export const reachRefusal = (
   reach: ApprovalReach,

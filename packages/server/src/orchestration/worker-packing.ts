@@ -92,6 +92,17 @@ const everyHolds = new Set<{ readonly on: (machine: string) => ReadonlyArray<str
  */
 export const reservedSeats = (machine: string): ReadonlyArray<string> =>
   [...everyHolds].flatMap((holds) => holds.on(machine));
+
+/** Whether a spawn or a move under way holds a seat on a joined machine, by the machine's id. */
+export const spawningOn =
+  <Id>(hosts: {
+    readonly machines: { readonly get: (id: Id) => { readonly name: string } | undefined };
+  }) =>
+  (id: Id): boolean => {
+    const name = hosts.machines.get(id)?.name;
+    return name !== undefined && reservedSeats(name).length > 0;
+  };
+
 export type SeatHolds = ReturnType<typeof makeSeatHolds>;
 
 const releasing = new Map<string, Promise<void>>();
@@ -399,6 +410,7 @@ const SEAT_WORDS: Readonly<Record<SeatRefusal, string>> = {
   other_orchestrator: "it was started for another orchestrator's workers",
   environment_mismatch: "it runs in another environment than this worker is meant for",
   released: "it was released and is being put away",
+  pausing: "it is being put to rest, and starts again when one of its workers is needed",
   other: "its provider refused",
 };
 

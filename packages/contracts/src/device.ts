@@ -476,12 +476,6 @@ export const HostedDiscovery = Schema.Struct({
   machine_status_endpoint: Schema.optionalKey(Address),
   machine_start_endpoint: Schema.optionalKey(Address),
   /**
-   * Where model calls are sent on the person's behalf, by a CLI on this machine that this machine
-   * forwards with the sign-in: a provider's own path follows it (`/v1/messages`). Absent on a
-   * server that takes none.
-   */
-  models_endpoint: Schema.optionalKey(Address),
-  /**
    * Where this machine's orchestrators ask for a machine of a worker's own, with the person's
    * sign-in (`POST <it>/choices`, `/start`, `/status`, `/release`, `/stop`), and where this machine
    * carries such a machine's connection to its own Gram (`worker_machine_connect`, a WebSocket).
@@ -599,7 +593,6 @@ export const checkHostedDiscovery = (origin: string, document: unknown): HostedD
       discovery.thread_check_endpoint,
       discovery.machine_status_endpoint,
       discovery.machine_start_endpoint,
-      discovery.models_endpoint,
       discovery.worker_machines_endpoint,
       discovery.asks_endpoint,
       discovery.companion_endpoint,

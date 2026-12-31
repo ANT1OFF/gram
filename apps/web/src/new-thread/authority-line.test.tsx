@@ -52,10 +52,8 @@ describe("TaskAuthorityLine", () => {
     expect(screen.getByTestId("task-destination").textContent).toBe("Runs in api");
     expect(screen.getByTestId("task-owner").textContent).toBe("Planned by the api orchestrator");
     const merge = screen.getByTestId("task-merge-approval");
-    expect(merge.textContent).toBe(
-      "Merge approvalAutomaticMerges pull requests without asking you.",
-    );
-    expect(merge.querySelector("span.text-warning")?.textContent).toBe("Automatic");
+    expect(merge.textContent).toBe("Merge approvalAllowMerges pull requests without asking you.");
+    expect(merge.querySelector("span.text-warning")?.textContent).toBe("Allow");
     expect(screen.queryByTestId("task-destination-remembered")).toBeNull();
   });
 
@@ -111,7 +109,7 @@ describe("TaskAuthorityLine", () => {
     const group = screen.getByRole("radiogroup", {
       name: "Merge approval for api, a workspace setting",
     });
-    const automatic = within(group).getByRole("radio", { name: "Automatic" });
+    const automatic = within(group).getByRole("radio", { name: "Allow" });
     expect(automatic.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(automatic);
     expect(onPick).not.toHaveBeenCalled();
@@ -131,7 +129,7 @@ describe("chat authority", () => {
   it("warns at Bypass", () => {
     render(<ChatAuthorityLine mode="bypassPermissions" />);
     const line = screen.getByTestId("chat-authority");
-    expect(line.textContent).toMatch(/^Bypass · You direct one agent/);
-    expect(line.querySelector("span.text-warning")?.textContent).toBe("Bypass");
+    expect(line.textContent).toMatch(/^Allow all · You direct one agent/);
+    expect(line.querySelector("span.text-warning")?.textContent).toBe("Allow all");
   });
 });

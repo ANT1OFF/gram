@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { RequestId } from "@gram/contracts";
 import { ProcLive } from "@gram/git";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { eventually, makeRepo, removeDir, run, tempDir, write } from "../git/test-repo.ts";
 import { markNewWorktree, worktreeHookFingerprint } from "../host/worktree-hook-source.ts";
@@ -11,7 +12,7 @@ import { localAppHeadersForTests } from "../http/local-app.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { makeRespondHandlers } from "../rpc/handlers/respond.ts";
 import { FakeAgentControl } from "./fake-agent.ts";
-import { makeRuntimeTestLayer, TEST_CONFIG } from "./test-harness.ts";
+import { makeRuntimeTestLayer, TEST_CONFIG, waitFor } from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
 import { makeWorktreeActivations, worktreeNotice } from "./worktree-activations.ts";
 
@@ -206,6 +207,7 @@ describe.skipIf(process.platform === "win32")("worktree hook activation", () => 
           const script = "#!/bin/sh\nexit 0\n";
           let failWrite = true;
           let ran = 0;
+          let hang = false;
           const activations = makeWorktreeActivations({
             dataDir,
             store: {
@@ -226,10 +228,17 @@ describe.skipIf(process.platform === "win32")("worktree hook activation", () => 
                   script,
                   fingerprint: worktreeHookFingerprint(path, script),
                 }),
-              run: () =>
-                Effect.sync(() => {
+              run: (_request, stopped) =>
+                Effect.suspend(() => {
                   ran++;
-                  return { status: "passed", durationMs: 0, log: "" };
+                  if (!hang) return Effect.succeed({ status: "passed", durationMs: 0, log: "" });
+                  const result = {
+                    status: "failed",
+                    failure: "interrupted",
+                    durationMs: 0,
+                    log: "",
+                  };
+                  return Effect.onInterrupt(Effect.never, () => stopped!({ ...result } as never));
                 }),
             },
             publish: () => Effect.void,
@@ -284,6 +293,25 @@ describe.skipIf(process.platform === "win32")("worktree hook activation", () => 
           expect(recovered?.result).toMatchObject({ status: "failed", failure: "interrupted" });
           expect((yield* store.getThread(thread.id)).worktreeHooks).toEqual([recovered]);
           expect(ran).toBe(0);
+
+          // One a stop cut off, with nothing of it left running, runs again for the next message.
+          hang = true;
+          const fresh = yield* store.updateThread(thread.id, (current) => ({
+            ...current,
+            worktreeHooks: [],
+          }));
+          const running = yield* Effect.forkScoped(activations.setup(fresh));
+          yield* waitFor(
+            "the setup hook",
+            Effect.sync(() => ran === 1),
+          );
+          yield* Fiber.interrupt(running);
+          hang = false;
+          const stopped = yield* store.getThread(thread.id);
+          expect(stopped.worktreeHooks?.[0]?.result).toMatchObject({ failure: "interrupted" });
+          const [again] = yield* activations.setup(stopped);
+          expect(again?.result.status).toBe("passed");
+          expect(ran).toBe(2);
         }).pipe(
           Effect.provide(makeRuntimeTestLayer(undefined, undefined, { ...TEST_CONFIG, dataDir })),
         );

@@ -1,11 +1,16 @@
 // @vitest-environment happy-dom
 import type { GramUIMessage } from "@gram/contracts";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TraceView } from "./trace-view";
+import { useTraceViewStore } from "./trace-view-store";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  act(() => useTraceViewStore.getState().setTiming(false));
+});
 
 const bash = (id: string, failed = false) =>
   ({
@@ -51,7 +56,7 @@ const messages = [
   },
 ] as unknown as GramUIMessage[];
 
-const show = (turn?: string) => {
+const show = (turn?: string, waiting?: ReactNode) => {
   const onTurn = vi.fn();
   const onClose = vi.fn();
   const onReveal = vi.fn();
@@ -63,6 +68,7 @@ const show = (turn?: string) => {
       subagentUsage={new Map()}
       turn={turn}
       working={false}
+      waiting={waiting}
       onTurn={onTurn}
       onClose={onClose}
       onReveal={onReveal}
@@ -71,8 +77,25 @@ const show = (turn?: string) => {
   return { onTurn, onClose, onReveal };
 };
 
+const kinds = () => screen.getAllByTestId("trace-step").map((step) => step.dataset["kind"]);
+
 describe("a thread's trace", () => {
+  it("tells what was done, without the model's time, until Timing is on", () => {
+    show();
+    expect(kinds()).toEqual(["tool", "tool"]);
+    expect(screen.getByTestId("trace-told").textContent).toBe("2 steps in 10s · 1 failed");
+    fireEvent.click(screen.getByTestId("trace-timing"));
+    expect(kinds()).toContain("model");
+    expect(screen.getByTestId("trace-summary").textContent).toContain("Model");
+  });
+
+  it("holds what waits for the person over the steps", () => {
+    show(undefined, <button type="button">Approve</button>);
+    expect(screen.getByTestId("trace-waiting").textContent).toBe("Approve");
+  });
+
   it("opens on the latest turn with tool calls, at the step that failed", () => {
+    act(() => useTraceViewStore.getState().setTiming(true));
     show();
     expect(screen.getByTestId("trace-turn").textContent).toContain("Turn 1 of 2");
     expect(screen.getAllByTestId("trace-step").map((step) => step.dataset["kind"])).toEqual([
@@ -91,7 +114,7 @@ describe("a thread's trace", () => {
 
   it("shows a selected step's input, and takes it to the conversation", () => {
     const { onReveal, onTurn, onClose } = show();
-    fireEvent.click(screen.getAllByTestId("trace-step")[1]!);
+    fireEvent.click(screen.getAllByTestId("trace-step")[0]!);
     expect(screen.getByTestId("trace-detail-input").textContent).toBe("run c1");
     fireEvent.click(screen.getByTestId("trace-reveal"));
     expect(onReveal).toHaveBeenCalledWith("a1");

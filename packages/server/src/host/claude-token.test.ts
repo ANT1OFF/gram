@@ -438,6 +438,7 @@ const fakeHosts = (
     watch: () => () => {},
     onGoing: () => () => {},
     accessFrom: () => {},
+    epochFrom: () => {},
     provisionedOrigin: undefined,
     closeProvisioned: () => {},
   };

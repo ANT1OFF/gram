@@ -5,6 +5,7 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { makeAppToolsTunnel } from "./app-tools-tunnel.ts";
 import { hostOriginGuard } from "./origin-guard.ts";
+import { gitRunsNothing } from "@gram/agents";
 import { ClaudeHost, ClaudeHostLive } from "@gram/agents/claude";
 import { AgentUnavailable, HOST_PROTOCOL_VERSION, LOCAL_HOST_ID } from "@gram/contracts";
 import { HostFailed } from "@gram/contracts/host";
@@ -26,6 +27,7 @@ import { liveScan } from "../ports/scan.ts";
 import { filesOn } from "./files.ts";
 import { foldersOn, gatedSessions } from "./folders.ts";
 import { gitOn } from "./git.ts";
+import { checkpointsOn } from "./checkpoints.ts";
 import { claudeTokenIn } from "./claude-token.ts";
 import { jobsOn } from "./jobs.ts";
 import { checksOn } from "./checks.ts";
@@ -84,6 +86,7 @@ import { foregroundOf } from "../ports/pure.ts";
 import { runCli } from "./cli.ts";
 import { operatorSignInFrom } from "./operator-sign-in-env.ts";
 import { HOST_AGENTS_ENV, hostAgentsFrom, limitedAgentHosts } from "./host-agents.ts";
+import { HOST_COMMANDS_ENV, hostCommandsFrom, withoutCommands } from "./commands-none.ts";
 import { MACHINE_MCP_SERVER_ENV, machineMcpServerFrom } from "./machine-mcp-server.ts";
 import type { HostId } from "@gram/contracts";
 import type { HostBusy } from "@gram/contracts/host";
@@ -97,6 +100,10 @@ prepareHostProcess();
 
 declare const GRAM_HOST_RELEASE: string | undefined;
 const RELEASE = typeof GRAM_HOST_RELEASE === "string" ? GRAM_HOST_RELEASE : undefined;
+
+const commands = hostCommandsFrom(process.env[HOST_COMMANDS_ENV]);
+if ("none" in commands && commands.none && process.argv[2] === "run")
+  Object.assign(process.env, gitRunsNothing(process.env));
 
 /** The descriptor the server hands the host stream on. */
 export const HOST_STREAM_FD = 3;
@@ -169,6 +176,7 @@ const hostAgents = (
             : AntigravityHostLive({
                 ownedHome: (userEnv) => prepareOwnedAntigravityHome(codexData, homedir(), userEnv),
                 geminiDir: antigravityGeminiDir(codexData),
+                startingFile: process.env["GRAM_ANTIGRAVITY_STARTING_FILE"],
               }),
         ),
       );
@@ -189,6 +197,7 @@ const hostService = (
   provisioned = false,
 ): Effect.Effect<HostService, never, Scope.Scope | Proc | Worktrees | AgentHosts | PathProbe> =>
   Effect.gen(function* () {
+    const runsNoCommands = hostId !== LOCAL_HOST_ID && !("none" in commands && !commands.none);
     const proc = yield* Proc;
     const agents = yield* AgentHosts;
     const runsCodex = yield* agents.get("codex").pipe(
@@ -311,7 +320,7 @@ const hostService = (
             ),
             Effect.orElseSucceed(() => undefined),
           );
-    return {
+    const service: HostService = {
       hello: {
         protocol: HOST_PROTOCOL_VERSION,
         hostId,
@@ -375,6 +384,7 @@ const hostService = (
                 ),
             }),
       }),
+      checkpoints: checkpointsOn(proc),
       git: gitOn(proc),
       terminals,
       sessions,
@@ -407,6 +417,7 @@ const hostService = (
       stop,
       ...(updater === undefined ? {} : { update: updater }),
     };
+    return runsNoCommands ? withoutCommands(service) : service;
   });
 
 const hostLayer = (

@@ -1,3 +1,4 @@
+import { type CardWait, type HelperRuns, makeHelperRuns } from "./helpers.ts";
 import { codexRequestId } from "./requests.ts";
 import { codexRateLimits } from "./limits.ts";
 export { codexRateLimits } from "./limits.ts";
@@ -14,6 +15,7 @@ import {
 } from "@gram/contracts";
 import { codexFailure, type CodexTurnError } from "../failure.ts";
 import { startupDiagnostic } from "./startup-diagnostic.ts";
+import { toolCallFailure } from "./tool-call-failure.ts";
 import type { ServerNotification } from "./protocol/ServerNotification.ts";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
 import { autoReviewNotice } from "./auto-review-notice.ts";
@@ -46,6 +48,8 @@ export interface CodexMapperOptions {
    * without this every command the adapter accepts unseen would flash the thread to "needs you".
    */
   readonly answersApprovals?: () => boolean;
+  /** What a helper agent's card waits for, while one is up: the thread waits with it. */
+  readonly helperAsking?: () => CardWait | undefined;
   /** The session runs on a Gram gateway profile, which changes what a 429 means. */
   readonly gateway?: boolean;
   /** The clock a compaction's `at` is read from; `Date.now` when left out. */
@@ -73,12 +77,19 @@ type Compaction = Pick<CodexCompactionPhase, "startedAt" | "trigger" | "preToken
 
 export interface CodexMapper {
   map(notification: ServerNotification): Array<AgentEvent>;
+  /**
+   * The helper agents' own threads (`map`), and their turns for a stop to end (`turns`). Their messages stay out of the transcript; one counts as
+   * background work once the turn that started it has ended, and their cards close like the thread's.
+   */
+  readonly helpers: Pick<HelperRuns, "map" | "turns">;
   /** A file change item's patches, for the approval card. */
   changes(itemId: string): ReadonlyArray<FileUpdateChange> | undefined;
   /** Finishes an open turn, e.g. when the app-server exits mid-turn. */
   flush(killed?: boolean): Array<AgentEvent>;
-  /** The status for an approval card going up, when `answersApprovals` kept Codex's own flag back. */
-  awaitingApproval(): Array<AgentEvent>;
+  /** The status for a card going up that Codex's own flag on this thread doesn't cover. */
+  awaiting(status: CardWait): Array<AgentEvent>;
+  /** The status once a helper's last card is answered, which Codex reports on the helper only. */
+  answered(): Array<AgentEvent>;
   /**
    * True while Codex's automatic approvals reviewer (`auto_review`) is deciding a request of this
    * thread's: Codex flags `waitingOnApproval` then, though nobody but the reviewer is asked.
@@ -263,7 +274,7 @@ const toolResult = (item: ThreadItem): Chunk | undefined => {
       return undefined;
     case "mcpToolCall":
       if (item.status === "completed") return available(item.result);
-      if (item.status === "failed") return failed(item.error?.message ?? "The tool call failed");
+      if (item.status === "failed") return failed(toolCallFailure(item));
       return undefined;
     case "dynamicToolCall": {
       if (item.success === null) return undefined;
@@ -335,8 +346,15 @@ export const makeCodexMapper = (options: CodexMapperOptions): CodexMapper => {
           ]
         : [],
     );
-    out.push({ type: "backgroundTasks", tasks });
+    out.push({ type: "backgroundTasks", tasks: [...tasks, ...helpers.tasks()] });
   };
+  const helpers = makeHelperRuns({
+    now: () => now(),
+    requestScope: options.requestScope,
+    leading: () => turn !== undefined,
+    changed: background,
+    fileChange: (itemId, changes) => fileChanges.set(itemId, changes),
+  });
   let manualCompaction = false;
   let contextTokens: number | undefined;
   const fileChanges = new Map<string, ReadonlyArray<FileUpdateChange>>();
@@ -379,6 +397,7 @@ export const makeCodexMapper = (options: CodexMapperOptions): CodexMapper => {
   const status = (s: AgentStatus, detail?: string): Array<AgentEvent> => {
     const compaction = compactions.values().next().value;
     if (s === "running" && compaction !== undefined) s = "compacting";
+    if (s === "running" || s === "idle") s = options.helperAsking?.() ?? s;
     if (detail === undefined && s === lastStatus) return [];
     lastStatus = s;
     return [
@@ -565,7 +584,8 @@ export const makeCodexMapper = (options: CodexMapperOptions): CodexMapper => {
     usageLedger.endTurn();
     turn = undefined;
     endedTurns.add(t.id);
-    if ([...commands.values()].some((command) => command.turn === t)) background(out);
+    if (helpers.any() || [...commands.values()].some((command) => command.turn === t))
+      background(out);
     if (t.usage !== undefined)
       out.push({
         type: "usage",
@@ -629,6 +649,7 @@ export const makeCodexMapper = (options: CodexMapperOptions): CodexMapper => {
       }
       case "item/started": {
         const { item, turnId } = notification.params;
+        helpers.note(item);
         if (
           item.type === "imageView" &&
           ((turn !== undefined && turn.id !== turnId) ||
@@ -1061,7 +1082,12 @@ export const makeCodexMapper = (options: CodexMapperOptions): CodexMapper => {
   return {
     map,
     changes: (itemId) => fileChanges.get(itemId),
-    awaitingApproval: () => status("awaitingApproval"),
+    helpers,
+    awaiting: (s) => status(s),
+    answered: () =>
+      lastStatus === "awaitingApproval" || lastStatus === "awaitingInput"
+        ? status(turn === undefined ? "idle" : "running")
+        : [],
     autoReviewing: () => reviews.size > 0,
     compactionRequested: (pending) => {
       manualCompaction = pending;
@@ -1084,7 +1110,7 @@ export const makeCodexMapper = (options: CodexMapperOptions): CodexMapper => {
         endedTurns.has(command.turn.id),
       );
       commands.clear();
-      if (hadBackground) background(out);
+      if (helpers.clear() || hadBackground) background(out);
       if (!killed) endTurn(out, "failed", "Codex stopped before the turn finished");
       return out;
     },

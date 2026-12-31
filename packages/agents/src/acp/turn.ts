@@ -22,6 +22,8 @@ export interface AcpTurnsConfig {
   readonly hasPendingRequests: () => boolean;
   readonly onStart: () => void;
   readonly onEnd: () => void;
+  /** What a message becomes before the agent is given it (`AcpHeld.said`). */
+  readonly said?: ((input: UserInput) => Promise<UserInput>) | undefined;
   readonly ensureMode: () => Promise<void>;
 }
 
@@ -58,6 +60,9 @@ export interface AcpTurns {
   readonly running: () => boolean;
   readonly current: () => Promise<void> | undefined;
   readonly start: (input: UserInput) => Promise<void>;
+  /** The agent began a turn on a prompt of its own; one Gram runs is finished first. */
+  readonly ownStarted: (id: string) => void;
+  readonly ownEnded: (id: string, stopReason: string | undefined) => void;
   /**
    * Sends `input` as a concurrent `session/prompt` into the running turn. Resolves once the agent
    * shows it took it; rejects with `SteerUnconfirmed` when that can't be known, and with any other
@@ -88,6 +93,7 @@ type SteerOutcome =
   | { readonly kind: "unconfirmed"; readonly error: unknown };
 
 interface Turn {
+  readonly agentsOwnPrompt?: string;
   readonly done: Promise<void>;
   readonly resolveDone: () => void;
   active: Prompt | undefined;
@@ -99,8 +105,10 @@ interface Turn {
 
 export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
   const { name, sessionId, connection, spec, roots, mapper, scrub, emit } = config;
+  const said = config.said ?? ((input: UserInput) => Promise.resolve(input));
   let current: Turn | undefined;
   let cancelled = false;
+  let ownNext: string | undefined;
 
   const failure = (error: unknown) =>
     signInProblem(spec, baseMessageOf(error)) ? spec.signInMessage : scrub(messageOf(error));
@@ -112,6 +120,9 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
     emit(out);
     if (current === turn) current = undefined;
     turn.resolveDone();
+    const next = ownNext;
+    ownNext = undefined;
+    if (next !== undefined && current === undefined) begin(next);
   };
 
   const endWith = (turn: Turn, reply: Reply) =>
@@ -181,12 +192,13 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
     );
   };
 
-  const start = (input: UserInput): Promise<void> => {
-    emit(mapper.started());
+  const begin = (own?: string): Turn => {
+    emit(mapper.started(own !== undefined));
     cancelled = false;
     config.onStart();
     const { promise: done, resolve: resolveDone } = Promise.withResolvers<void>();
     const turn: Turn = {
+      ...(own === undefined ? {} : { agentsOwnPrompt: own }),
       done,
       resolveDone: () => resolveDone(),
       active: undefined,
@@ -196,7 +208,14 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
       ended: false,
     };
     current = turn;
-    void promptOf(input)
+    return turn;
+  };
+
+  const start = (input: UserInput): Promise<void> => {
+    if (current?.agentsOwnPrompt !== undefined) end(current, mapper.ended(undefined));
+    const turn = begin();
+    void said(input)
+      .then((given) => promptOf(given))
       .then(async (content) => {
         const refused = spec.refuses?.(roots);
         if (refused !== undefined) return end(turn, mapper.ended(undefined, refused));
@@ -207,7 +226,7 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
         sendPrompt(turn, prompt, content);
       })
       .catch((error: unknown) => end(turn, mapper.ended(undefined, failure(error))));
-    return done;
+    return turn.done;
   };
 
   const takesSteers = (turn: Turn) =>
@@ -233,10 +252,12 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
     turn.earlierSteersDelivered = ahead.then((all) =>
       decided.then((outcome) => all && outcome.kind === "delivered"),
     );
-    const content = await promptOf(input).catch((error: unknown) => {
-      settle({ kind: "refused", error });
-      return undefined;
-    });
+    const content = await said(input)
+      .then((given) => promptOf(given))
+      .catch((error: unknown) => {
+        settle({ kind: "refused", error });
+        return undefined;
+      });
     if (content !== undefined) {
       if (!(await ahead)) {
         settle({
@@ -273,6 +294,14 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
     running: () => current !== undefined,
     current: () => current?.done,
     start,
+    ownStarted: (id) => {
+      if (current === undefined) begin(id);
+      else if (current.agentsOwnPrompt !== id) ownNext = id;
+    },
+    ownEnded: (id, stopReason) => {
+      if (ownNext === id) ownNext = undefined;
+      if (current?.agentsOwnPrompt === id) end(current, mapper.ended(stopReason));
+    },
     steerByPrompt,
     noteActivity: (toolCallId) => {
       const turn = current;

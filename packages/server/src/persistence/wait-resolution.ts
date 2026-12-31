@@ -18,17 +18,20 @@ export interface WaitResolution {
    * hasn't heard of it then, so it is news to it.
    */
   readonly thread?: ThreadId | undefined;
+  /** For `gram`: whether the item's thread is told unprompted. */
+  readonly wakes?: boolean | undefined;
 }
 
 /**
  * Whether `resolution` of `item` is news its thread is woken for: the user's own Done or Dismiss of
  * an item the thread raised (not one the user added for themselves), not its agent's or its
  * orchestrator's, nor the helper's reading of the user's message, which that message carries.
+ * Where Gram ended it, `resolution.wakes` says.
  */
 export const wakesItsThread = (item: WaitItem, resolution: WaitResolution): boolean =>
-  resolution.by === "user" &&
+  (resolution.by === "user" || (resolution.by === "gram" && resolution.wakes === true)) &&
   resolution.thread === undefined &&
-  resolution.ending !== "withdrawn" &&
+  (resolution.ending !== "withdrawn" || resolution.by === "gram") &&
   item.source !== "user";
 
 /**
@@ -64,7 +67,14 @@ export const resolvedWait = (
       : { ...rest, revision: (item.revision ?? 0) + 1 };
   if (resolution === undefined) {
     return {
-      next: item.resolvedAt === undefined ? open : { ...open, reopened: (item.reopened ?? 0) + 1 },
+      next:
+        item.resolvedAt === undefined
+          ? open
+          : {
+              ...open,
+              reopened: (item.reopened ?? 0) + 1,
+              ...(item.resolvedBy === "gram" ? { prSeen: "ended" as const } : {}),
+            },
       toldAt:
         item.resolvedAt !== undefined && told !== null && told >= item.resolvedAt
           ? null

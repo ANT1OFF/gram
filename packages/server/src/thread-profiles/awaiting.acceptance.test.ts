@@ -13,13 +13,13 @@ import {
 import type { ProfileFile, ThreadProfile } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { copyFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { ActingPerson } from "../embedding/person.ts";
 import { asServer, mayPlaceAwaited, mayReachThread, RoutedFor } from "../host/ownership.ts";
 import type { HostThreadPlaces } from "../host/thread-places.ts";
 import type { WorkerHost } from "../host/worker-host.ts";
+import { clonedTestDatabase } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { CheckoutService, TurnHooks } from "../runtime/hooks.ts";
@@ -138,11 +138,9 @@ const boot = Effect.gen(function* () {
 
 /** A data folder and a database file of a test's own, removed when it ends. */
 const workspace = Effect.gen(function* () {
-  const dir = mkdtempSync(join(tmpdir(), "gram-awaiting-"));
-  yield* Effect.addFinalizer(() =>
-    Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
-  );
-  return { dataDir: join(dir, "data"), file: join(dir, "gram.db"), dir };
+  const file = yield* clonedTestDatabase;
+  const dir = dirname(file);
+  return { dataDir: join(dir, "data"), file, dir };
 });
 
 /** What a crash leaves: the database as it stands now, for a server booted from the copy. */

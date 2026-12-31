@@ -6,6 +6,7 @@ import {
   type SavedDiff,
   type Thread,
   ThreadId,
+  TurnId,
 } from "@gram/contracts";
 import { HostDiskId } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
@@ -117,6 +118,10 @@ export const MachineMarks = Schema.Struct({
   /** Its connection was last lost then (`away`). */
   left: Schema.optionalKey(Schema.Number),
   rested: Schema.optionalKey(Schema.Array(ThreadId)),
+  /** Cut off mid-turn by its stop, every folder of theirs saved off the machine (`cutOf`). */
+  cut: Schema.optionalKey(Schema.Array(ThreadId)),
+  cutTurns: Schema.optionalKey(Schema.Record(Schema.String, TurnId)),
+  continuing: Schema.optionalKey(Schema.Array(ThreadId)),
   /** Told to come back on another disk then (`expect`). */
   expected: Schema.optionalKey(Schema.Number),
   /** Told then to let this disk it refused back in, once (`readmit`). */
@@ -222,8 +227,18 @@ export interface StopMarks {
   readonly keep: (id: HostId, threadId: ThreadId, cwd: string, record: KeptRecord) => void;
   /** What the last stop that kept anything of the folder said; kept when a stop is taken back. */
   readonly keptOf: (id: HostId, threadId: ThreadId, cwd: string) => KeptRecord | undefined;
-  /** The machine was readied to stop now, these threads' sessions put to rest for it. */
-  readonly stopped: (id: HostId, rested: ReadonlyArray<ThreadId>) => void;
+  /**
+   * The machine was readied to stop now, these threads' sessions put to rest for it. `cut` are at
+   * work with every folder saved (`cutOf`); `unsaved` are at work without, which takes back what an
+   * earlier readying of the same stop said of them.
+   */
+  readonly stopped: (
+    id: HostId,
+    rested: ReadonlyArray<ThreadId>,
+    cut?: ReadonlyArray<ThreadId>,
+    unsaved?: ReadonlyArray<ThreadId>,
+    turns?: Readonly<Record<string, TurnId>>,
+  ) => void;
   /**
    * When the machine was readied to stop. Undefined once it dialled in again or its stop was taken
    * back, and once its hold ran out with its connection never lost: it wasn't stopped after all.
@@ -289,7 +304,12 @@ export interface StopMarks {
    * first. A no-op when it owes nothing or is owed afresh since; throws `MarksNotKept` when the
    * write fails, and it stays owed.
    */
-  readonly settle: (id: HostId, generation: number) => void;
+  readonly settle: (id: HostId, generation: number, continuing?: ReadonlyArray<ThreadId>) => void;
+  /** The disk generation whose restored threads are waiting for delivery. */
+  readonly generation: (id: HostId) => number;
+  readonly continuing: (id: HostId) => ReadonlyArray<ThreadId>;
+  readonly cutTurn: (id: HostId, threadId: ThreadId) => TurnId | undefined;
+  readonly continued: (id: HostId, threadId: ThreadId, generation: number) => void;
   /** Some thread's folders couldn't be put back on the machine (`block`), owed or not. */
   readonly anyBlocked: (id: HostId) => boolean;
   /**
@@ -377,6 +397,11 @@ export interface StopMarks {
   readonly cancels: (id: HostId) => number;
   /** The threads put to rest for the machine's last stop, until each is reopened (`restedDone`). */
   readonly restedOf: (id: HostId) => ReadonlyArray<ThreadId>;
+  /**
+   * The threads the machine's last stop cut off mid-turn with all their work saved off it, while
+   * it is owed a resume on another disk. `settle` drops them, so each is carried on once at most.
+   */
+  readonly cutOf: (id: HostId) => ReadonlyArray<ThreadId>;
   /**
    * A resume of `generation` reopened the thread put to rest (or found it gone): it leaves the
    * list. Throws `MarksNotKept` when that can't be written, and nothing changes.
@@ -491,14 +516,16 @@ export const makeStopMarks = (
     const stop = record.stop;
     return stop === undefined || stop.left || now() - stop.at < holdMs ? stop : undefined;
   };
+  const stopLapsed = (record: MachineMarks): boolean =>
+    record.stop !== undefined && stopOf(record) === undefined;
   const restedIn = (record: MachineMarks): ReadonlyArray<ThreadId> =>
-    record.stop !== undefined && stopOf(record) === undefined ? [] : (record.rested ?? []);
+    stopLapsed(record) ? [] : (record.rested ?? []);
   const generationOf = (record: MachineMarks) => record.owed?.generation ?? record.generation ?? 0;
   const current = (id: HostId, generation: number | undefined) =>
     generation === undefined || generationOf(get(id)) === generation;
   const owe = (record: MachineMarks): MachineMarks => {
     const generation = (record.generation ?? 0) + 1;
-    const { back: _, stalled: __, ...rest } = record;
+    const { back: _, stalled: __, continuing: ___, ...rest } = record;
     return { ...rest, generation, owed: { progress: now(), generation } };
   };
   const oweOnOtherDisk = (record: MachineMarks): MachineMarks => {
@@ -511,7 +538,14 @@ export const makeStopMarks = (
     const owes =
       record.owed === undefined &&
       (stopOf(record)?.left === true || (told !== undefined && now() - told < EXPECT_FOR_MS));
-    const kept = { ...rest, rested: restedIn(record) };
+    const { cut, ...plain } = rest;
+    const kept = {
+      ...plain,
+      rested: restedIn(record),
+      ...(record.owed?.replaced === true && cut !== undefined && !stopLapsed(record)
+        ? { cut }
+        : {}),
+    };
     return owes ? owe(kept) : kept;
   };
 
@@ -593,14 +627,19 @@ export const makeStopMarks = (
       const saved = savedDiffs.get(id)?.get(key);
       return saved === undefined ? bare : { ...bare, saved };
     },
-    stopped: (id, threads) => {
+    stopped: (id, threads, cut = [], unsaved = [], turns = {}) => {
       const record = get(id);
-      const before = stopOf(record) === undefined ? [] : (record.rested ?? []);
+      const standing = stopOf(record) === undefined ? {} : record;
       note(id, {
         ...record,
         stop: { at: now(), left: false },
         last: now(),
-        rested: [...new Set([...before, ...threads])],
+        continuing: [],
+        cutTurns: { ...standing.cutTurns, ...turns },
+        rested: [...new Set([...(standing.rested ?? []), ...threads])],
+        cut: [...new Set([...(standing.cut ?? []), ...cut])].filter(
+          (threadId) => !unsaved.includes(threadId),
+        ),
       });
     },
     stoppedAt: (id) => stopOf(get(id))?.at,
@@ -656,13 +695,31 @@ export const makeStopMarks = (
     },
     owes: (id) => get(id).owed !== undefined,
     resumeRunning: (id) => (running.get(id)?.get(generationOf(get(id))) ?? 0) > 0,
-    settle: (id, generation) => {
+    settle: (id, generation, continuing = []) => {
       const record = get(id);
       if (record.owed === undefined || !current(id, generation)) return;
-      const { owed: _, back: __, stalled: ___, ...rest } = record;
-      commit(id, rest);
+      const { owed: _, back: __, stalled: ___, cut: ____, ...rest } = record;
+      commit(id, {
+        ...rest,
+        continuing,
+        cutTurns: continuing.length ? (record.cutTurns ?? {}) : {},
+      });
       threadsAwaiting.delete(id);
       ready(id);
+    },
+    generation: (id) => generationOf(get(id)),
+    continuing: (id) => get(id).continuing ?? [],
+    cutTurn: (id, threadId) => get(id).cutTurns?.[threadId],
+    continued: (id, threadId, generation) => {
+      if (!current(id, generation)) return;
+      const record = get(id);
+      if (!record.continuing?.includes(threadId)) return;
+      const continuing = record.continuing.filter((each) => each !== threadId);
+      commit(id, {
+        ...record,
+        continuing,
+        cutTurns: continuing.length ? (record.cutTurns ?? {}) : {},
+      });
     },
     anyBlocked: (id) => Object.keys(get(id).blocks ?? {}).length > 0,
     onOtherDisk: (id) => {
@@ -765,10 +822,7 @@ export const makeStopMarks = (
       const record = get(id);
       const owedThere = record.owedFolders?.includes(cwd) === true;
       const owed = record.owed;
-      const confirm =
-        owed !== undefined &&
-        (owed.replaced === true || owed.unknown === true) &&
-        owed.confirmed?.includes(cwd) !== true;
+      const confirm = owed !== undefined && owed.confirmed?.includes(cwd) !== true;
       if (!owedThere && !confirm) return;
       commit(id, {
         ...record,
@@ -789,12 +843,16 @@ export const makeStopMarks = (
     },
     awaited: (id) => threadsAwaiting.get(id) ?? new Set(),
     cancel: (id) => {
-      const { stop: _, expected: __, rested: ___, last: ____, ...rest } = get(id);
+      const { stop: _, expected: __, rested: ___, last: ____, cut: _____, ...rest } = get(id);
       cancels.set(id, (cancels.get(id) ?? 0) + 1);
       commit(id, rest);
     },
     cancels: (id) => cancels.get(id) ?? 0,
     restedOf: (id) => restedIn(get(id)),
+    cutOf: (id) => {
+      const record = get(id);
+      return record.owed?.replaced === true ? (record.cut ?? []) : [];
+    },
     restedDone: (id, threadId, generation) => {
       if (!current(id, generation)) throw new MarksNotKept("The machine is owed afresh.");
       const record = get(id);

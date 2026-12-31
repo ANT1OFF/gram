@@ -18,12 +18,12 @@ import { SharedFolders, type SharedNotice } from "../shared/shared-folders.ts";
  * Tells a workspace's orchestrator (a note in its next digest, which wakes it) and the person who
  * may read the workspace (a notification on the orchestrator's thread) what its shared folder's
  * sync found: a limit near or hit, files held back, deletes refused; the weekly tidy line goes to
- * the orchestrator alone. One about a thread's own write is also told to that thread, as a
+ * the orchestrator alone, with whatever digest comes next. One about a thread's own write is also told to that thread, as a
  * notice from Gram. `SharedFolders` says each
  * once per change of state; this only carries it, as a paused orchestration is told.
  */
 export const tellSharedNotice = (
-  orchestration: Pick<Orchestration["Service"], "listWorkspaces" | "addNote">,
+  orchestration: Pick<Orchestration["Service"], "listWorkspaces" | "addNote" | "noteQuietly">,
   hub: Pick<EventHub["Service"], "publish" | "publishTo">,
   notice: SharedNotice,
   runtimes?: Pick<ThreadRuntimesShape, "sendNotice">,
@@ -52,6 +52,13 @@ export const tellSharedNotice = (
       notice.kind === "bytes"
         ? []
         : [...(holder === undefined ? [] : [holder]), ...writers.map(({ id }) => id)].map(ofThread);
+    if (notice.kind === "tidy")
+      return yield* orchestration.noteQuietly(
+        notice.workspaceId,
+        notice.text,
+        [],
+        mayHaveNamedItsFiles,
+      );
     yield* orchestration.addNote(
       notice.workspaceId,
       notice.text,
@@ -59,7 +66,6 @@ export const tellSharedNotice = (
       undefined,
       mayHaveNamedItsFiles,
     );
-    if (notice.kind === "tidy") return;
     const event = {
       type: "notify" as const,
       kind: notice.level === "limit" ? ("error" as const) : ("info" as const),

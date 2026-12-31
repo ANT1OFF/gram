@@ -56,8 +56,8 @@ export type CompanionSheet =
       readonly options: readonly QuestionChoice[];
     };
 
-/** What the panel beside the chat can show: the agent's screen, its steps, a preview's page, a mock. */
-export type SideTab = "screen" | "activity" | "preview" | "mock";
+/** What the panel beside the chat can show: the agent's steps, a preview's page, a mock. */
+export type SideTab = "activity" | "preview" | "mock";
 
 /** The panel beside the chat: what was put in it, which tab is up, and whether it is folded away. */
 export interface CompanionSide {

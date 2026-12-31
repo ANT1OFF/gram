@@ -17,6 +17,7 @@ import {
   picksMismatch,
   picksOn,
   reservedSeats,
+  spawningOn,
   workersOnMachine,
 } from "./worker-packing.ts";
 import { withReserved } from "../embedding/worker-seat-upkeep.ts";
@@ -381,6 +382,10 @@ describe("a machine named for a worker, with no way round its checks", () => {
       const seat = planned!.placement.seat!;
       // No thread is on the machine yet: only this says a worker is on its way there.
       expect(reservedSeats(planned!.name)).toContain(seat);
+      const spawning = spawningOn({
+        machines: { get: (id: string) => (id === "m" ? { name: planned!.name } : undefined) },
+      });
+      expect([spawning("m"), spawning("gone")]).toEqual([true, false]);
       expect([...withReserved({ live: new Set(), any: false }, [seat]).live]).toEqual([seat]);
       const { close } = yield* prepare(planned!);
       expect(reservedSeats(planned!.name)).toContain(seat);
@@ -876,6 +881,45 @@ describe("a shared machine its provider has no room on, though under its cap", (
         expect(seated.get(name)).toEqual(["sa"]);
         expect(seated.get(instead!.name)).toEqual([planned!.placement.seat]);
       }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("puts the worker on a new shared machine while the one planned is put to rest", () =>
+    Effect.gen(function* () {
+      const { spawn, online, seated, startsOf } = yield* setup({
+        threads: () => there,
+        pausing: name,
+      });
+      online.set(name, { id, name });
+      seated.set(name, ["sa"]);
+      const { ready } = yield* prepare((yield* spawn({ shared: true }))!);
+      const instead = Exit.isSuccess(ready) ? (ready.value as SandboxPrepared).instead : undefined;
+      expect(instead).toMatchObject({ refused: name, pausing: true });
+      expect(startsOf().map((each) => each.body["name"])).toEqual([instead?.name]);
+      expect(seated.get(name)).toEqual(["sa"]);
+      // One that names the machine is refused, in words that say why.
+      const named = yield* prepare((yield* spawn({ shareWith: name }))!);
+      expect(failure(named.ready)).toContain("being put to rest");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("takes its seat on a stopped one first, then starts that one again", () =>
+    Effect.gen(function* () {
+      const { spawn, online, seated, calls, startsOf } = yield* setup({
+        threads: () => there,
+        stopped: name,
+      });
+      online.set(name, { id, name });
+      seated.set(name, ["sa"]);
+      const planned = yield* spawn({ shared: true });
+      expect(planned?.name).toBe(name);
+      expect(startsOf()).toEqual([]);
+      const { ready } = yield* prepare(planned!);
+      expect(Exit.isSuccess(ready) && (ready.value as SandboxPrepared).instead).toBeUndefined();
+      expect(seated.get(name)).toEqual(["sa", planned!.placement.seat]);
+      expect(startsOf().map((each) => each.body["name"])).toEqual([name]);
+      const order = calls.map((each) => each.call).filter((each) => each !== "choices");
+      expect(order.lastIndexOf("start")).toBeGreaterThan(order.indexOf("workers"));
     }).pipe(Effect.scoped),
   );
 

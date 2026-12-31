@@ -67,6 +67,22 @@ export const zoned = (
   return asUtc - (wallAsUtc(format, first) - first);
 };
 
+/** During a clock rollback the same wall time has two offsets. Prefer the next occurrence. */
+export const zonedReset = (
+  format: Intl.DateTimeFormat,
+  date: Wall,
+  hour: number,
+  minute: number,
+  now: number,
+) => {
+  const at = zoned(format, date, hour, minute);
+  const wall = Date.UTC(date.year, date.month, date.day, hour, minute);
+  const candidates = [at - DAY_MS, at + DAY_MS]
+    .map((sample) => wall - (wallAsUtc(format, sample) - sample))
+    .filter((candidate) => candidate > now && wallAsUtc(format, candidate) === wall);
+  return candidates.length ? Math.min(...candidates) : at;
+};
+
 export const plusDays = (date: Wall, days: number): Wall => {
   const next = new Date(Date.UTC(date.year, date.month, date.day + days));
   return { year: next.getUTCFullYear(), month: next.getUTCMonth(), day: next.getUTCDate() };

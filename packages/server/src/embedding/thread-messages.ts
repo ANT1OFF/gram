@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { mayReachThread, NOT_YOUR_MACHINE, ownersOf, RoutedFor } from "../host/ownership.ts";
+import { mayActOnThread, NOT_YOUR_WORKSPACE } from "../host/workspace-owner.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import type { Actor } from "../http/fronted-identity.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -23,6 +24,7 @@ import { resumeAfterMachineLost } from "../runtime/machine-lost.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { answer, EmbedInbound, refusal, type EmbedAnswer } from "./inbound.ts";
+import { ObjectStore } from "./object-store.ts";
 import { ActingPerson } from "./person.ts";
 import {
   attachmentsOf,
@@ -133,6 +135,7 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
     const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
     const conversations = Option.getOrUndefined(yield* Effect.serviceOption(Conversations));
     const config = yield* ServerConfig;
+    const objects = yield* ObjectStore;
 
     const asPerson = <A, E>(
       person: Actor,
@@ -141,11 +144,14 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
       payload: Record<string, unknown>,
       effect: Effect.Effect<A, E>,
       from: "here" | "outside" = "here",
-    ): Effect.Effect<A | "not-yours", E> =>
+    ): Effect.Effect<A | "not-yours", E | InvalidState> =>
       Effect.gen(function* () {
         if (!(yield* mayReachThread(store.getThread, ownerOf, threadId)))
           return "not-yours" as const;
         if (!readerMay({ subject: person.id }, readableByOf(threadId))) return "not-yours" as const;
+        const stopsForWhomeverThePlatformLets = action === "thread.interrupt";
+        if (!stopsForWhomeverThePlatformLets && !(yield* mayActOnThread(store, threadId)))
+          return yield* new InvalidState({ message: NOT_YOUR_WORKSPACE, threadId });
         yield* store.addThreadWords(
           threadId,
           from === "outside" ? { outside: [person.id] } : { people: [person.id] },
@@ -222,7 +228,7 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
           sendRpc.successSchema,
           sendRpc.errorSchema,
           Effect.andThen(
-            planned.write,
+            planned.write(objects),
             input.conversation === undefined || conversations === undefined
               ? deliver
               : Effect.andThen(

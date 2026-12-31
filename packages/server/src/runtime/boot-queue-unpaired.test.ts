@@ -22,8 +22,8 @@ const bootWith = (threads: ReadonlyArray<Thread>, paired?: (id: HostId) => boole
     const lock = yield* Semaphore.make(1);
     const deps = {
       store: {
-        listThreads: Effect.succeed(threads),
-        listQueue: () => Effect.succeed([{ id: "q1" }]),
+        loadThreads: Effect.succeed({ threads, queued: new Set(threads.map((t) => t.id)) }),
+        updateThread: () => Effect.succeed(threads[0]),
       },
       runtimes: new Map(),
       getRuntime: (threadId: ThreadId) => Effect.succeed({ threadId, lock }),
@@ -32,6 +32,7 @@ const bootWith = (threads: ReadonlyArray<Thread>, paired?: (id: HostId) => boole
           drained.push(rt.threadId);
         }),
       scheduleAccount: () => Effect.void,
+      publishUpsert: () => Effect.void,
       interrupt: () => Effect.void,
       ...(paired === undefined ? {} : { paired }),
     } as unknown as QueueMethodsDeps;
@@ -49,9 +50,10 @@ const joinedWith = (live: Readonly<Record<string, object>>) =>
     const lastError = { kind: "modelUnavailable", retryable: false, text: "No.", at: 1000 };
     const deps = {
       store: {
-        listThreads: Effect.succeed(
-          Object.keys(live).map((id) => ({ ...placed(id, HERE), lastError })),
-        ),
+        loadThreads: Effect.succeed({
+          threads: Object.keys(live).map((id) => ({ ...placed(id, HERE), lastError })),
+          queued: new Set(),
+        }),
       },
       runtimes: new Map(
         Object.entries(live).map(([threadId, rt]) => [threadId, { threadId, lock, ...rt }]),

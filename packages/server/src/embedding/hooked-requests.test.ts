@@ -2,6 +2,16 @@ import { describe, expect, it } from "vitest";
 import { endpointFrom, ServerConfig } from "../config.ts";
 import { requestActions } from "./hooked-requests.ts";
 
+const shellDetail = (input: object) =>
+  requestActions({ toolName: "Bash", input: { command: "git push", ...input } })[0]?.detail;
+
+const promptDetail = (description: string) =>
+  requestActions({
+    toolName: "mcp__my__bank__elicitation",
+    input: { server: "bank" },
+    description,
+  })[0]?.detail;
+
 describe("requestActions", () => {
   it("asks about each outward thing a shell command does", () => {
     expect(
@@ -31,6 +41,24 @@ describe("requestActions", () => {
     ).toEqual([{ action: "push", detail: { command: "git push origin HEAD:feat" } }]);
   });
 
+  it("says how else a command runs, so a yes to it is for that way alone", () => {
+    const plain = shellDetail({
+      timeout: 5,
+      description: "Push it",
+      dangerouslyDisableSandbox: false,
+    });
+    expect(plain).toEqual({ command: "git push" });
+    const ways = [
+      { dangerouslyDisableSandbox: true },
+      { cwd: "/a" },
+      { cwd: "/b" },
+      { env: { A: "secret" } },
+    ];
+    const each = ways.map(shellDetail);
+    expect(new Set([plain, ...each].map((one) => JSON.stringify(one))).size).toBe(5);
+    expect(JSON.stringify(each)).not.toContain("secret");
+  });
+
   it("asks about a connector's call, and not about Gram's own tools", () => {
     expect(
       requestActions({ toolName: "mcp__tracker__create_issue", input: { title: "Bug" } }),
@@ -51,6 +79,12 @@ describe("requestActions", () => {
       { action: "connector.call", detail: { server: "gram", tool: "x__send" } },
     ]);
     expect(endpointFrom("https://example.test/x#part", undefined)).toBeUndefined();
+  });
+
+  it("tells one prompt of a connector from another, without its words", () => {
+    expect(promptDetail("Read the balance?")).toEqual(promptDetail("Read the balance?"));
+    expect(promptDetail("Read the balance?")).not.toEqual(promptDetail("Send 10,000?"));
+    expect(JSON.stringify(promptDetail("Send 10,000?"))).not.toContain("10,000");
   });
 
   it("leaves every other request an ordinary card", () => {

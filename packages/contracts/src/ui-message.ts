@@ -22,6 +22,7 @@ import type {
   WorkerAnswer,
   WorkerReport,
 } from "./orchestration.ts";
+import type { NumberGoal } from "./number-goal.ts";
 import type { WaitData, WaitNoteData } from "./waits.ts";
 import type { WorkerQuestion } from "./worker-questions.ts";
 import type { DocCardData } from "./docs.ts";
@@ -65,7 +66,7 @@ export const MessageMetadataSchema = Schema.Struct({
   /** More than one actual wire model occurred in this MAIN turn; a single model cannot represent it. */
   modelConflict: Schema.optionalKey(Schema.Boolean),
   usage: Schema.optionalKey(UsageSummary),
-  /** On a turn's last reply, once the turn is over; absent from turns older than this field. */
+  /** On a turn's last reply, or on its input if stopped before dispatch. Absent on older turns. */
   turnEnd: Schema.optionalKey(TurnEnd),
   /**
    * When each of this message's tool calls ran, by tool call id, which the run timeline draws.
@@ -260,6 +261,11 @@ export const SessionRestartDataSchema = Schema.Struct({
    * nothing of them (`empty`).
    */
   conversationLost: Schema.optionalKey(Schema.Literals(["rebuilt", "empty"])),
+  /**
+   * Set where a branch or a rewind goes on in a new session that is given the recent turns before
+   * this mark, as the agent's own session can't be taken up again there.
+   */
+  retold: Schema.optionalKey(Schema.Literals(["branch", "rewind"])),
 });
 export type SessionRestartData = typeof SessionRestartDataSchema.Type;
 
@@ -310,6 +316,8 @@ export type DataParts = {
   /** On a user message queued by the review monitor for a person's review. */
   "human-review-notice": HumanReviewNotice;
   "babysit-report": BabysitReport;
+  /** Where Gram measured the thread's number (`measure_goal`): the goal as it stood then. */
+  "number-goal": NumberGoal;
   /** On a user message another thread sent. */
   "thread-origin": MessageOrigin;
   /** On a message an embedding host sent from one of its conversations. */

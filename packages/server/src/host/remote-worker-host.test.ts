@@ -426,6 +426,35 @@ describe("a joined machine's worker host", () => {
     }).pipe(Effect.scoped, Effect.provide(Live)),
   );
 
+  it.live("goes on with a branch origin has, and takes back only a worktree it made", () =>
+    Effect.gen(function* () {
+      const dir = tempDir();
+      yield* Effect.addFinalizer(() => Effect.sync(() => removeDir(dir)));
+      const { root, env } = project(dir);
+      const tip = run(root, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Theirs").trim();
+      run(root, "push", "-q", join(dir, "widgets.git"), `${tip}:refs/heads/fix/a`);
+      const { connection } = yield* machine(join(dir, "there"), env);
+      const host = yield* machineWorkerHost(MACHINE, connection, yield* deps());
+      const prepare = (branch: string) =>
+        host.checkouts.prepare(
+          { kind: "newWorktree", branch, base: `origin/${branch}`, fromOrigin: true },
+          [],
+          root,
+        );
+      const made = yield* prepare("fix/a");
+      expect(made).toMatchObject({ kind: "worktree", base: "origin/fix/a", hostId: MACHINE.id });
+      expect(run(made.path, "rev-parse", "HEAD").trim()).toBe(tip);
+      yield* host.checkouts.discard(made);
+      expect(existsSync(made.path)).toBe(false);
+      const there = yield* prepare("fix/a");
+      const again = yield* prepare("fix/a");
+      expect(again.path).toBe(there.path);
+      yield* host.checkouts.discard(again);
+      expect(existsSync(there.path)).toBe(true);
+      expect((yield* Effect.flip(prepare("main"))).message).toContain("is the default branch");
+    }).pipe(Effect.scoped, Effect.provide(Live)),
+  );
+
   it.live("says a folder was made again for a person only when it was", () =>
     Effect.gen(function* () {
       const dir = tempDir();
@@ -434,8 +463,8 @@ describe("a joined machine's worker host", () => {
       const repos = join(dir, "repos");
       const { connection } = yield* machine(repos, env);
       const told: Array<string> = [];
-      const madeAgain = ({ id }: Thread, cwd: string) =>
-        Effect.sync(() => void told.push(`${id} ${cwd}`));
+      const madeAgain = ({ id }: Thread, cwd: string, afresh: boolean) =>
+        Effect.sync(() => void told.push(`${id} ${cwd}${afresh ? " afresh" : ""}`));
       const host = yield* machineWorkerHost({ ...MACHINE, madeAgain }, connection, yield* deps());
       const checkout = yield* host.checkouts.prepare(
         { kind: "newWorktree", branch: "feat/lost" },
@@ -450,9 +479,21 @@ describe("a joined machine's worker host", () => {
       const clone = cloneAt(repos);
       execFileSync("git", ["-C", clone, "worktree", "prune"]);
       execFileSync("git", ["-C", clone, "branch", "-D", "feat/lost"]);
-      execFileSync("git", ["-C", clone, "remote", "set-url", "origin", join(dir, "widgets.git")]);
+      const originIs = (url: string) =>
+        execFileSync("git", ["-C", clone, "remote", "set-url", "origin", url]);
+      originIs(join(dir, "unreachable.git"));
+      const unasked = yield* Effect.flip(host.checkouts.restore(lost, undefined, true));
+      expect(unasked.message).toContain("couldn't ask origin for feat/lost");
+      expect(existsSync(checkout.path)).toBe(false);
+      expect(told).toHaveLength(1);
+      originIs(join(dir, "widgets.git"));
       expect((yield* host.checkouts.restore(lost, undefined)).kind).toBe("branchGone");
       expect(told).toHaveLength(1);
+      expect(yield* host.checkouts.restore(lost, undefined, true)).toMatchObject({
+        kind: "restored",
+        afresh: true,
+      });
+      expect(told[1]).toBe(`t-on-machine ${checkout.path} afresh`);
     }).pipe(Effect.scoped, Effect.provide(Live)),
   );
 

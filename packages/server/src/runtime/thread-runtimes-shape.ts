@@ -165,6 +165,18 @@ export interface CreateThreadInput {
    * open has to wait for the claim.
    */
   readonly deferOpen?: boolean;
+  /**
+   * The thread is a branch of another (`ThreadRuntimes.branch`): what it records of that, its name
+   * where neither a title nor an input gives one, and the messages it has from the first. An
+   * `input` is kept with them, so that it is sent even where this server stops before it was.
+   */
+  readonly branched?: {
+    readonly title: string;
+    readonly forkedFrom: NonNullable<Thread["forkedFrom"]>;
+    readonly branchedAt: NonNullable<Thread["branchedAt"]>;
+    readonly from: ThreadId;
+    readonly messages: ReadonlyArray<GramUIMessage>;
+  };
 }
 
 /** What a caller checked of a thread, for an operation to refuse once it no longer holds. */
@@ -209,6 +221,50 @@ export interface ForkOptions {
 }
 
 /**
+ * One point of a thread to branch it at or take it back to. An agent's message is the last one
+ * kept; a person's is left out with all after it.
+ */
+export interface ThreadPoint {
+  readonly thread: Thread;
+  /** The last message kept, or undefined when none is. */
+  readonly upTo: string | undefined;
+  /** The first message left out, or undefined when none is. */
+  readonly from?: Pick<HistoryRewind, "messageId" | "role" | "turnId">;
+  /** The checkpoints that hold the files of the point, the best first; none where none can. */
+  readonly files: ReadonlyArray<string>;
+  /** The point is inside a turn, where a person wrote to the agent at work: no files are saved. */
+  readonly insideTurn: boolean;
+  /** The point is the end of a thread at rest, so its files are the ones it has now. */
+  readonly now: boolean;
+  /** The agent's session that holds the point, and where in it. */
+  readonly session:
+    | {
+        readonly agentSessionId: string;
+        readonly resumeAt: string;
+        readonly codexHome?: NonNullable<Thread["codexHome"]>;
+      }
+    | undefined;
+  /** Whether that session goes on, or a new one is told the turns that are kept. */
+  readonly conversation: "kept" | "retold";
+  /** What the thread held last when it was looked at: `rewindTo` refuses once that changed. */
+  readonly seen: string;
+}
+
+export interface BranchOptions {
+  readonly id: ThreadId;
+  readonly projectRoot: string;
+  /** Where the branch works: worktrees of its own on its source's machine. */
+  readonly place: Pick<CreateThreadInput, "checkout" | "extraCheckouts" | "additionalDirectories">;
+  readonly files: "point" | "latest";
+  readonly title?: string | undefined;
+  readonly model?: ModelRef | undefined;
+  readonly mode?: PermissionMode | undefined;
+  /** Sent as its first message; without it, the branch waits. */
+  readonly input?: UserInput | undefined;
+  readonly privacy?: Pick<CreateThreadInput, "readableBy" | "readers"> | undefined;
+}
+
+/**
  * Folds `next` into a queued input from the same sender. `queuedAt` is when the item was queued and
  * `messages` how many it already holds, both as the runtime saw them since the server started: an
  * item queued before that is one message of unknown age.
@@ -233,6 +289,19 @@ export interface NoticeResult extends SendResult {
   readonly steered: boolean;
   /** It took the place of an earlier notice with the same key that was still queued. */
   readonly replaced: boolean;
+}
+
+/** A turn under way (`liveTurns`). `seq` moves whenever its feed does. */
+export interface LiveTurn {
+  readonly threadId: ThreadId;
+  readonly turnId: TurnId;
+  readonly seq: number;
+  /** Its own messages still open, in order: a subagent's are left out. */
+  readonly messages: ReadonlyArray<{
+    readonly id: MessageId;
+    readonly metadata: Readonly<Record<string, unknown>> | undefined;
+    readonly parts: GramUIMessage["parts"];
+  }>;
 }
 
 export interface ThreadRuntimesShape {
@@ -299,7 +368,10 @@ export interface ThreadRuntimesShape {
   ): Effect.Effect<NoticeResult, ThreadNotFound | InvalidState | AgentUnavailable>;
   /** Takes every notice `sendNotice` queued under a key `drop` picks out of the queue. */
   dropNotices(threadId: ThreadId, drop: (key: string) => boolean): Effect.Effect<void>;
-  /** Interrupts the running turn; after the watchdog, closes the session and resumes it. */
+  /**
+   * Stops a launch before dispatch (`launch`) or interrupts the running turn, recovering it on
+   * timeout. Once asked, it is carried out even if the caller goes away.
+   */
   interrupt(
     threadId: ThreadId,
     options?: {
@@ -314,6 +386,11 @@ export interface ThreadRuntimesShape {
        * read as refused. Absent, the agent is told nothing.
        */
       readonly by?: CutOffBy;
+      /**
+       * Whether a message still waiting for the session to open is stopped too. It is when the stop
+       * says who asked (`by`); a stop Gram makes for its own upkeep leaves it to be sent.
+       */
+      readonly launch?: boolean;
     },
   ): Effect.Effect<void, ThreadNotFound>;
   /**
@@ -534,6 +611,13 @@ export interface ThreadRuntimesShape {
    */
   readonly sendQueuedOn: (hostId: HostId) => Effect.Effect<void>;
   /**
+   * Says on each thread that isn't archived, ran on `hostId` and has messages queued that they
+   * weren't delivered, once that machine is removed for good; nothing while it is still known.
+   * Neither a boot nor the same machine's joining again sends them then: they may be long out of
+   * date. Moving the thread does, and so does the next message to it.
+   */
+  readonly leaveUnsentOn: (hostId: HostId) => Effect.Effect<void>;
+  /**
    * How many threads a quit would cut off: with a turn open (running, or waiting on an approval or an
    * answer), or with a background shell, subagent or monitor still going. Terminal tabs aren't
    * runtimes; `app.diagnostics` adds those.
@@ -580,10 +664,12 @@ export interface ThreadRuntimesShape {
     call: ToolCallRef,
   ): Stream.Stream<ToolOutputEvent, ThreadNotFound>;
   /**
-   * The thread's messages still streaming, as they stand now: a big one is stored less often than
-   * its parts complete (`PERSIST_SPACING`), so what is stored can be behind. Empty for a thread at rest.
+   * The thread's messages still streaming, as they stand now: their parts are stored
+   * up to `SAVE_WITHIN` after they complete, so what is stored can be behind. Empty for a thread at rest.
    */
   readonly liveMessages: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<GramUIMessage>>;
+  /** The turns under way, with what each has written so far. Read-only: nothing is copied. */
+  readonly liveTurns: Effect.Effect<ReadonlyArray<LiveTurn>>;
   /** Threads whose commands are running or returned since the caller's observation. */
   readonly commandThreadsOn: (
     host: HostId,
@@ -615,6 +701,40 @@ export interface ThreadRuntimesShape {
    * source session at `resumeAt`.
    */
   fork(plan: ForkPlan, options: ForkOptions): Effect.Effect<Thread, InvalidState>;
+  /**
+   * Where a thread is branched: at `messageId`, or after its last settled message. A thread at work
+   * can be, at any message before its running turn. Given a `model` of another agent, the branch is
+   * told the conversation. Refused in words for a thread that isn't a coding thread of its own.
+   */
+  branchPoint(
+    threadId: ThreadId,
+    messageId: string | undefined,
+    model?: ModelRef,
+  ): Effect.Effect<ThreadPoint, ThreadNotFound | InvalidState>;
+  /** Makes the branch, idle unless it is given an `input`. Its source is read and never changed. */
+  branch(
+    point: ThreadPoint,
+    options: BranchOptions,
+  ): Effect.Effect<Thread, InvalidState | AgentUnavailable>;
+  /** Waits until the files of the thread's last turn are saved, or won't be: that outlasts the turn. */
+  filesSettled(threadId: ThreadId): Effect.Effect<void>;
+  /** Where `rewindTo` takes a thread back to; refused in words while it is at work. */
+  rewindPoint(
+    threadId: ThreadId,
+    messageId: string,
+  ): Effect.Effect<ThreadPoint, ThreadNotFound | InvalidState>;
+  /**
+   * Takes the thread back to the point for good, and leaves it without a session until it is next
+   * written to. What waited to be sent goes too. Refused where the thread went on since the point. `files.put` puts its files back first, with the thread held at rest; `files.back`
+   * undoes that where the conversation then can't be cut.
+   */
+  rewindTo(
+    point: ThreadPoint,
+    files?: {
+      readonly put: Effect.Effect<void, GitError>;
+      readonly back: Effect.Effect<void>;
+    },
+  ): Effect.Effect<void, ThreadNotFound | InvalidState | GitError>;
   /**
    * Sets the checkout the thread is working in without touching its session (`undefined`, or its own
    * checkout, returns it there) and publishes `thread.upsert`. The path for followed worktree moves;
@@ -676,8 +796,13 @@ export interface ThreadRuntimesShape {
    * opens a session on it again: `rested`. What waited for an agent that can't run its model
    * (`restsOnModelUntil`) stays queued. `none` for a thread with no session open, and `working` for one that is at
    * work, waits on the user, is starting or has something waiting to go, which is left as it is.
+   * With `keepingCards`, a turn that only waits on cards that outlive it is ended too: they stay
+   * open, and their answer opens a session that goes on with it.
    */
-  restSession(threadId: ThreadId): Effect.Effect<"rested" | "none" | "working">;
+  restSession(
+    threadId: ThreadId,
+    options?: { readonly keepingCards?: boolean | undefined },
+  ): Effect.Effect<"rested" | "none" | "working">;
   /**
    * `restSession`, then `then` under the thread's lock when the thread is not at work, so no send
    * lands between the rest and what `then` writes: `working` and no `value` otherwise. A thread
@@ -772,12 +897,18 @@ export interface ThreadRuntimesShape {
    * thread and checkout. With `model`, the new one opens on it, another agent's or account's
    * included: the thread's model becomes it. Nothing carries over but what the caller gives the
    * new session, and with `carryTurns` the thread's recent turns, which it reads ahead of its first
-   * input (`renderFreshOn`). Returns the session left behind.
+   * input (`renderFreshOn`). `clearWait` ends a wait on the account it leaves and `dropBackup`
+   * takes the backup off a wait it keeps, each in the write that saves the model. Returns the
+   * session left behind.
    */
   freshSession(
     threadId: ThreadId,
     model?: ModelRef,
-    options?: { readonly carryTurns?: boolean },
+    options?: {
+      readonly carryTurns?: boolean;
+      readonly clearWait?: boolean;
+      readonly dropBackup?: boolean;
+    },
   ): Effect.Effect<string | undefined, ThreadNotFound | InvalidState>;
   /**
    * Starts a plain thread or worker fresh on `model`, in the same thread and checkout: for a model

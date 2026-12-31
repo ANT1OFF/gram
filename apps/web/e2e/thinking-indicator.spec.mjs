@@ -124,7 +124,7 @@ test("Codex silent item start displays Thinking, empty completion removes it, an
   });
   const tool = { type: "fileChange", id: "edit", status: "inProgress", changes: [] };
   await send(page, m.map(item(tool)));
-  await send(page, m.awaitingApproval());
+  await send(page, m.awaiting("awaitingApproval"));
   await page.evaluate(() =>
     window.gramMock.simulateRequest("t-deps", {
       kind: "approval",
@@ -354,7 +354,7 @@ test("Codex startup, tool, approval, compaction and error without a reasoning it
     page,
     m.map(item({ type: "fileChange", id: "tool", status: "inProgress", changes: [] })),
   );
-  await send(page, m.awaitingApproval());
+  await send(page, m.awaiting("awaitingApproval"));
   await expect(page.getByTestId("reasoning-note")).toHaveCount(0);
   await send(page, m.map(item({ type: "contextCompaction", id: "compact" })));
   await expect(page.getByTestId("pane-status")).toHaveText("Compacting");

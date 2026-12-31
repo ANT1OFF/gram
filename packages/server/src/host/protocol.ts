@@ -80,6 +80,7 @@ import {
   SocketServer,
 } from "../platform/unstable.ts";
 import type { HostAttachments, HostFileReads } from "./file-reads.ts";
+import { checkpointCalls, checkpointsServed, type HostCheckpoints } from "./checkpoints.ts";
 import type { HostThreadPlaces } from "./thread-places.ts";
 import { jobCalls, jobsServed, type HostJobs, type HostJobsConnection } from "./jobs.ts";
 import type { HostCheckRequest, HostChecks } from "./checks.ts";
@@ -108,16 +109,18 @@ import {
 } from "./session-connectors.ts";
 import { hostKnowsAgent, openRefusal, readableBy } from "./session-gates.ts";
 import type { HostSessionsService } from "./sessions.ts";
+import { takeEpoch } from "./server-epoch.ts";
 import { steerDelivered } from "./steer-delivery.ts";
 import type { HostTerminalsService, TerminalRoot } from "./terminals.ts";
 import type { HostLoopback } from "./loopback.ts";
-import type { HostWorktreeHooks } from "./worktree-hooks.ts";
+import { type HostWorktreeHooks, worktreeHooksServed } from "./worktree-hooks.ts";
 import {
   boundedMemorySample,
   HostMemoryEventsRpc,
   hostMemoryEvents,
   type HostMemorySample,
 } from "./memory-events.ts";
+import { HostStartWaitsRpc, startWaitsOn, type StartWaits } from "./start-waits.ts";
 import type {
   OpenSettings,
   OpenTerminal,
@@ -149,7 +152,7 @@ export interface HostClaudeToken {
   readonly forgetToken: Effect.Effect<boolean, HostFailed>;
 }
 
-const HostRpcs = BaseHostRpcs.add(HostMemoryEventsRpc);
+const HostRpcs = BaseHostRpcs.add(HostMemoryEventsRpc, HostStartWaitsRpc);
 
 /** What a host serves: its folders, worktrees, git state and port scan, and who it says it is. */
 export interface HostService {
@@ -173,6 +176,8 @@ export interface HostService {
   readonly repos: HostRepos;
   readonly worktrees: HostWorktrees;
   readonly worktreeHooks?: HostWorktreeHooks;
+  /** Its checkouts' files saved around turns; a test's host may leave them out. */
+  readonly checkpoints?: HostCheckpoints;
   readonly git: HostGit;
   readonly terminals: HostTerminalsService;
   readonly sessions: HostSessionsService;
@@ -256,7 +261,6 @@ const commandToWire = (error: ProcError) =>
 const noFolders = new HostFailed({ message: "This host doesn't list its folders." });
 const noAppTools = new HostFailed({ message: "This host carries no app-tool calls." });
 const noLoopback = new HostFailed({ message: "This host opens no loopback tunnels." });
-const noWorktreeHooks = new HostFailed({ message: "This host runs no worktree hooks." });
 const noThreadPlaces = new HostFailed({
   message: "This host makes no folders for threads started from a profile.",
 });
@@ -275,6 +279,7 @@ const handlersFor = (host: HostService) => {
   return HostRpcs.toLayer(
     HostRpcs.of({
       "host.hello": () => Effect.succeed(host.hello),
+      "host.epoch": ({ epoch }) => takeEpoch(host, epoch),
       "host.files.list": ({ path, showHidden, limit }) =>
         host.files.list(path, { showHidden, limit }),
       "host.files.search": ({ root, query, regex, caseSensitive, offset, limit }) =>
@@ -304,10 +309,10 @@ const handlersFor = (host: HostService) => {
       "host.attachments.remove": ({ threadId }) => host.attachments.remove(threadId),
       ...sharedServed(host.shared),
       ...sessionCarryServed(host.sessionCarry),
-      "host.threadPlaces.make": ({ threadId, files }) =>
+      "host.threadPlaces.make": ({ threadId, files, keep }) =>
         host.threadPlaces === undefined
           ? Effect.fail(noThreadPlaces)
-          : host.threadPlaces.make(threadId, files),
+          : host.threadPlaces.make(threadId, files, { keep: keep === true }),
       "host.threadPlaces.lay": ({ checkout, files }) =>
         host.threadPlaces === undefined
           ? Effect.fail(noThreadPlaces)
@@ -374,10 +379,6 @@ const handlersFor = (host: HostService) => {
         host.worktrees.baseBranches(repoPath).pipe(Effect.mapError(worktreeToWire)),
       "host.worktrees.create": (request) =>
         gated(host.worktrees.create(request).pipe(Effect.mapError(worktreeToWire))),
-      "host.worktreeHooks.inspect": (request) =>
-        gated(host.worktreeHooks?.inspect(request) ?? Effect.fail(noWorktreeHooks)),
-      "host.worktreeHooks.run": (request) =>
-        gated(host.worktreeHooks?.run(request) ?? Effect.fail(noWorktreeHooks)),
       "host.worktrees.remove": (request) =>
         host.worktrees.remove(request).pipe(Effect.mapError(worktreeToWire)),
       "host.worktrees.restore": (request) =>
@@ -387,6 +388,8 @@ const handlersFor = (host: HostService) => {
           .pendingPermissions(repoPath, worktreeDir)
           .pipe(Effect.mapError(worktreeToWire)),
       ...jobsServed(host.jobs, gated),
+      ...worktreeHooksServed(host.worktreeHooks, gated),
+      ...checkpointsServed(host.checkpoints, gated),
       "host.checks.run": (request) =>
         host.checks === undefined
           ? Effect.fail(new HostFailed({ message: "This machine's host runs no local checks." }))
@@ -415,6 +418,7 @@ const handlersFor = (host: HostService) => {
       "host.terminals.snapshot": ({ threadId }) => host.terminals.terminals.snapshot(threadId),
       "host.terminals.roots": () => host.terminals.roots,
       "host.sessions.open": (request) => gated(host.sessions.open(request)),
+      "host.sessions.startWaits": ({ handle }) => host.sessions.startWaits(handle),
       "host.sessions.events": ({ handle, afterSeq }) => host.sessions.events(handle, afterSeq),
       "host.sessions.ack": ({ handle, seq }) => host.sessions.ack(handle, seq),
       "host.sessions.connectorsSeen": ({ handle }) =>
@@ -651,7 +655,7 @@ export interface HostTerminalsConnection {
  * gives keep their own tags. A host that has gone has no sessions: their events end, a close finds
  * nothing to do.
  */
-export interface HostSessionsConnection {
+export interface HostSessionsConnection extends StartWaits {
   /** Fresh host-owned login metadata; unknown on an older host, failure on a failed probe. */
   readonly accountScope?: (
     agent: AgentKind,
@@ -804,6 +808,8 @@ export interface HostConnection {
   readonly worktrees: HostWorktrees;
   /** On RPC interruption the control plane records an unknown cleanup outcome; no reply is delivered. */
   readonly worktreeHooks?: HostWorktreeHooks<HostFailed | HostUnavailable>;
+  /** Absent for a host from a build that doesn't serve `checkpoints`. */
+  readonly checkpoints?: HostCheckpoints<HostFailed | HostUnavailable> | undefined;
   readonly git: HostGitConnection;
   readonly terminals: HostTerminalsConnection;
   readonly sessions: HostSessionsConnection;
@@ -1002,6 +1008,9 @@ export interface ConnectOptions {
   readonly onHello?: (hello: HostHello) => void;
   /** How often it pings the host: `HOST_PING_EVERY_MS` unless a test says otherwise. */
   readonly pingEveryMs?: number;
+  /** This server's turn at holding its records, where they are kept in a store: a host that has
+   * served a later one refuses it. */
+  readonly epoch?: number | undefined;
 }
 
 /**
@@ -1120,6 +1129,19 @@ export const connectHost = (
     if (mismatch?.kind === "capabilities") {
       return yield* unavailable(`The host doesn't serve ${mismatch.missing.join(", ")}.`);
     }
+    if (options.epoch !== undefined && hostServes(hello, "server-epoch")) {
+      yield* guarded(client["host.epoch"]({ epoch: options.epoch })).pipe(
+        Effect.timeoutOrElse({
+          duration: HELLO_TIMEOUT,
+          orElse: () => Effect.fail(unavailable("The host didn't take this server's epoch.")),
+        }),
+        Effect.mapError((error) =>
+          error._tag === "HostUnavailable"
+            ? error
+            : unavailable(`The host refused this server: ${failureText(error)}`),
+        ),
+      );
+    }
     const files: HostFiles = {
       list: (path, { showHidden, limit }) =>
         fileCall(client["host.files.list"]({ path, showHidden, limit })),
@@ -1196,8 +1218,8 @@ export const connectHost = (
       hostServes(hello, "shared-lazy"),
     );
     const threadPlaces: HostThreadPlaces = {
-      make: (threadId, laid) =>
-        invalidCall(client["host.threadPlaces.make"]({ threadId, files: laid })),
+      make: (threadId, laid, how) =>
+        invalidCall(client["host.threadPlaces.make"]({ threadId, files: laid, ...how })),
       lay: (checkout, laid) =>
         invalidCall(client["host.threadPlaces.lay"]({ checkout, files: laid })),
       remove: (threadId) =>
@@ -1213,16 +1235,10 @@ export const connectHost = (
       list: (repoPath, { openCheckouts }) =>
         worktreeCall(client["host.worktrees.list"]({ repoPath, openCheckouts })),
       baseBranches: (repoPath) => worktreeCall(client["host.worktrees.baseBranches"]({ repoPath })),
-      create: (request) =>
+      create: ({ repoPath, branch, base, fromOrigin, untrusted, openCheckouts }) =>
         worktreeCall(
           client["host.worktrees.create"](
-            defined({
-              repoPath: request.repoPath,
-              branch: request.branch,
-              base: request.base,
-              untrusted: request.untrusted,
-              openCheckouts: request.openCheckouts,
-            }),
+            defined({ repoPath, branch, base, fromOrigin, untrusted, openCheckouts }),
           ),
         ),
       remove: (request) =>
@@ -1245,6 +1261,7 @@ export const connectHost = (
               worktreeDir: request.worktreeDir,
               branch: request.branch,
               fromPr: request.fromPr,
+              afresh: request.afresh,
               untrusted: request.untrusted,
               openCheckouts: request.openCheckouts,
             }),
@@ -1402,6 +1419,7 @@ export const connectHost = (
               }),
             );
       },
+      startWaits: startWaitsOn(hello, (at) => hostStream(client["host.sessions.startWaits"](at))),
       events: (handle, afterSeq) =>
         hostStream(client["host.sessions.events"]({ handle, afterSeq })),
       ack: (handle, seq) =>
@@ -1609,6 +1627,9 @@ export const connectHost = (
               run: (request) => hookCall(client["host.worktreeHooks.run"](request)),
             },
           }
+        : {}),
+      ...(hostServes(hello, "checkpoints")
+        ? { checkpoints: checkpointCalls(client, hookCall) }
         : {}),
       ...(hello.capabilities.includes("checks") ? { checks } : {}),
       repos: {

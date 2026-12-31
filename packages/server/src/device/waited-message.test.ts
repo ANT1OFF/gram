@@ -12,7 +12,7 @@ import {
 import * as Effect from "effect/Effect";
 import { ActingPerson } from "../embedding/person.ts";
 import { SqlClient } from "../platform/unstable.ts";
-import { RuntimeTestLayer } from "../runtime/test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer } from "../runtime/test-harness.ts";
 import {
   ADA,
   BO,

@@ -1,22 +1,14 @@
 import type { OutwardGate } from "@gram/agents";
-import { gateHoldsInMode as codexGateHoldsInMode } from "@gram/agents/codex";
 import {
   type AgentKind,
-  type AgentModel,
   AppToolError,
   type Autonomy,
-  autonomyOf,
-  type CatalogueRow,
   connectorEntryProblem,
-  customModelsOf,
   type GitState,
-  hostCandidates,
   type HostId,
-  hostListing,
   InvalidState,
   isLocalHost,
   type LimitWait,
-  listedRow,
   type ModelRef,
   NotFound,
   type OrchestratorCharter,
@@ -25,24 +17,21 @@ import {
   type ProjectId,
   type PrStatus,
   type RequestId,
-  resolveModel,
   type RosterModel,
-  rosterModelHere,
   type ServerEvent,
   type Thread,
   ThreadId,
   type TurnId,
-  withCustomModels,
-  type WorkerModel,
   type WorkspaceId,
   type WorkspaceState,
+  hostOf,
+  effectiveCheckout,
 } from "@gram/contracts";
 import { Proc, samePathKey, tryRepoRoots } from "@gram/git";
 import * as Clock from "effect/Clock";
 import type * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
@@ -61,11 +50,8 @@ import { withOwnedBranch } from "../../git/worker-pr.ts";
 import { makeKeyedLock, type KeyedLock } from "../../git/keyed-lock.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
 import { AgentHosts } from "../../runtime/agent-hosts.ts";
-import { AGENT_NAMES } from "../../runtime/agent-names.ts";
 import { makeThreadCreator } from "../../runtime/create-in-checkout.ts";
 import { CheckoutService } from "../../runtime/hooks.ts";
-import { availableHere } from "../../runtime/model-slots.ts";
-import { selectableModels } from "../../runtime/model-efforts.ts";
 import { UsageLimitPoller } from "../../usage/limit-poller.ts";
 import { UsageLimitReadings } from "../../usage/limit-readings.ts";
 import { ThreadPlans } from "../../plans/service.ts";
@@ -95,24 +81,17 @@ import {
 } from "../outbox.ts";
 import { ComposerPresence } from "../../runtime/composer-presence.ts";
 import {
-  ADMITTED,
   admittedForRole,
   checkWorkerSend,
   gateNeeds,
-  gateOfAutonomy,
   hasAuthority,
   isDelegated,
-  kindName,
-  narrowsConnectors,
   refusal,
-  workerModelUnavailable,
   hasAuto,
-  startModeFor,
   type PrWakeFired,
   type PendingReason,
   type PrMark,
   type RosterCatalogue,
-  type RosterUnavailable,
   userHoldLapsesAt,
   matchWorkerModel,
   closestWorkerModel,
@@ -120,17 +99,18 @@ import {
   workerModelLabel,
 } from "../rules.ts";
 import type { OrchestrationShape } from "./shape.ts";
-import { type ListedMachine, RemoteHosts } from "../../host/remote-hosts.ts";
+import { gateHoldsIn, makeRoster, type RosterHolder, type WorkerModelsHere } from "./roster.ts";
+import { forMachine } from "../../host/headless.ts";
+import { RemoteHosts } from "../../host/remote-hosts.ts";
 import type { OwnerOf } from "../../host/ownership.ts";
 import { WorkerHosts } from "../../host/worker-host.ts";
 import { Conversations } from "../../embedding/conversations.ts";
 import { workerMachinesOffered } from "./worker-machines-offered.ts";
 import { heldBriefOf } from "../limit-pause.ts";
-import { prMarkOf } from "./pr-mark.ts";
+import { keptPrMark, prMarkOf } from "./pr-mark.ts";
 import { DecisionHook } from "../../embedding/decision-hook.ts";
-import { holdsNoGate, needsFullLine } from "../gate-needs.ts";
 
-export { prMarkOf };
+export { keptPrMark, prMarkOf };
 
 /** How long wake reasons collect before the orchestrator gets its digest. */
 export const DEFAULT_WAKE_DEBOUNCE = Duration.seconds(60);
@@ -245,31 +225,6 @@ export const OTHER_WORKER_MODELS_LINE =
   "other worker models: allowed. Prefer the worker models below and their notes; go beyond them only when none fits the work or a council needs a model they lack, on a model a harness lists on the user's own login or on a gateway profile one of them uses, named as agent:model, at effort high or below. Say which model and why";
 export const OTHER_WORKER_MODELS_SETTING =
   "Let the orchestrator use other models when none of these fit (Settings → Workspaces → Models)";
-
-/**
- * A model off the roster `named` resolves to (`otherWorkerModels`): the model to run, at Standard
- * speed and high effort or below, or why the one it names can't run here. `undefined` when no
- * harness here lists it.
- */
-export type OtherWorkerModel = { readonly model: ModelRef } | { readonly why: string } | undefined;
-
-const atHigh = (efforts: ReadonlyArray<string> | undefined) => {
-  const variant = (["high", "medium", "low"] as const).find((each) => efforts?.includes(each));
-  return variant === undefined ? {} : { variant };
-};
-
-/** The charter's roster as it runs here (`rosterHere`), which `workerModel` picks from. */
-export interface WorkerModelsHere {
-  /** In the charter's order. */
-  readonly roster: ReadonlyArray<RosterModel>;
-  readonly unavailable: RosterUnavailable;
-  /** Its agents' model catalogues, which name a model by alias, pinned id or display name. */
-  readonly catalogue?: RosterCatalogue | undefined;
-  /** Resolves a model off the roster, for a charter with `otherWorkerModels` on. */
-  readonly other?:
-    | ((named: string, profileId?: string | undefined) => Effect.Effect<OtherWorkerModel>)
-    | undefined;
-}
 
 /**
  * `named` as one of the charter's worker models, of an agent kind admitted for workers. An entry
@@ -389,21 +344,12 @@ export type Signal =
   | { readonly type: "outboxUnreadable"; readonly workspaceId: WorkspaceId }
   | { readonly type: "boot" };
 
-const CATALOGUE_WAIT = "3 seconds";
-
 const NO_AUTHORITY =
   "This thread is not its workspace's orchestrator, so this tool does nothing here.";
 
 export const toolError = (tool: string, message: string) => new AppToolError({ tool, message });
 
 /** The model catalog the joined machine reports for this agent. */
-export const placedModelsOf = (machine: ListedMachine | undefined, agent: AgentKind) =>
-  agent === "claude" ? machine?.models : agent === "copilot" ? undefined : machine?.[agent]?.models;
-
-/** The adapter's word on whether `kind`'s outward gate holds in `mode`; Claude's hook asks in every mode. */
-export const gateHoldsIn = (kind: AgentKind, mode: PermissionMode): boolean =>
-  kind === "codex" ? codexGateHoldsInMode(mode) : kind === "claude";
-
 export const clipped = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
@@ -613,207 +559,31 @@ export const makeOrchestrationKit = Effect.gen(function* () {
   const composerPresence = Option.getOrUndefined(yield* Effect.serviceOption(ComposerPresence));
   const eventSink = Option.getOrUndefined(yield* Effect.serviceOption(EventSink));
   const creator = makeThreadCreator({ store, checkouts, runtimes });
-  const catalogueListings = yield* FiberSet.make();
 
-  const rosterHere = (
-    allowed: ReadonlyArray<WorkerModel>,
-    charter: OrchestratorCharter,
-    hostId?: HostId,
-  ) =>
-    Effect.gen(function* () {
-      const profiles = yield* store.listProfiles;
-      const settings = yield* store.getSettings;
-      const own = new Map<AgentKind, ReadonlyArray<string> | undefined>();
-      const catalogue = new Map<AgentKind, ReadonlyArray<CatalogueRow>>();
-      const listings = new Map<AgentKind, ReadonlyArray<AgentModel>>();
-      const catalogueOf = (agent: AgentKind) =>
-        Effect.gen(function* () {
-          if (own.has(agent)) return own.get(agent);
-          const listing = (yield* hosts.get(agent)).listModels().pipe(Effect.option);
-          const found =
-            agent === "codex"
-              ? yield* listing
-              : yield* Fiber.join(yield* FiberSet.run(catalogueListings, listing)).pipe(
-                  Effect.timeout(CATALOGUE_WAIT),
-                  Effect.orElseSucceed(() => Option.none()),
-                );
-          const listed = Option.isNone(found)
-            ? undefined
-            : withCustomModels(found.value, customModelsOf(settings, agent));
-          if (listed !== undefined) {
-            catalogue.set(agent, listed);
-            listings.set(agent, listed);
-          }
-          const ids = listed?.map((each) => each.id);
-          own.set(agent, ids);
-          return ids;
-        }).pipe(Effect.orElseSucceed(() => undefined));
-      const unavailableHere = (model: Pick<ModelRef, "agent" | "model" | "profileId">) =>
-        Effect.gen(function* () {
-          if (model.profileId === undefined) yield* catalogueOf(model.agent);
-          const context = {
-            profiles,
-            ownModels: own.get(model.agent),
-            customModels: customModelsOf(settings, model.agent).map((each) => each.id),
-            gated: gateOfAutonomy(autonomyOf(charter)) !== undefined,
-            gateReady: yield* nativeGateReady(model.agent),
-            connectorsNarrowed: narrowsConnectors(charter),
-          };
-          const mode = startModeFor(
-            model.agent,
-            settings,
-            charter,
-            yield* autoHere(
-              model.agent,
-              gateOfAutonomy(autonomyOf(charter)),
-              model.profileId !== undefined,
-            ),
-          );
-          const unavailable = workerModelUnavailable({ model, ...context });
-          if (unavailable !== undefined) return unavailable;
-          if (holdsNoGate(model.agent) && (yield* hookOn)) return needsFullLine(model.agent, true);
-          const needs = gateNeeds({
-            model,
-            gate: gateOfAutonomy(autonomyOf(charter)),
-            mode,
-            hasGatewayProfile: true,
-            gateHoldsInMode: gateHoldsIn(model.agent, mode),
-          });
-          if (needs === "harness") return needsFullLine(model.agent, false);
-          return needs === "mode"
-            ? `workers start in ${mode} mode here, in which a ${kindName(model.agent)} worker can't ask before a push; pick another worker mode in Settings → Workspaces, or set the workspace's autonomy to Full`
-            : undefined;
-        });
-      const roster: Array<RosterModel> = [];
-      const unavailable = new Map<number, string>();
-      const following = allowed.some((entry) => "tier" in entry);
-      const placedMachine =
-        hostId === undefined ? undefined : joinedMachines().find((m) => m.id === hostId);
-      const placed = placedMachine?.models;
-      const placedCodex = placedMachine?.codex?.models;
-      const placedOpenCode = placedMachine?.opencode?.models;
-      const available = !following
-        ? {}
-        : placed !== undefined
-          ? {
-              claude: hostCandidates(placed),
-              ...(placedCodex === undefined ? {} : { codex: placedCodex }),
-              ...(placedOpenCode === undefined ? {} : { opencode: placedOpenCode }),
-            }
-          : yield* availableHere(hosts);
-      const machineName = placedMachine?.name;
-      for (const [index, stored] of allowed.entries()) {
-        const { entry, missing } = rosterModelHere(stored, available);
-        if (missing !== undefined) {
-          roster.push(entry);
-          unavailable.set(index, missing);
-          continue;
-        }
-        const machineList = placedModelsOf(placedMachine, entry.agent);
-        if (
-          machineList !== undefined &&
-          !("tier" in stored) &&
-          entry.profileId === undefined &&
-          hostListing(machineList, entry.model) === undefined
-        ) {
-          const cli = AGENT_NAMES[entry.agent];
-          roster.push(entry);
-          unavailable.set(
-            index,
-            `${machineName ?? "that machine"}'s ${cli} doesn't list ${entry.model}; pick another model, or update ${cli} there`,
-          );
-          continue;
-        }
-        roster.push(entry);
-        const why = yield* unavailableHere(entry);
-        if (why !== undefined) unavailable.set(index, why);
-      }
-      const other = (named: string, profileId?: string): Effect.Effect<OtherWorkerModel> =>
-        Effect.gen(function* () {
-          const wanted = named.trim();
-          const prefixed = /^([a-z]+):(.+)$/i.exec(wanted);
-          const scoped = ADMITTED.worker.find((agent) => agent === prefixed?.[1]?.toLowerCase());
-          const asked = scoped === undefined ? wanted : prefixed![2]!.trim();
-          const found: Array<ModelRef> = [];
-          for (const agent of scoped === undefined ? ADMITTED.worker : [scoped]) {
-            if (profileId === undefined) {
-              yield* catalogueOf(agent);
-              const listed = resolveModel(listings.get(agent), asked);
-              if (listed.ok) {
-                found.push({
-                  agent,
-                  model: listed.row.id,
-                  speed: "standard",
-                });
-              }
-            }
-            const used = new Set(
-              roster.flatMap((entry) =>
-                entry.agent === agent && entry.profileId !== undefined ? [entry.profileId] : [],
-              ),
-            );
-            for (const profile of profiles) {
-              if (!used.has(profile.id) || (profileId !== undefined && profile.id !== profileId))
-                continue;
-              const row = profile.models.find((each) => each.id === asked);
-              if (row === undefined) continue;
-              found.push({
-                agent,
-                model: row.id,
-                profileId: profile.id,
-                speed: "standard",
-              });
-            }
-          }
-          if (found.length === 0) return undefined;
-          const agents = new Set(found.map((each) => each.agent));
-          if (agents.size > 1) {
-            return {
-              why: `more than one harness lists it, so name it as agent:model (${[...agents].map((agent) => `${agent}:${asked}`).join(" or ")})`,
-            };
-          }
-          let first: string | undefined;
-          for (const model of found) {
-            const why = yield* unavailableHere(model);
-            if (why === undefined) {
-              const efforts = yield* selectableModels(
-                store,
-                hosts,
-                model.agent,
-                model.profileId,
-              ).pipe(
-                Effect.map((models) => listedRow(models, model.model)?.efforts ?? []),
-                Effect.orElseSucceed((): ReadonlyArray<string> => []),
-              );
-              return { model: { ...model, ...atHigh(efforts) } };
-            }
-            first ??= why;
-          }
-          return { why: first! };
-        });
-      return {
-        roster,
-        unavailable: unavailable,
-        catalogue: catalogue,
-        other,
-      };
-    });
+  const rosterHere = yield* makeRoster({
+    store,
+    hosts,
+    hookOn,
+    joinedMachines,
+    nativeGateReady,
+    autoHere,
+  });
 
   const workerModelsHere = (
-    caller: Pick<Thread, "model">,
+    caller: Pick<Thread, "model"> & RosterHolder,
     charter: OrchestratorCharter,
     hostId?: HostId,
   ): Effect.Effect<WorkerModelsHere | undefined> =>
     charter.workerModels !== undefined
-      ? rosterHere(charter.workerModels, charter, hostId)
+      ? rosterHere(charter.workerModels, charter, hostId, caller)
       : charter.otherWorkerModels !== true
         ? Effect.succeed(undefined)
-        : rosterHere([], charter, hostId).pipe(
+        : rosterHere([], charter, hostId, caller).pipe(
             Effect.map((here) => ({ ...here, roster: ownWorkerModel(caller) })),
           );
 
   const rosterFor = (
-    caller: Pick<Thread, "model">,
+    caller: Pick<Thread, "model"> & RosterHolder,
     charter: OrchestratorCharter,
     hostId?: HostId,
   ) =>
@@ -823,7 +593,7 @@ export const makeOrchestrationKit = Effect.gen(function* () {
           unavailable: new Map<number, string>(),
           catalogue: new Map() as RosterCatalogue,
         })
-      : rosterHere(charter.workerModels, charter, hostId);
+      : rosterHere(charter.workerModels, charter, hostId, caller);
 
   const debounce = config.orchestrationDebounce ?? DEFAULT_WAKE_DEBOUNCE;
   const maxWait = Duration.times(debounce, WAKE_MAX_WAIT_WINDOWS);
@@ -1212,7 +982,9 @@ export const makeOrchestrationKit = Effect.gen(function* () {
         model,
         gate,
         hasGatewayProfile,
-        gateReady: yield* nativeGateReady(model.agent),
+        gateReady: yield* nativeGateReady(model.agent).pipe(
+          forMachine(thread === undefined ? undefined : hostOf(effectiveCheckout(thread))),
+        ),
         codexHome:
           thread?.model.agent === model.agent &&
           thread.model.profileId === model.profileId &&

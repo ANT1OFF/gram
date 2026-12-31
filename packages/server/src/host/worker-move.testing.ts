@@ -37,7 +37,9 @@ import { TEST_CONFIG } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { makeAdmission } from "./admission.ts";
+import { checkpointsOn } from "./checkpoints.ts";
 import { attachmentsOnHost, fileReadsOn } from "./file-reads.ts";
+import { cloneWorktrees } from "./clone-worktrees.ts";
 import { filesOn } from "./files.ts";
 import { gitOn } from "./git.ts";
 import { readHostConfig, writeJoined } from "./host-config.ts";
@@ -256,8 +258,9 @@ export const startHost = (
         reads: fileReadsOn(proc),
         attachments: yield* attachmentsOnHost(mkdtempSync(join(tmpdir(), "gram-move-attached-"))),
         repos: { ...reposOn(proc, join(disk.home, "repos")), ensure },
-        worktrees,
+        worktrees: cloneWorktrees(proc, worktrees),
         git: gitOn(proc),
+        checkpoints: checkpointsOn(proc),
         terminals: yield* terminalsOnHost,
         sessions,
         sessionCarry: sessionCarryOn({

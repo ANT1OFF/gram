@@ -1,4 +1,4 @@
-import type { HostId, Thread, WorkspaceId } from "@gram/contracts";
+import type { HostId, WorkspaceId } from "@gram/contracts";
 import {
   isSharedHeldName,
   isSharedPath,
@@ -6,6 +6,7 @@ import {
   SHARED_STORE_MAX_BYTES,
   type SharedEntry,
 } from "@gram/contracts/server";
+import { settleAll } from "./store-settle.ts";
 import { failureKind, stageConflicts } from "./store-conflicts.ts";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -16,9 +17,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as Queue from "effect/Queue";
 import { lstat, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { durableCommit } from "../persistence/durable-commit.ts";
-import type { SqlClient } from "../platform/unstable.ts";
-import { type SharedChange, sharedLog, type SharedVersion, soleThreadOf } from "./shared-log.ts";
+import { type SharedChange, type SharedVersion, soleThreadOf } from "./shared-log.ts";
 import { type BodyKept, isSha256, storeBodies } from "./store-bodies.ts";
 import {
   handedToStore,
@@ -32,7 +31,7 @@ import {
 import { storeSweep, sweepHolds } from "./store-sweep.ts";
 import type { SharedSide } from "./sync.ts";
 import { goneByName, type SharedTree } from "./tree.ts";
-import type { SharedRoundStore, SharedStore, SharedStoreTrouble } from "./store-contract.ts";
+import type { SharedRoundStore, SharedStore, SharedStoreOptions } from "./store-contract.ts";
 import {
   asLogged,
   type SharedListed,
@@ -88,38 +87,9 @@ const lastPart = (write: Parameters<SharedSide["write"]>[0]) =>
  * never a body that listing saw on disk or that a job or a tool's call under way holds
  * (`SweepGuard`). Each listing also keeps again the body of a current version the store lacks.
  */
-export const makeSharedStore = (
-  dataDir: string,
-  options: {
-    readonly sql: SqlClient.SqlClient;
-    /** The threads now, to name the one that wrote a change when it was alone on its machine. */
-    readonly threads: Effect.Effect<ReadonlyArray<Thread>>;
-    /** Told each outcome: `true` while `trouble` holds for the workspace, `false` once it doesn't. */
-    readonly trouble: (
-      workspaceId: WorkspaceId,
-      trouble: SharedStoreTrouble,
-      holds: boolean,
-      path: string,
-      version?: string,
-      outage?: boolean,
-    ) => Effect.Effect<void>;
-    readonly stopped?: (workspaceId: WorkspaceId, paths: readonly string[]) => Effect.Effect<void>;
-    readonly every: Duration.Input;
-    readonly maxBytes?: number;
-    /** How long an earlier version is kept once replaced; `SHARED_STORE_KEEP_FOR` unless given. */
-    readonly keepFor?: Duration.Input;
-    /** How long what an archive took out is kept; `SHARED_ARCHIVE_KEEP_FOR` unless given. */
-    readonly archiveKeepFor?: Duration.Input;
-    /** Run with each age sweep: the folder as the log has it, for the orchestrator's tidy line. */
-    readonly swept?: (
-      workspaceId: WorkspaceId,
-      latest: ReadonlyMap<string, SharedVersion>,
-      now: number,
-    ) => Effect.Effect<void>;
-  },
-) =>
+export const makeSharedStore = (dataDir: string, options: SharedStoreOptions) =>
   Effect.gen(function* () {
-    const log = sharedLog(options.sql);
+    const { log } = options;
     const bodies = storeBodies(dataDir, options.maxBytes ?? SHARED_STORE_MAX_BYTES);
     const workers = yield* FiberMap.make<WorkspaceId>();
     const scope = yield* Effect.scope;
@@ -727,7 +697,7 @@ export const makeSharedStore = (
                 held.push(holding(workspaceId, sha256s));
                 heldByCall.set(workspaceId, held);
               },
-              durably: (effect) => durableCommit(options.sql, effect),
+              durably: log.durably,
             }),
           };
         }),
@@ -741,6 +711,7 @@ export const makeSharedStore = (
       within(WAIT_FOR_WHAT_TOOLS_DELETED, log.tombstones(workspaceId));
 
     return {
+      settle: settleAll(queues, offer, pass),
       intended,
       watch,
       claimReplaced,

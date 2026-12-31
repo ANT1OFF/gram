@@ -33,7 +33,7 @@ export const DRAFT_TYPED_WITHIN_MS = 10_000;
 export const DRAFT_PRE_WAKE_AGAIN_MS = 10 * 60_000;
 const BACK_LOOK = "1 second";
 
-export type PreWakeReason = "wake" | "draft" | "routine";
+export type PreWakeReason = "wake" | "draft" | "routine" | "person";
 
 export interface MachinePreWakeShape {
   /**

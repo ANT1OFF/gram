@@ -12,6 +12,7 @@ import { SqlClient, SqlStatement } from "../platform/unstable.ts";
 import { migrations, migratorOptions } from "./migrations.ts";
 import { intentDecision } from "../app-tools/merge-decisions.ts";
 import { MergeFence } from "./merge-fence.ts";
+import { clonedTestStore } from "./test-database.ts";
 import { ThreadStore } from "./thread-store.ts";
 
 // Invented repositories and threads only: no real pull request, account or database.
@@ -371,7 +372,7 @@ describe("recording a merge decision", () => {
         actor: "user",
       });
       expect(yield* store.prMergeDecision({ ...pr, number: 13 })).toBeUndefined();
-    }).pipe(Effect.provide(ThreadStore.layerSqlite(":memory:"))),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   const writer = Effect.gen(function* () {
@@ -406,7 +407,7 @@ describe("recording a merge decision", () => {
       const after = yield* store.getThread(thread.id);
       expect(after.boundPr).toEqual(stored.boundPr);
       expect(after.extraPrs).toEqual(stored.extraPrs);
-    }).pipe(Effect.provide(ThreadStore.layerSqlite(":memory:"))),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   for (const failing of ["decision", "thread"] as const)
@@ -438,7 +439,7 @@ describe("recording a merge decision", () => {
         expect((yield* store.prMergeDecision({ ...pr, number: 13 })) === undefined).toBe(
           failing === "decision",
         );
-      }).pipe(Effect.provide(ThreadStore.layerSqlite(":memory:"))),
+      }).pipe(Effect.provide(clonedTestStore)),
     );
 
   it.effect("each decision is written inside a FULL-sync transaction, and NORMAL comes back", () =>
@@ -498,7 +499,7 @@ describe("recording a merge decision", () => {
       yield* store.recordPrMergeDecision({ ...pr, kind: "armed", actor: "later" });
       expect(yield* store.resolveMergeRequest(thread.id, card, declined)).toBe(false);
       expect(yield* store.prMergeDecision(pr)).toMatchObject({ kind: "armed", actor: "later" });
-    }).pipe(Effect.provide(ThreadStore.layerSqlite(":memory:"))),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect("a freeze ending claims a restore only over its evidence, with no veto or card", () =>
@@ -532,7 +533,7 @@ describe("recording a merge decision", () => {
         kind: "armed",
         actor: "freeze",
       });
-    }).pipe(Effect.provide(ThreadStore.layerSqlite(":memory:"))),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 
   it.effect("an arm the store's guards undo keeps the earlier stop", () =>
@@ -559,6 +560,6 @@ describe("recording a merge decision", () => {
       );
       expect(written.boundPr).toBeUndefined();
       expect(yield* store.prMergeDecision(pr)).toMatchObject({ kind: "stopped", actor: "earlier" });
-    }).pipe(Effect.provide(ThreadStore.layerSqlite(":memory:"))),
+    }).pipe(Effect.provide(clonedTestStore)),
   );
 });

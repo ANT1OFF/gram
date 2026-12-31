@@ -44,6 +44,8 @@ export interface RuntimeObserver {
   /** Substantive main-turn output; framing and nested lanes do not qualify. */
   onTurnProgress?(threadId: ThreadId, model: ModelRef, turnId: TurnId): Effect.Effect<void>;
   onTurnEnd?(thread: Thread, end: ObservedTurnEnd): Effect.Effect<void>;
+  /** The thread's files were put back as they were at an earlier point, with no turn running. */
+  onFilesRestored?(thread: Thread): Effect.Effect<void>;
   /** The agent started or stopped retrying (a rate limit), which `thread.status` shows as `running`. */
   onRetrying?(threadId: ThreadId, retrying: boolean): Effect.Effect<void>;
   /** A running tool's silence flag changed; `undefined` means progress resumed or its turn ended. */

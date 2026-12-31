@@ -28,8 +28,8 @@ export const packFailure = (
  * Fetches a package with the user's own `npm pack`, so npm applies its own registry, auth,
  * proxy and release-age settings.
  * Gram never reads `.npmrc` itself (it holds tokens). `--ignore-scripts` keeps npm from
- * running anything: a registry package needs no lifecycle script to be packed, and Codex's and
- * Copilot's platform packages have none. No npm means no install, never a fallback to another source.
+ * running anything: a registry package needs no lifecycle script to be packed, and Codex's
+ * platform packages have none. No npm means no install, never a fallback to another source.
  */
 export const npmPackDownloader = (
   proc: ProcShape,

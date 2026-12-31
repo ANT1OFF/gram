@@ -377,6 +377,10 @@ describe("a hosted server", () => {
       bundle: { format: 1, exportedAt: 1_000 },
     });
     expect(fake.state.exported).toEqual([{ workspaceId: "w1", threadId: "t-1" }]);
+    // One of ordinary length is larger than any other answer.
+    const long = { format: 1, exportedAt: 1_000, messages: ["x".repeat(300 * 1024)] };
+    fake.state.exportAnswer = { status: 200, body: { bundle: long } };
+    expect(await exportHostedThread(asked)).toEqual({ ok: true, bundle: long });
     // Its word, when it says no: an organisation that keeps its threads, say.
     fake.state.exportAnswer = {
       status: 403,

@@ -532,6 +532,16 @@ function ThreadPane({
               working={
                 status === "running" || status === "needsApproval" || status === "needsInput"
               }
+              waiting={
+                summary.pendingRequests.length > 0 ? (
+                  <RequestCards
+                    threadId={threadId}
+                    requests={summary.pendingRequests}
+                    focused={focused}
+                    thread={thread}
+                  />
+                ) : undefined
+              }
               onReveal={reveal}
             />
           )}
@@ -577,12 +587,14 @@ function ThreadPane({
                 {thread.spawnedBy === undefined && !conversationOnly && (
                   <RecapCard threadId={threadId} focused={focused} />
                 )}
-                <RequestCards
-                  threadId={threadId}
-                  requests={summary.pendingRequests}
-                  focused={focused}
-                  thread={thread}
-                />
+                {!traceShown && (
+                  <RequestCards
+                    threadId={threadId}
+                    requests={summary.pendingRequests}
+                    focused={focused}
+                    thread={thread}
+                  />
+                )}
                 {thread.role === "orchestrator" && (
                   <LazyOrchestratorQuestions workspaceId={thread.workspaceId} threadId={threadId} />
                 )}

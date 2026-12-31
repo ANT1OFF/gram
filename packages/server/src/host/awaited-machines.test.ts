@@ -57,6 +57,13 @@ const setup = (embedding = true, via?: string, startsNone = false) => {
   };
 };
 
+const OPEN_THREADS = {
+  listThreads: Effect.succeed([
+    { id: "t-one", parked: false },
+    { id: "t-archived", parked: true },
+  ]),
+} as never;
+
 describe("a session on a machine started again after a stop", () => {
   it.effect("waits for its threads to be resumed before it opens", () =>
     Effect.scoped(
@@ -240,7 +247,9 @@ describe("the stop status of a machine back after a stop", () => {
       at = RESUME_STALL_MS;
       expect(stops.resuming(ID)).toBe(true);
       expect(stops.stalled(ID)).toBe(RESUME_STALL_MS);
-      expect((yield* stopStatus(deps))[0]).toMatchObject({ resuming: true });
+      expect((yield* stopStatus({ ...deps, store: OPEN_THREADS }))[0]).toMatchObject({
+        resuming: true,
+      });
     }),
   );
 
@@ -257,9 +266,12 @@ describe("the stop status of a machine back after a stop", () => {
       stops.stopped(ID, []);
       stops.away(ID);
       stops.back(ID);
-      expect((yield* stopStatus(deps))[0]).toMatchObject({ online: true, resuming: true });
+      expect((yield* stopStatus({ ...deps, store: OPEN_THREADS }))[0]).toMatchObject({
+        online: true,
+        resuming: true,
+      });
       stops.resumed(ID);
-      expect((yield* stopStatus(deps))[0]?.resuming).toBeUndefined();
+      expect((yield* stopStatus({ ...deps, store: OPEN_THREADS }))[0]?.resuming).toBeUndefined();
     }),
   );
 
@@ -279,12 +291,16 @@ describe("the stop status of a machine back after a stop", () => {
       const generation = stops.resumeStarted(ID);
       stops.block(ID, ThreadId.make("t-one"), "Its folder couldn't be fetched.", generation);
       stops.resumed(ID, generation, true);
-      expect((yield* stopStatus(deps))[0]).toMatchObject({
+      expect((yield* stopStatus({ ...deps, store: OPEN_THREADS }))[0]).toMatchObject({
         blocked: [{ threadId: "t-one", reason: "Its folder couldn't be fetched." }],
       });
       // A later resume that puts it back lifts it.
       stops.threadBack(ID, ThreadId.make("t-one"));
-      expect((yield* stopStatus(deps))[0]?.blocked).toBeUndefined();
+      expect((yield* stopStatus({ ...deps, store: OPEN_THREADS }))[0]?.blocked).toBeUndefined();
+      // Nor is one named that nobody opens: archived, or closed since.
+      stops.block(ID, ThreadId.make("t-archived"), "Its folder is gone.");
+      stops.block(ID, ThreadId.make("t-closed"), "Its folder is gone.");
+      expect((yield* stopStatus({ ...deps, store: OPEN_THREADS }))[0]?.blocked).toBeUndefined();
     }),
   );
 });
@@ -362,10 +378,10 @@ describe("a session on a host put away", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const { id, hosts, forSession, start } = onPutAwayHost();
-        expect(yield* stopStatus({ hosts })).toEqual([]);
+        expect(yield* stopStatus({ hosts, store: OPEN_THREADS })).toEqual([]);
         const opening = yield* Effect.forkScoped(forSession(id));
         yield* TestClock.adjust("5 seconds");
-        expect(yield* stopStatus({ hosts })).toMatchObject([
+        expect(yield* stopStatus({ hosts, store: OPEN_THREADS })).toMatchObject([
           { id, name: "sandbox", online: false, wanted: true },
         ]);
         start();

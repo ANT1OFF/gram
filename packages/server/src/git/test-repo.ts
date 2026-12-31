@@ -1,9 +1,9 @@
-import { errnoCode } from "@gram/contracts";
+import { errnoCode } from "@gram/contracts/untyped-fields";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as nodePath from "node:path";
-import { realPathSync } from "@gram/git";
+import { realPathSync } from "@gram/git/paths";
 import * as Effect from "effect/Effect";
 
 export const hasGit = spawnSync("git", ["--version"], { stdio: "ignore" }).status === 0;

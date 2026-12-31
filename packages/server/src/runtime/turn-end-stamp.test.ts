@@ -310,7 +310,7 @@ describe("turn end stamp", () => {
       const before = yield* stored(thread.id);
       const threadBefore = yield* store.getThread(thread.id);
 
-      yield* stampTurnEnd(rt, first, { at: 1, reason: "maxTurns" });
+      yield* stampTurnEnd(rt, { reply: first }, { at: 1, reason: "maxTurns" });
 
       const after = yield* stored(thread.id);
       expect(ids(after)).toEqual(ids(before));

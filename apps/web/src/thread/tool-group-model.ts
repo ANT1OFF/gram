@@ -24,10 +24,9 @@ import {
   type ToolPhase,
 } from "./parts";
 import { retriedCalls } from "./retried-calls";
+import { startsSubagent } from "./subagent-calls";
 import { formatElapsed } from "./subagent-strip-model";
 import { toolLabel } from "./tool-labels";
-
-const UNGROUPED = new Set(["Task", "Agent"]);
 
 /** A change an orchestrator's memory tool made, which its run shows as one of its rows. */
 export type MemoryWritePart = Extract<MessagePart, { type: "data-memory-write" }>;
@@ -43,17 +42,18 @@ export type HasCard = (part: AnyToolPart) => boolean;
 
 const NO_CARDS: HasCard = () => false;
 
+type RunKind = "tools" | "subagents";
+
+const runKindOf = (part: RunPart): RunKind =>
+  isToolPart(part) && startsSubagent(part) ? "subagents" : "tools";
+
 const groupable = (part: MessagePart, hasCard: HasCard): part is RunPart =>
-  (isToolPart(part) && !UNGROUPED.has(toolNameOf(part)) && !hasCard(part)) ||
-  part.type === "data-memory-write";
+  (isToolPart(part) && !hasCard(part)) || part.type === "data-memory-write";
 
 /** A run's tool calls, without the memory changes between them. */
 export const runCalls = (run: readonly RunPart[]): AnyToolPart[] => run.filter(isToolPart);
 
-const MIN_RUN = 2;
-
-/** The runs of a reply still under way: none, so no call already shown changes its place or shape. */
-export const NO_RUNS: ToolRuns = { starts: new Map(), absorbed: new Set() };
+const MIN_RUN: Record<RunKind, number> = { tools: 2, subagents: 1 };
 
 export interface ToolRuns {
   /** Each folded run, keyed by the index of its first part. */
@@ -71,19 +71,25 @@ const invisible = (part: MessagePart) =>
  * Consecutive tool calls in a message, folded into runs. A memory change sits among them as one of
  * the run's rows, where a card of its own would split the run. Anything else visible between two
  * calls ends a run; invisible markers don't. So do the parts in `apart`, which a closed turn fold
- * holds out of any run.
+ * holds out of any run. Subagents fold among themselves, and never with other calls; a lone one
+ * too, so that nothing shown changes shape when a second one starts.
+ *
+ * Of a reply still under way (`live`) only its subagents fold, so no other call already shown
+ * changes its place or shape.
  */
 export function toolRuns(
   parts: readonly MessagePart[],
   apart?: ReadonlySet<number>,
   hasCard: HasCard = NO_CARDS,
+  live = false,
 ): ToolRuns {
   const starts = new Map<number, readonly RunPart[]>();
   const absorbed = new Set<number>();
   let run: RunPart[] = [];
   let indexes: number[] = [];
   const close = () => {
-    if (run.length >= MIN_RUN) {
+    const kind = run[0] && runKindOf(run[0]);
+    if (kind !== undefined && run.length >= MIN_RUN[kind] && !(live && kind === "tools")) {
       starts.set(indexes[0]!, run);
       for (const index of indexes.slice(1)) absorbed.add(index);
     }
@@ -91,9 +97,10 @@ export function toolRuns(
     indexes = [];
   };
   parts.forEach((part, index) => {
-    if (apart?.has(index)) return close();
     if (invisible(part)) return;
+    if (apart?.has(index)) return close();
     if (!groupable(part, hasCard)) return close();
+    if (run[0] && runKindOf(run[0]) !== runKindOf(part)) close();
     run.push(part);
     indexes.push(index);
   });
@@ -341,7 +348,11 @@ export interface TurnSummary {
   failed: number;
 }
 
-/** What a turn's fold does to one of its replies. */
+/**
+ * What a turn's fold does to one of its replies. The subagents behind one bar stay together, out of
+ * the fold, for as long as one of them works: the bar would otherwise lose the finished ones one by
+ * one, under a reader who has it open.
+ */
 export interface MessageFold {
   /** The turn's id, or for a prompt that has none its message's. */
   turn: string;
@@ -368,6 +379,7 @@ const phaseOf = (part: AnyToolPart) =>
   );
 
 const SETTLED: ReadonlySet<ToolPhase> = new Set(["done", "cancelled", "denied"]);
+const SETTLING: ReadonlySet<ToolPhase> = new Set(["pending", "running", "awaiting"]);
 
 const foldable = (part: MessagePart, retried: ReadonlySet<string>) =>
   ((part.type === "text" || part.type === "reasoning") && part.state !== "streaming") ||
@@ -398,6 +410,18 @@ function linesHidden(reply: GramUIMessage, hidden: ReadonlySet<number>): number 
   const shown = new Set([...reply.parts.keys()].filter((i) => !hidden.has(i) && drawn(i)));
   const { absorbed } = toolRuns(reply.parts, shown);
   return [...hidden].filter((i) => drawn(i) && !absorbed.has(i)).length;
+}
+
+function barsAtWork(
+  parts: readonly MessagePart[],
+  settled: (part: AnyToolPart) => boolean,
+  hasCard: HasCard,
+): ReadonlySet<number> {
+  const { starts } = toolRuns(parts, undefined, hasCard, true);
+  const bars = [...starts.values()].map(runCalls);
+  return new Set(
+    bars.flatMap((bar) => (bar.every(settled) ? [] : bar.map((part) => parts.indexOf(part)))),
+  );
 }
 
 const MIN_FOLD = 2;
@@ -445,6 +469,11 @@ function foldTurn(
     const apart = new Set<number>();
     const under = new Set<number>();
     const retried = retriedCalls(reply.parts);
+    const together = barsAtWork(
+      reply.parts,
+      (part) => !SETTLING.has(phaseOf(part)) && !working.has(part.toolCallId),
+      hasCard,
+    );
     let kept = false;
     reply.parts.forEach((part, i) => {
       if (isToolPart(part)) {
@@ -452,10 +481,11 @@ function foldTurn(
         const phase = phaseOf(part);
         const broke = phase === "error" && !retried.has(part.toolCallId);
         if (broke) failed++;
-        if (broke || phase === "awaiting") apart.add(i);
+        if ((broke || phase === "awaiting") && !together.has(i)) apart.add(i);
       }
       if (part.type === "data-task-chip") under.add(i);
-      const held = isToolPart(part) && (working.has(part.toolCallId) || hasCard(part));
+      const held =
+        together.has(i) || (isToolPart(part) && (working.has(part.toolCallId) || hasCard(part)));
       if (foldable(part, retried) && !held && !current(r, i)) {
         hidden.add(i);
         apart.add(i);

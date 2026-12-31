@@ -9,3 +9,7 @@ import * as Context from "effect/Context";
 export const PersonsAnswer = Context.Reference<boolean>("@gram/server/PersonsAnswer", {
   defaultValue: () => false,
 });
+
+/** Why a form the agent asked the person to fill in took no other answer. */
+export const PERSON_ONLY_REFUSAL =
+  "Only a person answers this form, from the card itself: it is the agent's question to them.";

@@ -126,13 +126,16 @@ const topOf = (path: string) => {
 /**
  * Why deleting `paths` on a side is too much for one round, or `undefined` when it isn't: more
  * than `SHARED_DELETE_FREE` files and more than `SHARED_DELETE_SHARE` of what was agreed, or every
- * file of a top-level folder that held more than `SHARED_DELETE_FREE`. A copy of the folder that
+ * file of a top-level folder that held more than `SHARED_DELETE_FREE`. `emptied` says the copy that
+ * lost them lists nothing at all, which is never taken for deletes past one file. A copy of the folder that
  * lost its files reads as deletes like these, whatever made it lose them.
  */
 export const tooManyDeletes = (
   paths: ReadonlyArray<string>,
   agreed: Readonly<Record<string, string>>,
+  emptied = false,
 ): string | undefined => {
+  if (emptied && paths.length > 1) return `all ${paths.length} files, which left the copy empty`;
   if (paths.length <= SHARED_DELETE_FREE) return undefined;
   const total = Object.keys(agreed).length;
   if (paths.length > total * SHARED_DELETE_SHARE)
@@ -207,7 +210,8 @@ export const planRound = (
         ? [step.path]
         : [],
     );
-    const why = tooManyDeletes(paths, agreed);
+    const lost = on === "server" ? host : server;
+    const why = tooManyDeletes(paths, agreed, lost.entries.length === 0 && lost.held.length === 0);
     if (why !== undefined) refused.push({ on, paths, why });
   }
   const overStandIns =
@@ -503,6 +507,12 @@ export interface SharedRound {
    * a version the writing machine held only as a stand-in.
    */
   readonly replacedUnseen: ReadonlyArray<{ readonly path: string; readonly replaced: string }>;
+  /** The files that went up as the later write of two, with the version each replaced. */
+  readonly wonOver: ReadonlyArray<{
+    readonly path: string;
+    readonly sent: string;
+    readonly replaced: string;
+  }>;
 }
 
 /**
@@ -544,23 +554,29 @@ const up = (step: SharedStep) => step.kind === "copy" && step.from === "host";
 const KIB = 1024;
 const sizeClass = (size: number) => (size <= 64 * KIB ? 0 : size <= KIB * KIB ? 1 : 2);
 const classOf = (step: SharedStep) => (step.kind === "copy" ? sizeClass(step.entry.size) : 0);
-const stageOf = (step: SharedStep) => {
+const NONE_ASKED: ReadonlySet<string> = new Set();
+const stageOf = (step: SharedStep, asked: ReadonlySet<string>) => {
   if (step.kind === "delete") return 0;
+  if (step.kind === "copy" && step.from === "server" && asked.has(step.entry.path)) return 0.5;
   if (step.kind === "standIn") return step.evict === true ? 2 : 4;
   if (step.from === "host") return 1;
   return step.entry.size <= SHARED_LAZY_SMALL_BYTES ? 3 : 5;
 };
 
 /**
- * Deletes, then every copy from the machine, then evictions of a lazy machine past its cap, then
+ * Deletes, then copies to the machine of files `asked` for by name, which someone there waits for,
+ * then every copy from the machine, then evictions of a lazy machine past its cap, then
  * copies to it of files of
  * `SHARED_LAZY_SMALL_BYTES` or less, then a lazy machine's stand-ins, then the larger copies to it;
  * each copy by size class (up to 64 KiB, up to 1 MiB, larger), newest first within one, and of
  * the same time the smaller first.
  */
-export const inRoundOrder = (steps: ReadonlyArray<SharedStep>): SharedStep[] =>
+export const inRoundOrder = (
+  steps: ReadonlyArray<SharedStep>,
+  asked: ReadonlySet<string> = NONE_ASKED,
+): SharedStep[] =>
   steps.toSorted((a, b) => {
-    const stage = stageOf(a) - stageOf(b);
+    const stage = stageOf(a, asked) - stageOf(b, asked);
     if (stage !== 0 || a.kind === "delete" || b.kind === "delete") return stage;
     return (
       classOf(a) - classOf(b) || b.entry.mtimeMs - a.entry.mtimeMs || a.entry.size - b.entry.size
@@ -570,8 +586,9 @@ export const inRoundOrder = (steps: ReadonlyArray<SharedStep>): SharedStep[] =>
 /**
  * One round between the control plane's copy and a machine's mirror. The whole plan is made, and
  * `tooManyDeletes` decided on it, before any step; then the steps start in `inRoundOrder` until
- * the budget runs out: the deletes, then the copies up, then a lazy machine's stand-ins, in
- * batches of `SHARED_STAND_INS_A_STEP` a step each, then the copies down, each stage and size
+ * the budget runs out: the deletes, then the copies down of files asked for by name, then the
+ * copies up, then a lazy machine's stand-ins, in batches of `SHARED_STAND_INS_A_STEP` a step
+ * each, then the other copies down, each stage and size
  * class within it done before the next starts, and `SHARED_COPIES_AT_ONCE` copies of files over
  * 64 KiB at a time. A step never tried keeps what was agreed for its path, as a deferred one does,
  * and a copy under way when the budget ran out still finishes, so a cut round's base implies no
@@ -713,11 +730,16 @@ export const syncRound = (
       unsent += 1;
       if (unsentPaths.length < SHARED_UNSENT_NAMED) unsentPaths.push(path);
     }
-    const ordered = inRoundOrder(plan.steps);
+    const asked = options.lazy?.pinned ?? NONE_ASKED;
+    const ordered = inRoundOrder(plan.steps, asked);
     const groups: SharedStep[][] = [];
     for (const step of ordered) {
       const last = groups.at(-1)?.[0];
-      if (last !== undefined && stageOf(last) === stageOf(step) && classOf(last) === classOf(step))
+      if (
+        last !== undefined &&
+        stageOf(last, asked) === stageOf(step, asked) &&
+        classOf(last) === classOf(step)
+      )
         groups.at(-1)!.push(step);
       else groups.push([step]);
     }
@@ -801,6 +823,11 @@ export const syncRound = (
       replacedUnseen: (plan.overStandIns ?? []).flatMap((path) =>
         sentUp.has(path) && plan.agreed[path] !== undefined
           ? [{ path, replaced: plan.agreed[path] }]
+          : [],
+      ),
+      wonOver: plan.steps.flatMap((step) =>
+        step.kind === "copy" && up(step) && step.conflict && sentUp.has(step.entry.path)
+          ? [{ path: step.entry.path, sent: step.entry.sha256, replaced: step.ifMatch }]
           : [],
       ),
     };

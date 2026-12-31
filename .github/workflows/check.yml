@@ -21,10 +21,12 @@ concurrency:
   group: >-
     ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'push'
     && !startsWith(github.event.head_commit.message, 'chore(main): release')
-    && format('-{0}', github.sha) || '' }}${{ github.event_name == 'schedule' && '-daily' || '' }}
+    && format('-{0}', github.sha) || '' }}${{ github.event_name == 'schedule' && '-daily' || '' }}${{
+    github.event_name == 'pull_request' && github.run_attempt > 1 && format('-retry-{0}', github.run_id) || '' }}
   # Superseded PR runs cancel. A run on main that starts finishes, and only the newest release
   # commit waits behind it.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A delayed retry must never displace a running or pending check for a newer commit.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 permissions:
   contents: read

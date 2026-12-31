@@ -20,7 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { EventHub } from "../events/event-hub.ts";
-import { SqlClient, type SqlError } from "../platform/unstable.ts";
+import { ServerRecords } from "../persistence/server-records.ts";
 import { makeLimitHistory } from "./limit-history.ts";
 import { makeAccountScope } from "./account-scope.ts";
 
@@ -28,8 +28,6 @@ type UsageLimitEvent = Extract<ServerEvent, { type: "usageLimit" }>;
 
 const LIMIT_WRITE_EVERY_MS = 60_000;
 
-const run = <A>(effect: Effect.Effect<A, SqlError>) =>
-  effect.pipe(Effect.catch((error) => Effect.die(error)));
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(LimitRecord));
 const encode = Schema.encodeSync(Schema.fromJsonString(LimitRecord));
 type LimitKey = Pick<LimitRecord, "agent" | "profileId" | "accountScope" | "window" | "quota">;
@@ -102,13 +100,13 @@ export class UsageLimitReadings extends Context.Service<
   UsageLimitReadings,
   UsageLimitReadingsShape
 >()("@gram/server/UsageLimitReadings") {
-  static readonly layer: Layer.Layer<UsageLimitReadings, never, EventHub | SqlClient.SqlClient> =
+  static readonly layer: Layer.Layer<UsageLimitReadings, never, EventHub | ServerRecords> =
     Layer.effect(
       UsageLimitReadings,
       Effect.gen(function* () {
         const hub = yield* EventHub;
-        const sql = yield* SqlClient.SqlClient;
-        const scopeFor = yield* makeAccountScope(sql);
+        const stored = yield* ServerRecords;
+        const scopeFor = yield* makeAccountScope(stored);
 
         const lock = yield* Semaphore.make(1);
         const changed = yield* PubSub.unbounded<void>();
@@ -117,19 +115,16 @@ export class UsageLimitReadings extends Context.Service<
         const written = new Map<string, { readonly at: number; readonly rest: string }>();
 
         const now = yield* Clock.currentTimeMillis;
-        const history = makeLimitHistory(sql);
+        const history = makeLimitHistory(stored.limitHistory);
         yield* history.prune(now);
-        const rows = yield* run(
-          sql<{ key: string; data: string }>`SELECT key, data FROM usage_limits`,
-        );
-        for (const row of rows) {
+        for (const row of yield* stored.limits.all) {
           const record = decode(row.data);
           if (record._tag === "Some" && limitCurrent(record.value, now)) {
             const key = keyOf(record.value);
             records.set(key, record.value);
             written.set(key, { at: record.value.at, rest: restOf(record.value) });
           } else {
-            yield* run(sql`DELETE FROM usage_limits WHERE key = ${row.key}`);
+            yield* stored.limits.remove(row.key);
           }
         }
 
@@ -158,10 +153,7 @@ export class UsageLimitReadings extends Context.Service<
               return;
             }
             written.set(key, { at, rest });
-            yield* run(
-              sql`INSERT INTO usage_limits (key, data) VALUES (${key}, ${encode(next)})
-                ON CONFLICT(key) DO UPDATE SET data = excluded.data`,
-            );
+            yield* stored.limits.put(key, encode(next));
           });
 
         const current: UsageLimitReadingsShape["current"] = Effect.gen(function* () {
@@ -170,7 +162,7 @@ export class UsageLimitReadings extends Context.Service<
           for (const [key] of gone) {
             records.delete(key);
             written.delete(key);
-            yield* run(sql`DELETE FROM usage_limits WHERE key = ${key}`);
+            yield* stored.limits.remove(key);
           }
           return [...records.values()];
         });
@@ -230,7 +222,7 @@ export class UsageLimitReadings extends Context.Service<
                   if (!windows.has(windowKey(before))) {
                     records.delete(key);
                     written.delete(key);
-                    yield* run(sql`DELETE FROM usage_limits WHERE key = ${key}`);
+                    yield* stored.limits.remove(key);
                   }
                 }
                 for (const report of reports) {
@@ -289,9 +281,7 @@ export class UsageLimitReadings extends Context.Service<
                     const next: LimitRecord = { ...before, status: "allowed" };
                     records.set(key, next);
                     written.set(key, { at: next.at, rest: restOf(next) });
-                    yield* run(
-                      sql`UPDATE usage_limits SET data = ${encode(next)} WHERE key = ${key}`,
-                    );
+                    yield* stored.limits.put(key, encode(next));
                     any = true;
                   }
                   if (!any) return false;

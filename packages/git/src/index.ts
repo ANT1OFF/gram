@@ -23,6 +23,7 @@ export * from "./git-state-runtime.ts";
 export * from "./git-state.ts";
 export * from "./names.ts";
 export * from "./open-prs.ts";
+export * from "./origin-take-up.ts";
 export * from "./paths.ts";
 export * from "./pr.ts";
 export * from "./pr-checks.ts";

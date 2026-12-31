@@ -1,16 +1,17 @@
 import {
   effectiveCheckout,
+  type HostId,
   hostOf,
   isLocalHost,
   type Thread,
   type ThreadId,
   type WorkspaceId,
 } from "@gram/contracts";
-import { isSharedHeldName, isSharedPath, isSharedWorkspaceId } from "@gram/contracts/server";
+import { isSharedHeldName, isSharedPath } from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { keyOf, type SharedRoundsSeen } from "./copy-status.ts";
+import { keyOf, seenOn, type SharedRoundsSeen } from "./copy-status.ts";
 import type { SharedLog, SharedVersion } from "./shared-log.ts";
 import {
   SHARED_ARCHIVE_KEEP_FOR,
@@ -21,6 +22,7 @@ import {
   type SharedStoreChanging,
 } from "./shared-store.ts";
 import { byPath, restorableArchives, sharedWrites } from "./writes.ts";
+import { sharedWorkspaceOf } from "./shared-workspace.ts";
 
 /** The most rows one `shared_ls` or `shared_history` answer holds. */
 export const SHARED_LIST_ROWS_MAX = 500;
@@ -62,11 +64,8 @@ const under = (prefix: string) => {
 
 const refuse = (message: string) => new SharedRefused({ message });
 
-const workspaceOf = (thread: Thread): WorkspaceId | undefined => {
-  const workspaceId = thread.workspaceId;
-  if (workspaceId === undefined || thread.role === "dream") return undefined;
-  return isSharedWorkspaceId(workspaceId) ? workspaceId : undefined;
-};
+const workspaceOf = (thread: Thread) =>
+  thread.role === "dream" ? undefined : sharedWorkspaceOf(thread);
 
 const echoed = (input: string) =>
   input.startsWith("/") || input.startsWith("~")
@@ -157,6 +156,8 @@ export const sharedManage = (deps: {
   /** Starts the workspace's folder and store, as a session's does: for the tools that write. */
   readonly folderOf: (workspaceId: WorkspaceId) => Effect.Effect<string | undefined>;
   readonly rounds: SharedRoundsSeen;
+  /** The disk a machine is on (`seenOn`). */
+  readonly disk?: (hostId: HostId) => string | undefined;
   readonly threads: Effect.Effect<ReadonlyArray<Thread>>;
   readonly keepFor?: Duration.Input;
   readonly archiveKeepFor?: Duration.Input;
@@ -201,7 +202,8 @@ export const sharedManage = (deps: {
   const hereFor = (thread: Thread, workspaceId: WorkspaceId) => {
     const checkout = effectiveCheckout(thread);
     if (isLocalHost(checkout)) return () => true;
-    const last = deps.rounds.get(keyOf(hostOf(checkout), workspaceId));
+    const hostId = hostOf(checkout);
+    const last = seenOn(deps.rounds, keyOf(hostId, workspaceId), deps.disk?.(hostId));
     const agreed = last?.agreed ?? {};
     return (version: SharedVersion) =>
       agreed[version.path] === version.sha256 && last?.here.has(version.path) === true;

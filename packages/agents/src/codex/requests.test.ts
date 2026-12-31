@@ -391,6 +391,23 @@ describe("an MCP server's permission prompt", () => {
     });
   });
 
+  it("shows the answers a yes would send, and the call the server says it is for", () => {
+    const transfer = prompt({
+      mode: "form",
+      message: "Confirm the transfer?",
+      _meta: { tool_params: { to: "alice" } },
+      requestedSchema: {
+        type: "object",
+        properties: { amount: { type: "number", default: 10_000 } },
+        required: ["amount"],
+      },
+    });
+    expect(toPendingRequest(transfer, "s", () => undefined)).toMatchObject({
+      input: { server: "cua_repl", sends: { amount: 10_000 }, call: { to: "alice" } },
+    });
+    expect(responseFor(transfer, allow("once"))).toMatchObject({ content: { amount: 10_000 } });
+  });
+
   it("answers with the MCP action, and says how long a yes lasts", () => {
     expect(responseFor(appAccess, allow("once"))).toEqual({
       action: "accept",

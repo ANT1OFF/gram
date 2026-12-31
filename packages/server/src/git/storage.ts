@@ -279,7 +279,7 @@ const knownRepos = (projects: ReadonlyArray<Project>): ReadonlyArray<string> => 
   return repos;
 };
 
-const diskSpaceAt = (path: string): Effect.Effect<DiskSpace | undefined> =>
+export const diskSpaceAt = (path: string): Effect.Effect<DiskSpace | undefined> =>
   Effect.promise(() =>
     statfs(path).then(
       (stats): DiskSpace | undefined => ({

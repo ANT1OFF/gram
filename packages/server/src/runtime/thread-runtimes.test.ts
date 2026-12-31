@@ -37,7 +37,7 @@ import {
 } from "./test-harness.ts";
 import { failureText, requestHost, unavailableError } from "./thread-error.ts";
 import { RETRY_DEADLINE, retryFacts, ThreadRuntimes } from "./thread-runtimes.ts";
-import { machineAwayEnded } from "./host-agent-sessions.ts";
+import { machineAwayEnded } from "./machine-ended.ts";
 import { resumeAfterMachineLost } from "./machine-lost.ts";
 
 const createRunning = (text = "one") =>

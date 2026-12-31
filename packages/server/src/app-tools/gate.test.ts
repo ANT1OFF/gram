@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { EventHub } from "../events/event-hub.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
-import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import type { AppToolCall } from "./definition.ts";
 import { AppToolRegistry, defineAppTool } from "./registry.ts";

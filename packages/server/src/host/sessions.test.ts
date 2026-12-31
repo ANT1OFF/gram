@@ -25,13 +25,15 @@ import {
   agentHostOnMachine,
   agentHostThroughHost,
   HOST_STOPPED_ENDED,
-  machineAwayEnded,
-  machineReplacedEnded,
-  machineRestartedEnded,
   onMachineUnavailable,
   opensOnHost,
   opensOnMachine,
 } from "../runtime/host-agent-sessions.ts";
+import {
+  machineAwayEnded,
+  machineReplacedEnded,
+  machineRestartedEnded,
+} from "../runtime/machine-ended.ts";
 import { isUndelivered } from "../runtime/undelivered.ts";
 import { attachmentsOnHost, fileReadsOn } from "./file-reads.ts";
 import { filesOn } from "./files.ts";

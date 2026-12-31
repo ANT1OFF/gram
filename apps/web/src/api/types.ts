@@ -47,7 +47,6 @@ import type { SettingsApi } from "./settings/types";
 import type { SpeechApi } from "./speech/types";
 import type { TerminalApi } from "./terminal/types";
 import type { BrowserViewApi } from "./browser-view/types";
-import type { ComputerViewApi } from "./computer-view/types";
 import type { HostedCompanionApi } from "./hosted-companion/types";
 import type { SideChatsApi } from "./side-chats/types";
 import type { ThreadsApi } from "./threads/types";
@@ -276,7 +275,6 @@ export interface Api
     SpeechApi,
     StartFromApi,
     BrowserViewApi,
-    ComputerViewApi,
     HostedCompanionApi,
     TerminalApi,
     ThreadsApi,

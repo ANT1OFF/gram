@@ -171,7 +171,7 @@ describe("Codex reasoning lifecycle", () => {
   it("never opens reasoning for turn startup, approval, compaction, tool work, or completion-only history", () => {
     const m = mapper();
     const events = m.map({ method: "turn/started", params: { threadId: "thread", turn: turn() } });
-    events.push(...m.map(itemEvent(reasoning, true)), ...m.awaitingApproval());
+    events.push(...m.map(itemEvent(reasoning, true)), ...m.awaiting("awaitingApproval"));
     events.push(...m.map(itemEvent({ type: "contextCompaction", id: "compact" })));
     events.push(
       ...m.map(itemEvent({ type: "fileChange", id: "tool", status: "inProgress", changes: [] })),
@@ -190,7 +190,7 @@ describe("Codex reasoning lifecycle", () => {
       ...m.map(itemEvent(reasoning)),
       ...m.map(itemEvent(reasoning, true)),
       ...m.map(itemEvent({ type: "fileChange", id: "tool", status: "inProgress", changes: [] })),
-      ...m.awaitingApproval(),
+      ...m.awaiting("awaitingApproval"),
       ...m.map(
         itemEvent({ type: "fileChange", id: "tool", status: "completed", changes: [] }, true),
       ),

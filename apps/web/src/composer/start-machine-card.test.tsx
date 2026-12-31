@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { isComing, parseStatus } from "@/api/on-demand";
@@ -73,6 +73,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   useEmbedShell.setState(EMPTY_SHELL);
 });
@@ -227,10 +228,12 @@ describe("the start card", () => {
   });
 
   it("asks nothing of a server it isn't mounted in front of", async () => {
+    vi.useFakeTimers();
     useEmbedShell.setState(EMPTY_SHELL);
     const calls = serve([{ available: true }]);
     const { container } = show();
-    await new Promise((done) => setTimeout(done, 20));
+    // A full status refresh interval must pass without a request.
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(calls).toEqual([]);
     expect(container.textContent).toBe("");
   });

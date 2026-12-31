@@ -9,6 +9,8 @@ export interface WorkerSnapshot {
   readonly interface?: string | undefined;
   readonly overlapsWith: ReadonlyArray<string>;
   readonly actionKey?: string | undefined;
+  /** What it waited on that the orchestrator was told of at once (`actNowKeys`). */
+  readonly actNow?: ReadonlyArray<string> | undefined;
   readonly reportKey?: string | undefined;
   readonly turnEnds?: number | undefined;
   readonly quietKey?: string | undefined;

@@ -1,5 +1,5 @@
 import { ARCHIVED_FIRST } from "./archived-words.ts";
-import { recentTurnsOf } from "./recent-turns.ts";
+import { isStoppedLaunch, recentTurnsOf } from "./recent-turns.ts";
 import { renderFreshOn } from "./switch-handoff.ts";
 import {
   type AgentUnavailable,
@@ -24,6 +24,8 @@ import { AWAITS_MACHINE, type Runtime, locked, type GetRuntime } from "./runtime
 import type { AgentHosts } from "./agent-hosts.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { EventHubShape } from "../events/event-hub.ts";
+import { accountOf, waitOnAccount } from "./limit-wait.ts";
+import type { LimitResume } from "./limit-resume.ts";
 import type { Dispatch } from "./runtime-observer.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type * as Semaphore from "effect/Semaphore";
@@ -99,6 +101,10 @@ const MARKER_PARTS: ReadonlySet<string> = new Set(["data-session-restart", "data
  */
 export const isRestartMarker = (message: GramUIMessage) =>
   message.parts.length > 0 && message.parts.every((part) => MARKER_PARTS.has(part.type));
+
+/** Whether no agent's conversation holds `message`, so resuming, rewinding and forking look past it. */
+export const neverHeard = (message: GramUIMessage) =>
+  isRestartMarker(message) || isStoppedLaunch(message);
 
 /**
  * How long a pending restart holds off once the last background task ends: the agent may start a
@@ -268,6 +274,8 @@ export type SessionRestarts = ReturnType<typeof makeSessionRestarts>;
 
 /** What the restart `ThreadRuntimes` methods read beside the restarts themselves. */
 export interface RestartMethodsDeps {
+  readonly finishWaitSwitch: LimitResume["finishWaitSwitch"];
+  readonly scheduleWait: LimitResume["scheduleWait"];
   readonly store: ThreadStoreShape;
   readonly hub: EventHubShape;
   readonly checkouts: CheckoutServiceShape;
@@ -297,6 +305,8 @@ export interface RestartMethodsDeps {
 
 /** The `ThreadRuntimes` methods that reload, restart, start or replace a thread's session. */
 export const makeRestartMethods = ({
+  finishWaitSwitch,
+  scheduleWait,
   store,
   hub,
   checkouts,
@@ -552,8 +562,26 @@ export const makeRestartMethods = ({
             void agentSessionId;
             void agentSessionUnused;
             void codexHome;
-            return model === undefined ? rest : { ...rest, model };
+            if (model === undefined) return rest;
+            if (options?.dropBackup && rest.limitWait?.backup && !rest.limitWait.cancelled) {
+              const { backup: _, ...limitWait } = rest.limitWait;
+              return { ...rest, limitWait, model };
+            }
+            if (
+              !options?.clearWait ||
+              !rest.limitWait ||
+              !waitOnAccount(rest.limitWait, accountOf(t.model))
+            )
+              return { ...rest, model };
+            const { limitWait: _, ...cleared } = rest;
+            return { ...cleared, model };
           });
+          if (options?.clearWait && rt.limitWait !== undefined && thread.limitWait === undefined)
+            yield* finishWaitSwitch(rt, rt.limitWait, thread);
+          if (options?.dropBackup && rt.limitWait?.backup && thread.limitWait !== undefined) {
+            rt.limitWait = thread.limitWait;
+            yield* scheduleWait(threadId, thread.limitWait);
+          }
           yield* publishUpsert(thread);
           rt.usage = undefined;
           rt.lostSession = seed;

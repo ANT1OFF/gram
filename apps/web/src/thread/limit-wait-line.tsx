@@ -7,17 +7,22 @@ import { Button } from "@/components/ui/button";
 import { formatStamp } from "@/lib/time";
 import { resetText } from "@/usage/limit-format";
 
+import { AGENT_SHORT } from "./agent-switch-model";
+import { ContinueOn } from "./continue-on";
+
 /**
  * "Limit reached · resumes 12:50", "Rate limited · retries 12:31", "Limit reset · on hold", or
  * "Limit cleared · resumes 11:04" once fresh data showed the limit no longer applies. A resume on
  * another day names it, "resumes Sat 21:00", as the usage meter names its resets.
  */
 export const limitWaitLabel = (
-  wait: Pick<LimitWait, "kind" | "resumeAt" | "cancelled" | "cleared">,
+  wait: Pick<LimitWait, "kind" | "resumeAt" | "cancelled" | "cleared" | "backup">,
   now: number,
   intl?: { readonly locale?: string; readonly timeZone?: string },
 ): string => {
   if (wait.cancelled === true) return "Limit reached · auto-resume off";
+  if (wait.backup !== undefined)
+    return `${wait.backup.why === "limit" ? "Limit reached" : "Provider not answering"} · continuing on ${AGENT_SHORT[wait.backup.agent]}`;
   if (now >= wait.resumeAt)
     return wait.kind === "limit" ? "Limit reset · on hold" : "Rate limited · on hold";
   const at = resetText(wait.resumeAt, now, intl);
@@ -94,6 +99,7 @@ export function LimitWaitLine({
       <div className="flex items-center gap-2">
         <Hourglass aria-hidden className="size-icon-row shrink-0" />
         <span className="min-w-0 flex-1 truncate">{limitWaitLabel(wait, now)}</span>
+        {wait.backup === undefined && <ContinueOn threadId={thread.id} size="xs" />}
         <Button
           size="xs"
           variant="ghost"

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { ServerConfig } from "../config.ts";
-import { TEST_CONFIG } from "../runtime/test-harness.ts";
+import { TEST_CONFIG } from "../runtime/test-config.ts";
 import { RemoteHosts } from "./remote-hosts.ts";
 
 const dirs: string[] = [];

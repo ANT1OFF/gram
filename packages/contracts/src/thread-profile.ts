@@ -1,13 +1,16 @@
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { ProfileFallback } from "./profile-fallback.ts";
 import {
   AgentKind,
   AwaitingMachine,
+  ProfileCommands,
   PROFILE_CHARTER_MAX,
   ProfileAutonomy,
   ProfileConnectorServer,
   ProfileReplies,
   ReasoningVariant,
+  runsWithoutCommands,
   type ThreadProfileBinding,
 } from "./domain.ts";
 import { HostId, ProfileId, ThreadId } from "./ids.ts";
@@ -55,8 +58,11 @@ export const ProfileModel = Schema.Struct({
    * login. Named, never supplied: its address and key are this Gram's settings.
    */
   gatewayProfile: Schema.optionalKey(ProfileId),
-  /** Models to fall back to, in order (`ThreadProfileBinding.fallbacks`). */
-  fallbacks: Schema.optionalKey(Schema.Array(ProfileModelChoice)),
+  /**
+   * Models to fall back to, in order (`ThreadProfileBinding.fallbacks`), each on the profile's
+   * agent unless it names another.
+   */
+  fallbacks: Schema.optionalKey(Schema.Array(ProfileFallback)),
   /**
    * The other models the thread may be moved to, for a supplier whose deployment serves it only
    * some. Given, even empty, the thread's sessions run only `model`, `fallbacks` and these
@@ -125,6 +131,17 @@ export const orchestratorProfile = (
 ): profile is ThreadProfile & { readonly role: Extract<ProfileRole, { kind: "orchestrator" }> } =>
   profile.role?.kind === "orchestrator";
 
+/** The most models a profile offers its orchestrator's workers. */
+export const PROFILE_WORKER_MODELS_MAX = 100;
+
+/** A model an orchestrator's workers may run on, and the agent it runs in. */
+export const ProfileWorkerModel = Schema.Struct({
+  agent: AgentKind,
+  model: Schema.NonEmptyString.check(Schema.isMaxLength(200)),
+  effort: Schema.optionalKey(ReasoningVariant),
+});
+export type ProfileWorkerModel = typeof ProfileWorkerModel.Type;
+
 export const ThreadProfile = Schema.Struct({
   /** The shape's version. A profile of another version is refused, never guessed at. */
   version: Schema.Literal(1),
@@ -156,6 +173,14 @@ export const ThreadProfile = Schema.Struct({
   input: Schema.optionalKey(Schema.String),
   /** Absent is `worker`. */
   role: Schema.optionalKey(ProfileRole),
+  /**
+   * For an orchestrator: the models its workers may run on beside the profile's own, which stays
+   * the default. They may be other agents' models, so one orchestrator can have workers of several
+   * agents. Absent: its workers run on the profile's model alone.
+   */
+  workerModels: Schema.optionalKey(
+    Schema.Array(ProfileWorkerModel).check(Schema.isMaxLength(PROFILE_WORKER_MODELS_MAX)),
+  ),
   /** Absent: whatever the thread writes is its answer. */
   replies: Schema.optionalKey(ProfileReplies),
   /**
@@ -163,6 +188,18 @@ export const ThreadProfile = Schema.Struct({
    * after a while, so its agent goes on without. Absent: a card waits for as long as it takes.
    */
   unattended: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * `none`: the thread's sessions run no commands, so its machine may be one other threads share,
+   * each under a Linux user of its own. Only for an agent that can be held to it
+   * (`runsWithoutCommands`), a workplace of `none` or `scratch`, and a worker. Absent: it may.
+   */
+  commands: Schema.optionalKey(ProfileCommands),
+  /**
+   * `none`: the thread has no part in its workspace's shared folder, neither the folder itself nor
+   * the tools that read and change it, as for one that reads what strangers wrote. Absent: it has
+   * the folder like any other.
+   */
+  sharedFolder: Schema.optionalKey(Schema.Literal("none")),
 });
 export type ThreadProfile = typeof ThreadProfile.Type;
 
@@ -289,6 +326,20 @@ export const profileProblems = (profile: ThreadProfile): ReadonlyArray<string> =
         "An orchestrator's profile works in a folder of its own (none or scratch). Its workers are given repositories when it spawns them.",
       );
   }
+  if (profile.workerModels !== undefined && profile.role?.kind !== "orchestrator")
+    problems.push("Only an orchestrator's profile names models for workers (`workerModels`).");
+  if (profile.commands === "none") {
+    if (!runsWithoutCommands(profile.agent))
+      problems.push(
+        "Only Claude Code and Grok Build can be held to running no commands (`commands`).",
+      );
+    if (profile.workplace.kind === "repositories")
+      problems.push(
+        "A thread that runs no commands works in a folder of its own (none or scratch), not in repositories.",
+      );
+    if (profile.role?.kind === "orchestrator")
+      problems.push("An orchestrator can't be held to running no commands (`commands`).");
+  }
   if (profile.workplace.kind === "repositories") {
     const count = profile.workplace.repositories.length;
     if (count === 0 || count > PROFILE_REPOSITORIES_MAX)
@@ -332,7 +383,11 @@ export const profileBindingOf = (profile: ThreadProfile): ThreadProfileBinding =
   ...(profile.connectors.server === undefined ? {} : { server: profile.connectors.server }),
   ...(profile.model.fallbacks === undefined || profile.model.fallbacks.length === 0
     ? {}
-    : { fallbacks: profile.model.fallbacks }),
+    : {
+        fallbacks: profile.model.fallbacks.some((each) => each.agent !== undefined)
+          ? profile.model.fallbacks.map((each) => ({ ...each, agent: each.agent ?? profile.agent }))
+          : profile.model.fallbacks,
+      }),
   ...(profile.model.choices === undefined
     ? {}
     : {
@@ -348,6 +403,8 @@ export const profileBindingOf = (profile: ThreadProfile): ThreadProfileBinding =
       }),
   ...(profile.replies === undefined ? {} : { replies: profile.replies }),
   ...(profile.unattended === undefined ? {} : { unattended: profile.unattended }),
+  ...(profile.commands === undefined ? {} : { commands: profile.commands }),
+  ...(profile.sharedFolder === undefined ? {} : { sharedFolder: profile.sharedFolder }),
 });
 
 /**
@@ -450,6 +507,9 @@ export type ThreadReadersResponse = typeof ThreadReadersResponse.Type;
  */
 export const PROFILE_MOVE_PATH = "/threads/move-to-machine";
 
+/** The longest text a moved thread is told to carry its turn on with. */
+export const PROFILE_CONTINUE_WITH_MAX = 2000;
+
 export const ProfileMoveRequest = Schema.Struct({
   threadId: ThreadId,
   /** The joined machine the thread goes on, online now. */
@@ -457,7 +517,8 @@ export const ProfileMoveRequest = Schema.Struct({
   /**
    * The profile the thread was started from, for its files, which the thread doesn't keep: laid in
    * its new folder. What the thread keeps of it must be what this profile gives
-   * (`profileBindingOf`), or nothing moves. Absent: the new folder is empty.
+   * (`profileBindingOf`), or nothing moves, but for `replaceProfile`. Absent: the new folder is
+   * empty.
    */
   profile: Schema.optionalKey(Schema.Unknown),
   /**
@@ -471,6 +532,25 @@ export const ProfileMoveRequest = Schema.Struct({
    * deployment would carry it on: the platform has given up on that work.
    */
   continueTurn: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The new machine already holds the thread's folder as the old one left it, put there by the
+   * platform: what is in it stays, and only the profile's files it lacks are laid. Absent: the
+   * folder is made again. Only for a thread in a folder of its own.
+   */
+  keepFolder: Schema.optionalKey(Schema.Boolean),
+  /**
+   * From now on `profile` is what the thread is held to, in place of the one it was started from:
+   * a thread that ran no commands may run them on the new machine. Nothing else than its charter
+   * and `commands` may differ, and commands are only ever given back.
+   */
+  replaceProfile: Schema.optionalKey(Schema.Boolean),
+  /**
+   * What the thread is told when the turn the old machine took with it is carried on, in place of
+   * Gram's own words, which say the machine was lost.
+   */
+  continueWith: Schema.optionalKey(
+    Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(PROFILE_CONTINUE_WITH_MAX)),
+  ),
 });
 export type ProfileMoveRequest = typeof ProfileMoveRequest.Type;
 

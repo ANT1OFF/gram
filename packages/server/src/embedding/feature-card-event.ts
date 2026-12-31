@@ -14,5 +14,8 @@ export const featureCardEvent = (card: FeatureCard) => ({
       ? { openPr: true }
       : {}),
     workers: card.workers.map((worker) => worker.threadId),
+    pulls: Object.fromEntries(
+      card.workers.flatMap(({ threadId, prs }) => (prs.length === 0 ? [] : [[threadId, prs]])),
+    ),
   },
 });

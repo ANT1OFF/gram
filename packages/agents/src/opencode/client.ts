@@ -48,6 +48,12 @@ export interface OpenCodeSessionInfo {
   readonly parentID?: string;
 }
 
+/** An MCP server of OpenCode's own config: `url` for a remote one. */
+export interface OpenCodeConfiguredServer {
+  readonly name: string;
+  readonly url?: string;
+}
+
 export interface OpenCodeClient {
   createSession(input: {
     readonly directory: string;
@@ -57,6 +63,10 @@ export interface OpenCodeClient {
   }): Promise<OpenCodeSessionInfo>;
   getSession(sessionId: string): Promise<OpenCodeSessionInfo | undefined>;
   listSessions(directory: string, limit: number): Promise<ReadonlyArray<OpenCodeSessionInfo>>;
+  /** The sessions made from this one, such as its subagents'. */
+  children(sessionId: string): Promise<ReadonlyArray<OpenCodeSessionInfo>>;
+  /** The MCP servers OpenCode's own config gives a session in `directory`, less the disabled. */
+  configuredServers(directory: string): Promise<ReadonlyArray<OpenCodeConfiguredServer>>;
   /** Starts a turn, or (`steer`) delivers mid-turn at the next step. */
   prompt(sessionId: string, text: string, delivery?: "steer" | "queue"): Promise<void>;
   interrupt(sessionId: string): Promise<void>;
@@ -95,9 +105,34 @@ const sessionInfo = (value: unknown): OpenCodeSessionInfo | undefined => {
   };
 };
 
-const sessionPath = (sessionId: string) => `/api/session/${encodeURIComponent(sessionId)}`;
-
 const dataOf = (body: unknown): unknown => (isRecord(body) ? body["data"] : undefined);
+
+const sessionList = (body: unknown): ReadonlyArray<OpenCodeSessionInfo> => {
+  const list = dataOf(body);
+  return Array.isArray(list)
+    ? list.flatMap((each) => {
+        const info = sessionInfo(each);
+        return info === undefined ? [] : [info];
+      })
+    : [];
+};
+
+const enabledServers = (documents: unknown): ReadonlyArray<OpenCodeConfiguredServer> => {
+  if (!Array.isArray(documents)) throw new OpenCodeRequestError(0, "OpenCode gave no config");
+  const found = new Map<string, Readonly<Record<string, unknown>>>();
+  for (const document of documents) {
+    const info = isRecord(document) ? document["info"] : undefined;
+    const mcp = isRecord(info) ? info["mcp"] : undefined;
+    const servers = isRecord(mcp) ? mcp["servers"] : undefined;
+    for (const [name, server] of Object.entries(isRecord(servers) ? servers : {}))
+      if (isRecord(server)) found.set(name, server);
+  }
+  return [...found].flatMap(([name, { disabled, url }]) =>
+    disabled === true ? [] : [{ name, ...(typeof url === "string" ? { url } : {}) }],
+  );
+};
+
+const sessionPath = (sessionId: string) => `/api/session/${encodeURIComponent(sessionId)}`;
 
 const withoutTrailingSlashes = (url: string): string => {
   let end = url.length;
@@ -169,21 +204,22 @@ export const makeOpenCodeClient = (options: OpenCodeClientOptions): OpenCodeClie
         throw error;
       }
     },
-    listSessions: async (directory, limit) => {
-      const list = dataOf(
+    listSessions: async (directory, limit) =>
+      sessionList(
         await call("GET", "/api/session", undefined, {
           directory,
           limit: String(limit),
           order: "desc",
         }),
-      );
-      return Array.isArray(list)
-        ? list.flatMap((each) => {
-            const info = sessionInfo(each);
-            return info === undefined ? [] : [info];
-          })
-        : [];
-    },
+      ),
+    children: async (sessionId) =>
+      sessionList(
+        await call("GET", "/api/session", undefined, { parentID: sessionId, limit: "1000" }),
+      ),
+    configuredServers: async (directory) =>
+      enabledServers(
+        await call("GET", "/api/config", undefined, { "location[directory]": directory }),
+      ),
     prompt: async (sessionId, text, delivery) => {
       await call("POST", `${sessionPath(sessionId)}/prompt`, {
         text,

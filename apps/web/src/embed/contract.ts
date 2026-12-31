@@ -781,6 +781,25 @@ export interface ShellVoice {
   readonly projectNames?: string;
 }
 
+/**
+ * The answers to a permission ask as the embedding app words them, for an app whose own asks are
+ * answered in other words than Gram's "Allow once" and "Deny". On a thread's card each key then
+ * goes to its button, which Enter presses, and "Always allow" is in a menu beside the two.
+ */
+export interface ShellApprovals {
+  readonly allow: ShellApprovalAnswer;
+  readonly deny: ShellApprovalAnswer;
+}
+
+export interface ShellApprovalAnswer {
+  /** On the button: "Approve". */
+  readonly label: string;
+  /** On the line that stays once it is answered: "Approved". */
+  readonly done: string;
+  /** The key, as `keybindings.json` writes it: "a". A person's own binding still wins. */
+  readonly keys: string;
+}
+
 /** Dictation into a prompt box of the embedding app's own (`@gram/web/dictation`). */
 export interface PromptDictationProps {
   /** The box: a text area, best inside a form, whose Enter and submit finish a dictation first. */
@@ -792,6 +811,79 @@ export interface PromptDictationProps {
   readonly under: HTMLElement | null;
   /** As the app is mounted with; keep it the same object between renders. */
   readonly voice: ShellVoice;
+}
+
+/** A thread's terminals on a page of the embedding app's own (`@gram/web/terminal`). */
+export interface ThreadTerminalProps {
+  readonly threadId: string;
+  /** The server the thread is on, as the app is mounted with, or `"mock"` for previews. */
+  readonly server: GramServer | "mock";
+}
+
+/** What a person writes to a thread's side chat: the words, and the passage they are about. */
+export interface ThreadSideDraft {
+  readonly text: string;
+  readonly about?: string | undefined;
+}
+
+/** A question the page holds for a thread's side chat, by an id of the page's own. */
+export interface ThreadSideQuestion extends ThreadSideDraft {
+  readonly id: string;
+}
+
+/** A thread's side chat on a page of the embedding app's own (`@gram/web/thread-panes`). */
+export interface ThreadSideChatProps extends ThreadTerminalProps {
+  /**
+   * Asked in turn once the side chat is open and no answer is under way: what the person wrote while
+   * the thread's machine started, or somewhere else on the page. All are shown. One id is asked once.
+   */
+  readonly waiting?: readonly ThreadSideQuestion[] | undefined;
+  /**
+   * Told as the first of `waiting` is sent, so the page can drop it. One that doesn't arrive goes
+   * back into the draft, with why.
+   */
+  readonly onAsked?: (id: string) => void;
+  /** Takes one of `waiting` back into the draft ("Take back"). Not offered when left out. */
+  readonly onTakeBack?: ((question: ThreadSideQuestion) => void) | undefined;
+  /** Puts an answer, quoted, in the page's own prompt box ("Add to thread"). */
+  readonly onAdd: (text: string) => void;
+  /** The question being written, for a page that keeps it itself. The app's own copy without it. */
+  readonly draft?: ThreadSideDraft | undefined;
+  readonly onDraft?: (draft: ThreadSideDraft) => void;
+  /** Shown under the progress until it is open, such as a box to write the first question in. */
+  readonly meanwhile?: ReactNode;
+}
+
+/** What the person did in a page's own list of the files, for `ThreadFiles` to carry on from. */
+export interface FilesCarriedOver {
+  readonly filter: string;
+  /** The cursor was in the filter. */
+  readonly focused: boolean;
+  /** The folders that were open, named as in `ThreadFilesProps.open`. */
+  readonly folders: readonly string[];
+}
+
+/** The files of a thread's checkouts on a page of the embedding app's own (`@gram/web/thread-panes`). */
+export interface ThreadFilesProps extends ThreadTerminalProps {
+  /**
+   * Opens this file or folder: relative to the thread's checkout, or for one in another of its
+   * repositories after that repository's name (`web/src/app.ts`, `acme/web/src/app.ts`). A file
+   * opens at a line with `:3` after it. A new `id` opens it again.
+   */
+  readonly open?: { readonly id: string; readonly path: string } | undefined;
+  /**
+   * Takes the mention of the file shown, to put among the words of the page's own prompt box:
+   * `@src/app.ts`, in quotes where the path has a space, absolute for a file of another repository.
+   * Not offered when left out.
+   */
+  readonly onMention?: ((mention: string) => void) | undefined;
+  /**
+   * Told once the files are shown, for a page that shows a list of its own until then: it takes
+   * that list away, and gives what the person did there.
+   */
+  readonly onShown?: (() => FilesCarriedOver | undefined) | undefined;
+  /** What Try again does where the files can't be read, such as starting the thread's machine. */
+  readonly onAgain?: (() => void) | undefined;
 }
 
 /**
@@ -1004,13 +1096,15 @@ export interface ShellContributions {
   readonly settings?: ShellSettings;
   /** Dictation in the app's own words. Read once, when the app mounts. */
   readonly voice?: ShellVoice;
+  /** The app's own words and keys for a permission ask. Read once, when the app mounts. */
+  readonly approvals?: ShellApprovals;
   /**
    * Messages, and the stops, fresh sessions and resumes, the app carries to threads itself. Read
    * once, when the app mounts.
    */
   readonly messages?: ShellMessages;
   /**
-   * @deprecated Grok Build and Antigravity are now offered at Full autonomy by default.
+   * @deprecated Grok Build and Antigravity are now offered with pushes and merges set to Allow by default.
    * The server still checks the host decision hook. This option has no effect.
    */
   readonly roleAgents?: readonly ShellAgent[];
@@ -1528,35 +1622,13 @@ export type ShellReply = Readonly<{
  */
 export type UseShellReply = (threadId: string | undefined) => ShellReply;
 
-/** A message of the turn a thread is on, as `followTurn` reads it. */
+/** A message of the turn a thread is on. */
 export type FollowedMessage = Readonly<{
   id: string;
   role: string;
   parts: ReadonlyArray<Readonly<{ type: string }>>;
   metadata?: unknown;
 }>;
-
-/** What `followTurn` follows. */
-export type FollowTurnOptions = Readonly<{
-  /** The whole `ws(s)` address of the server's socket. */
-  socket: string;
-  threadId: string;
-  /** Ends it, and closes the socket. */
-  signal: AbortSignal;
-  /**
-   * The turn so far, called again as it grows, at most once a frame: the message that began it, then
-   * what followed, with what was sent into it meanwhile and without a subagent's messages. A message
-   * that did not change is the same object as before.
-   */
-  onTurn: (messages: readonly FollowedMessage[]) => void;
-}>;
-
-/**
- * The turn a thread is on, for a page without the app: `@gram/web/follow` loads none of it and opens
- * a socket of its own. Resolves when `signal` aborts, or when the server couldn't be reached a few
- * times in a row, and rejects when there is no such thread for the reader.
- */
-export type FollowTurn = (options: FollowTurnOptions) => Promise<void>;
 
 /** What a shell command does, told from the command itself and never from what the agent says of it. */
 export interface CommandWords {
@@ -1593,3 +1665,8 @@ export type UseShellLocation = () => {
    */
   navigate(to: string, options?: { readonly replace?: boolean }): Promise<void>;
 };
+
+/** A drawing an agent made with `show_widget`, for `ThreadDrawing`: a message's `data-widget` part. */
+export interface ThreadDrawingProps {
+  readonly widget: { readonly id: string; readonly title: string; readonly svg: string };
+}

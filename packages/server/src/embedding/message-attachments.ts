@@ -13,6 +13,7 @@ import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sanitizeAttachmentName } from "../attachments/attachments.ts";
 import * as Predicate from "effect/Predicate";
+import type { ObjectStoreShape } from "./object-store.ts";
 
 /** The largest body `/embed/v1/thread-messages` takes: its files as base64, and room for the rest. */
 export const THREAD_MESSAGE_BODY_MAX =
@@ -82,10 +83,10 @@ export const attachmentsOf = (value: unknown): ReadonlyArray<GivenAttachment> | 
 export interface PlannedAttachments {
   readonly attachments: ReadonlyArray<Attachment>;
   /**
-   * Writes the files, each once: run inside the message's reserved delivery, so only a caller
+   * Writes the files, each once, and has the object store keep them: run inside the message's reserved delivery, so only a caller
    * allowed to write in the thread, sending this exact message, puts anything there.
    */
-  readonly write: Effect.Effect<void, InvalidState>;
+  readonly write: (objects: Pick<ObjectStoreShape, "keep">) => Effect.Effect<void, InvalidState>;
   /** Whether they are all there: a message its thread took without them wrote none. */
   readonly kept: Effect.Effect<boolean>;
   /** Takes away the folder of a thread that was never made. */
@@ -120,7 +121,7 @@ export const planMessageAttachments = (
       name: each.name,
       mediaType: each.mediaType,
     })),
-    write:
+    write: (objects) =>
       files.length === 0
         ? Effect.void
         : Effect.tryPromise({
@@ -133,7 +134,11 @@ export const planMessageAttachments = (
             },
             catch: () =>
               new InvalidState({ message: "the message's attachments couldn't be stored" }),
-          }),
+          }).pipe(
+            Effect.andThen(
+              Effect.forEach(files, ({ path }) => objects.keep(path), { discard: true }),
+            ),
+          ),
     kept: Effect.promise(() =>
       Promise.all(files.map(({ path }) => access(path))).then(
         () => files.length > 0,

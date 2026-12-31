@@ -20,7 +20,12 @@ import { AgentHosts } from "./agent-hosts.ts";
 import { FakeAgentAdapter, FakeAgentControl } from "./fake-agent.ts";
 import { agentHostThroughHost } from "./host-agent-sessions.ts";
 import type { KeptSession } from "./kept-session.ts";
-import { makeKeptSessions, makeMachineKeptSessions, readRecord } from "./kept-sessions.ts";
+import {
+  type KeptSessionsStore,
+  makeKeptSessions,
+  makeMachineKeptSessions,
+  readRecord,
+} from "./kept-sessions.ts";
 import { replyStart, respondAsShown } from "./test-harness.ts";
 import { stopForShutdown } from "./shutdown.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
@@ -285,6 +290,51 @@ const reply = (id: string, said: string) =>
   ] as const;
 
 describe("what a session kept running carries to the next Gram", () => {
+  it.live("remembers background work before allowing a fresh session", () =>
+    Effect.gen(function* () {
+      const { run, started } = yield* setUp;
+      const { threadId, session } = yield* run(
+        Effect.gen(function* () {
+          const first = yield* started;
+          yield* first.session.emit(
+            {
+              type: "backgroundTasks",
+              tasks: [
+                {
+                  taskId: "b1",
+                  kind: "shell",
+                  description: "Checks",
+                  command: "check",
+                  toolCallId: "tool",
+                  startedAt: 1,
+                },
+              ],
+            },
+            { type: "turnEnd", reason: "completed" },
+            { type: "status", status: "idle" },
+          );
+          yield* turnsEnded(first.threadId, 1);
+          expect(yield* (yield* ThreadRuntimes).workingAfterTurn).toContain(first.threadId);
+          return first;
+        }),
+      );
+      yield* run(
+        Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          yield* eventually(
+            "reattached",
+            runtimes.status(threadId).pipe(Effect.map((s) => s === "idle")),
+          );
+          expect(yield* runtimes.workingAfterTurn).toContain(threadId);
+          yield* session.emit({ type: "backgroundTasks", tasks: [] });
+          yield* eventually(
+            "task ended",
+            runtimes.workingAfterTurn.pipe(Effect.map((ids) => !ids.includes(threadId))),
+          );
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
+  );
   /** One host and one database for the Grams that run in a row. */
   it.live(
     "counts its cost once: the agent's own counter goes on from where it was",
@@ -595,7 +645,10 @@ describe("sessions left on joined machines", () => {
       Effect.sync(() => mkdtempSync(join(tmpdir(), "gram-machine-sessions-"))),
       (made) => Effect.sync(() => rmSync(made, { recursive: true, force: true })),
     );
-    return makeMachineKeptSessions(join(dir, "remote-access", "sessions.json"));
+    const file = join(dir, "remote-access", "sessions.json");
+    return Object.assign(makeMachineKeptSessions(file), {
+      from: (store: KeptSessionsStore) => makeMachineKeptSessions(file, store),
+    });
   });
   const one = "thread-1" as ThreadId;
   const two = "thread-2" as ThreadId;
@@ -617,6 +670,29 @@ describe("sessions left on joined machines", () => {
       expect(next.take(one, BOX)).toEqual(kept(one));
       expect(next.take(one, BOX)).toBeUndefined();
       expect(next.take(two, HostId.make("m-other"))).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("are taken up from a Gram that died, where its state is in a store", () =>
+    Effect.gen(function* () {
+      const { from } = yield* boots;
+      const start = Date.now();
+      yield* TestClock.setTime(start);
+      const first = yield* from({ settled: Effect.void });
+      first.hooks.record(kept(one));
+      first.hooks.progress(one, kept(one).handle, 7);
+
+      yield* TestClock.adjust("2 minutes");
+      const next = yield* from({ diedAt: start + 60_000, settled: Effect.void });
+      expect(next.take(one, BOX)?.handled).toBe(7);
+
+      // One that dies too, before the machine dialled in, doesn't put off the session's end.
+      yield* TestClock.adjust("100 seconds");
+      const third = yield* from({ diedAt: start + 200_000, settled: Effect.void });
+      expect(third.survivors.size).toBe(1);
+      yield* TestClock.adjust("30 seconds");
+      const last = yield* from({ diedAt: start + 240_000, settled: Effect.void });
+      expect(last.survivors.size).toBe(0);
     }).pipe(Effect.scoped),
   );
 

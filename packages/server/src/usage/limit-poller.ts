@@ -21,11 +21,6 @@ const LIMIT_REFRESH_QUIET_MS = 10_000;
  */
 export const LIMIT_WAIT_POLL_MS = 5 * 60_000;
 /**
- * How often Copilot's quota is read at most: each read starts Copilot's runtime (a process from a
- * 243 MB tree), and its quota is monthly.
- */
-export const COPILOT_LIMIT_POLL_MS = 10 * 60_000;
-/**
  * How often Antigravity's quota is read at most: each read starts `agy usage --json`, which
  * unpacks a large runtime.
  */
@@ -47,7 +42,6 @@ export class UsageLimitPoller extends Context.Service<
       const store = yield* Effect.serviceOption(ThreadStore);
       const lock = yield* Semaphore.make(1);
       let lastAt = -Infinity;
-      let copilotAt = -Infinity;
       let antigravityAt = -Infinity;
       const antigravityInUse = Effect.gen(function* () {
         if (Option.isNone(store)) return false;
@@ -98,13 +92,9 @@ export class UsageLimitPoller extends Context.Service<
           if (at - lastAt < LIMIT_REFRESH_QUIET_MS) return;
           lastAt = at;
           yield* Effect.forEach(
-            ["claude", "codex", "grok", "copilot", "antigravity"] as const,
+            ["claude", "codex", "grok", "antigravity"] as const,
             (agent) =>
               Effect.gen(function* () {
-                if (agent === "copilot") {
-                  if (at - copilotAt < COPILOT_LIMIT_POLL_MS) return;
-                  copilotAt = at;
-                }
                 if (agent === "antigravity") {
                   if (at - antigravityAt < ANTIGRAVITY_LIMIT_POLL_MS) return;
                   if (!(yield* antigravityInUse)) return;

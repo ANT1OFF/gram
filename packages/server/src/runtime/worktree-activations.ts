@@ -71,6 +71,9 @@ const saved = (thread: Thread, checkout: Checkout, kind: WorktreeHookKind) =>
       entry.generation === (checkout.worktreeSetup?.generation ?? "existing"),
   );
 
+const setupKey = (thread: Thread, checkout: Checkout) =>
+  JSON.stringify([thread.id, checkout.path, checkout.worktreeSetup?.generation]);
+
 const committed = (path: string) => /^\.(?:gram|agents)\/setup$/.test(path);
 
 const setupReady = (path: string, result: WorktreeHookOutcome): string => {
@@ -132,6 +135,8 @@ export const makeWorktreeActivations = (deps: {
   readonly publish: (thread: Thread) => Effect.Effect<void>;
   readonly ask: ThreadRuntimesShape["requestApproval"];
 }) => {
+  const cleanlyStoppedSetups = new Set<string>();
+
   const hostFor = (checkout: Checkout) =>
     Effect.gen(function* () {
       const host = hostOf(checkout);
@@ -336,6 +341,8 @@ export const makeWorktreeActivations = (deps: {
                 Effect.tap(() =>
                   Effect.sync(() => {
                     cleanupReported = true;
+                    if (kind === "setup" && result.failure === "interrupted")
+                      cleanlyStoppedSetups.add(setupKey(thread, checkout));
                   }),
                 ),
                 Effect.asVoid,
@@ -371,7 +378,7 @@ export const makeWorktreeActivations = (deps: {
         if (checkout.worktreeSetup === undefined) continue;
         const previous = saved(thread, checkout, "setup");
         const item =
-          previous === undefined
+          cleanlyStoppedSetups.delete(setupKey(thread, checkout)) || previous === undefined
             ? yield* finish(yield* plan(thread, checkout, "setup"))
             : previous.result.status === "running"
               ? yield* record(thread, checkout, "setup", previous.path, interrupted())

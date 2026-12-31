@@ -396,9 +396,10 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
   });
 
   let writing: Promise<void> = Promise.resolve();
-  const save = (): Promise<void> => {
+  const save = (): Promise<void> => (closed ? Promise.resolve() : saveAlsoClosing());
+  const saveAlsoClosing = (): Promise<void> => {
     const keys = fileKeys;
-    if (keys === undefined || unavailable !== undefined || closed) return Promise.resolve();
+    if (keys === undefined || unavailable !== undefined) return Promise.resolve();
     writing = writing
       .catch(() => undefined)
       .then(() =>
@@ -591,6 +592,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
     });
     if (!listed.ok) {
       if (!server.keeper.signedOut()) server.problem = listed.why;
+      server.refused = listed.refused ?? listed.uncovered;
       changed();
       return listed;
     }
@@ -598,6 +600,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       ? listed.workspaces
       : listed.workspaces.map((workspace) => ({ ...workspace, devices: "off" }));
     server.problem = undefined;
+    server.refused = undefined;
     const before = JSON.stringify(server.listed);
     server.listed = listedOf(server.workspaces);
     let resave = JSON.stringify(server.listed) !== before;
@@ -795,6 +798,14 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
     } finally {
       signingIn.delete(origin);
     }
+  };
+
+  const pauseRetained = async (origin: string, paused: boolean): Promise<void> => {
+    const kept = retained.get(origin);
+    if (kept === undefined || kept.saved.paused === paused) return;
+    retained.set(origin, { ...kept, saved: { ...kept.saved, paused } });
+    changed();
+    await saveAlsoClosing().catch(() => undefined);
   };
 
   return {
@@ -1085,7 +1096,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
 
     pause: async (origin) => {
       const server = known(origin);
-      if (server === undefined) return;
+      if (server === undefined) return pauseRetained(origin, true);
       server.grants.withdraw({ origin });
       server.limits.pause();
       await server.lending?.stop("paused");
@@ -1093,7 +1104,9 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
 
     liftPause: async (origin) => {
       const server = known(origin);
-      if (closed || server === undefined || !server.limits.paused()) return;
+      if (closed) return;
+      if (server === undefined) return pauseRetained(origin, false);
+      if (!server.limits.paused()) return;
       server.limits.lift();
       await save().catch(() => undefined);
       sync(server);

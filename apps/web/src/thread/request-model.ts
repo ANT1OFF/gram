@@ -432,9 +432,9 @@ const BEHAVIOR: Readonly<Record<PermissionBehavior, string>> = {
 
 const MODE_WORDS: Readonly<Record<string, string>> = {
   default: "Ask before edits and commands",
-  acceptEdits: "Accept edits without asking",
+  acceptEdits: "Allow edits without asking",
   plan: "Plan mode",
-  bypassPermissions: "Bypass permissions",
+  bypassPermissions: "Allow all",
   dontAsk: "Don't ask",
   auto: "Auto",
 };

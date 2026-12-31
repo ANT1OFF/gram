@@ -394,6 +394,9 @@ const storedThreads = () => {
         ? (rows.get(threadId) ?? []).filter((row) => row.message.id === select.messageId)
         : (rows.get(threadId) ?? [])
             .filter((row) => row.seq > select.afterSeq)
+            .filter(
+              (row) => Buffer.byteLength(JSON.stringify(row.message)) >= (select.leastBytes ?? 0),
+            )
             .slice(0, select.limit),
     );
   return { rows, put, thread: sinkThread, read };
@@ -708,6 +711,11 @@ describe("event sink", () => {
         const thread = yield* streamedTurn("look around /tool");
         const store = yield* ThreadStore;
         const stored = yield* store.storedMessages(thread.id, { afterSeq: 0, limit: 100 });
+        const sizes = stored.map(({ message }) => Buffer.byteLength(JSON.stringify(message)));
+        const leastBytes = Math.max(...sizes);
+        expect(
+          yield* store.storedMessages(thread.id, { afterSeq: 0, limit: 100, leastBytes }),
+        ).toEqual(stored.filter((_, at) => sizes[at] === leastBytes));
         expect(stored.map((one) => one.role)).toEqual(["user", "assistant", "assistant"]);
         // The last to send is the reply with its turn's end: the quiet after it, that's all.
         yield* sentTurnEnd(to, stored.at(-1)!.message.id);
@@ -1065,6 +1073,59 @@ describe("event sink", () => {
         expect(to.bySource.size).toBe(1);
         expect(to.held().map((event) => event.seq)).toEqual(to.held().map((_, i) => i + 1));
       }),
+  );
+
+  it.live("once an event may be larger, only the messages that were cut are sent again", () =>
+    Effect.gen(function* () {
+      const dir = mkdtempSync(join(tmpdir(), "gram-sink-"));
+      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
+      const to = yield* countingReceiver;
+      const { rows, thread, read } = storedThreads();
+      const put = (threadId: string, seq: number, output: string) => {
+        const id = `${threadId}-m${seq}`;
+        const part = { type: "tool-Bash", toolCallId: "c", state: "output-available", output };
+        const message = { id, role: "assistant", parts: [{ ...part, input: {} }] } as never;
+        const row: StoredMessage = { seq, rev: 1, role: "assistant", message };
+        rows.set(threadId, [...(rows.get(threadId) ?? []), row]);
+        return id;
+      };
+      const long = "x".repeat(600_000);
+      put("a", 1, "ok");
+      const cut = put("a", 2, long);
+      put("a", 3, "x".repeat(200_000));
+      put("b", 1, "ok");
+      const run = (done: () => boolean, messageMaxBytes?: number) =>
+        Effect.gen(function* () {
+          yield* makeEventSink({
+            endpoint: { url: to.url, token: "sink-token" },
+            file: join(dir, "event-sink.db"),
+            on: Effect.succeed(true),
+            threads: Effect.succeed([thread("a", 100), thread("b", 200)]),
+            messages: read,
+            ...(messageMaxBytes === undefined ? {} : { messageMaxBytes }),
+            backfillPause: Duration.millis(5),
+            retryBase: Duration.millis(5),
+            retryMax: Duration.millis(20),
+            recheck: Duration.millis(5),
+          });
+          yield* eventually(
+            "what is owed",
+            Effect.sync(() => (done() ? true : undefined)),
+          );
+          yield* Effect.sleep("100 millis");
+        }).pipe(Effect.scoped);
+      const sent = () => to.messages().map(({ data }) => [data["id"], data["truncated"]]);
+
+      yield* run(() => sent().length === 4);
+      expect(sent()).toContainEqual([cut, true]);
+      yield* run(() => sent().length === 5, 1024 * 1024);
+      expect(sent().slice(4)).toEqual([[cut, false]]);
+      expect(JSON.stringify(to.messages()[4])).toContain(long);
+      // Started again at the same size, it owes nothing.
+      const starts = () => to.held().filter((event) => event.type === "sink.started").length;
+      yield* run(() => starts() === 3, 1024 * 1024);
+      expect(sent()).toHaveLength(5);
+    }),
   );
 
   it.live("a backlog given up owes only the messages that were in it", () =>

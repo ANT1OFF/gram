@@ -185,7 +185,7 @@ export const resolvedAs = (
 ):
   | {
       readonly ending: WaitEnding;
-      readonly by: "user" | "agent" | "helper" | "orchestrator";
+      readonly by: "user" | "agent" | "helper" | "gram" | "orchestrator";
     }
   | undefined => {
   const ending = waitEndingOf(item);

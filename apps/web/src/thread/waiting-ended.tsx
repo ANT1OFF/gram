@@ -91,9 +91,11 @@ export function Ended({
         ? "by the agent"
         : as.by === "helper"
           ? "by the helper"
-          : as.ending === "done"
-            ? ""
-            : "by you";
+          : as.by === "gram"
+            ? "with its pull request"
+            : as.ending === "done"
+              ? ""
+              : "by you";
   const said = as.ending === "done" ? (who === "" ? "" : `${who} · `) : `${as.ending} ${who} · `;
   return (
     <>

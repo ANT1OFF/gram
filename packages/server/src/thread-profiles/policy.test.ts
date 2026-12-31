@@ -97,4 +97,13 @@ describe("withProfile", () => {
       noBlockingAsk: true,
     });
   });
+
+  it("holds a thread that runs no commands to that, with no shared server and no other session", () => {
+    const policy: SessionPolicy = { ...plain, peerMessaging: true };
+    const held = withProfile(policy, bound({ commands: "none" }));
+    expect(held).toMatchObject({ commands: "none", noSharedServers: true });
+    expect(held).not.toHaveProperty("peerMessaging");
+    expect(withProfile(policy, bound())).not.toHaveProperty("commands");
+    expect(withProfile(policy, bound()).peerMessaging).toBe(true);
+  });
 });

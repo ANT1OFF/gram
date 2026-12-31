@@ -2,12 +2,7 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
 import type { McpEndpoint, RemoteAppTools } from "@gram/agents";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import {
-  StreamableHTTPClientTransport,
-  StreamableHTTPError,
-} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { Client, SdkHttpError, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -80,15 +75,17 @@ export const APP_TOOLS_HANDSHAKE: AppToolsHandshake = {
 
 const TOKEN_REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404]);
 
-const codeOf = (error: Error): number | undefined =>
-  "code" in error && typeof error.code === "number" ? error.code : undefined;
-
-const refused = (error: Error): boolean => {
-  const code = codeOf(error);
-  return (
-    error instanceof StreamableHTTPError && code !== undefined && TOKEN_REFUSED_STATUSES.has(code)
-  );
+const statusOrCodeOf = (error: Error): number | string | undefined => {
+  if (error instanceof SdkHttpError) return error.status;
+  return "code" in error && (typeof error.code === "number" || typeof error.code === "string")
+    ? error.code
+    : undefined;
 };
+
+const refused = (error: Error): boolean =>
+  error instanceof SdkHttpError &&
+  error.status !== undefined &&
+  TOKEN_REFUSED_STATUSES.has(error.status);
 
 const asError = (error: unknown): Error =>
   error instanceof Error ? error : new Error(String(error));
@@ -127,7 +124,7 @@ export const appToolsAt = (
       handshake(endpoint, timing.attemptMs).pipe(
         Effect.tapError((error) =>
           Effect.logInfo("app tools: a handshake failed").pipe(
-            Effect.annotateLogs({ error: error.name, code: codeOf(error) ?? "" }),
+            Effect.annotateLogs({ error: error.name, code: statusOrCodeOf(error) ?? "" }),
           ),
         ),
         Effect.retry({
@@ -146,12 +143,10 @@ export const appToolsAt = (
         alwaysLoad: tool["_meta"]?.["anthropic/alwaysLoad"] === true,
         ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
       })),
-      call: async (name, args, signal) =>
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- without an output schema the MCP SDK answers a CallToolResult; its union also names a legacy shape
-        (await client.callTool(
+      call: (name, args, signal) =>
+        client.callTool(
           { name, arguments: Predicate.isObject(args) ? args : {} },
-          undefined,
           { timeout: CALL_TIMEOUT_MS, ...(signal === undefined ? {} : { signal }) },
-        )) as CallToolResult,
+        ),
     } satisfies RemoteAppTools;
   });

@@ -12,6 +12,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
+import { clonedTestStore } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AutomaticDreamDeferred } from "./automatic-dream.ts";
 import { syntheticDream } from "./dream-fixtures.ts";
@@ -22,7 +23,7 @@ const HOUR = 3_600_000;
 const WS = "w-schedule" as WorkspaceId;
 
 const withStore = <A, E>(effect: Effect.Effect<A, E, ThreadStore>) =>
-  effect.pipe(Effect.provide(ThreadStore.layerSqlite(":memory:").pipe(Layer.orDie)));
+  effect.pipe(Effect.provide(clonedTestStore.pipe(Layer.orDie)));
 
 /** A synthetic workspace with `charter`, a schedule over the real store, and ways to make news. */
 const fixture = (charter: Partial<OrchestratorCharter>) =>

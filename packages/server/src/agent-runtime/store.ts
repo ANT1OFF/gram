@@ -168,7 +168,7 @@ export interface RuntimeStore {
 
 export const makeRuntimeStore = (
   root: string,
-  agent: "codex" | "copilot",
+  agent: "codex",
   platform: NodeJS.Platform = process.platform,
 ): RuntimeStore => {
   const dir = join(root, agent);

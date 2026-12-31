@@ -1,5 +1,7 @@
 import { voiceInputOn, type Settings } from "@gram/contracts";
 
+import { useEmbedShell } from "@/embed/store";
+
 import { isMac, type ShortcutGroup } from "./registry";
 
 export interface ShortcutDefinition {
@@ -309,8 +311,26 @@ export const SHORTCUT_CATALOG: readonly ShortcutDefinition[] = [
   },
 ];
 
+/**
+ * The catalog, with an embedding app's own words and keys for a permission ask
+ * (`ShellContributions.approvals`). Its cards keep "Always allow" in a menu, without a key.
+ */
+export function shortcutCatalog(): readonly ShortcutDefinition[] {
+  const { approvals } = useEmbedShell.getState();
+  if (approvals === undefined) return SHORTCUT_CATALOG;
+  const theirs = new Map([
+    ["approval.allow", approvals.allow],
+    ["approval.deny", approvals.deny],
+  ]);
+  return SHORTCUT_CATALOG.flatMap((definition) => {
+    if (definition.id === "approval.always") return [];
+    const answer = theirs.get(definition.id);
+    return [answer ? { ...definition, keys: answer.keys, label: answer.label } : definition];
+  });
+}
+
 export const catalogKeys = (id: string): string | undefined =>
-  SHORTCUT_CATALOG.find((definition) => definition.id === id)?.keys;
+  shortcutCatalog().find((definition) => definition.id === id)?.keys;
 
 /** The catalog as the shortcut lists show it: without shortcuts of features switched off. */
 export const listedShortcuts = (

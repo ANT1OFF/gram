@@ -20,6 +20,7 @@ import {
   type ProfileFile,
   orchestratorProfile,
 } from "@gram/contracts/server";
+import { forMachine } from "../host/headless.ts";
 import { mayPlaceAwaited } from "../host/ownership.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -39,6 +40,7 @@ import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { CreateThreadInput, ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { layProfileFiles } from "./lay.ts";
 import {
+  HOME_PROFILE_FILE,
   homeCharter,
   modelOf,
   NO_ORCHESTRATION,
@@ -52,10 +54,12 @@ import {
   placesOn as sharedPlacesOn,
 } from "./own-folder.ts";
 import type { ProfileRepositories } from "./repositories.ts";
+import type { ObjectStoreShape } from "../embedding/object-store.ts";
 import type { OrchestrationShape } from "../orchestration/service/shape.ts";
 import {
   holderOfRecord,
   makeThreadMover,
+  finishMove,
   NOT_MOVABLE,
   NOT_THE_THREADS_OWNER,
   personOfRecord,
@@ -183,13 +187,20 @@ export interface ProfileStarterDeps extends Pick<
     ThreadStoreShape,
     "getSettings" | "listProfiles" | "ensureProject" | "getThread" | "listClosed"
   > &
-    Partial<Pick<ThreadStoreShape, "listThreads" | "setThreadReaders" | "eraseClosed">>;
+    Partial<
+      Pick<
+        ThreadStoreShape,
+        "listThreads" | "setThreadReaders" | "eraseClosed" | "lastTurn" | "updateThread"
+      >
+    >;
   /**
    * With `relocate` where threads can be moved (`moveOne`), and `updateThread` and `startSession`
    * where one can wait for its machine.
    */
   readonly runtimes: Pick<ThreadRuntimesShape, "create" | "close"> &
     Partial<Pick<ThreadRuntimesShape, "relocate" | "updateThread" | "startSession" | "send">>;
+  /** Has the object store keep a file of the data folder's, before the start goes on. */
+  readonly keep?: ObjectStoreShape["keep"];
   /** The server's data folder (`ServerConfig.dataDir`). */
   readonly dataDir: string;
   /** Clones and worktrees for a workplace of repositories; absent where there is no git. */
@@ -208,6 +219,7 @@ export interface ProfileStarterDeps extends Pick<
 export const makeProfileStarter = ({
   store,
   runtimes,
+  keep,
   dataDir,
   repositories,
   hosts,
@@ -418,6 +430,7 @@ export const makeProfileStarter = ({
       const id = base.id;
       const home = join(dataDir, PROFILE_HOMES_DIR, id);
       yield* writeHomeProfile(home, profile);
+      yield* keep?.(join(home, HOME_PROFILE_FILE)) ?? Effect.void;
       const { input, model: _model, mode: _mode, title: _title, kept: _kept, ...rest } = base;
       const thread = yield* orchestration
         .openFromProfile({
@@ -442,6 +455,7 @@ export const makeProfileStarter = ({
             ),
         })
         .pipe(
+          forMachine(hostId),
           Effect.catchTag("NotFound", (error) => Effect.fail(refuse(error.message))),
           Effect.onError(() =>
             orchestration
@@ -620,7 +634,17 @@ export const makeProfileStarter = ({
       thread.awaitingMachine.failed === undefined &&
       now - thread.awaitingMachine.since >= AWAITED_FOR_MS;
     let said = 0;
-    for (const thread of (yield* store.listThreads).filter(due)) {
+    for (const thread of yield* store.listThreads) {
+      if (thread.moveContinuation && lostTurn) {
+        yield* starting.withLock(
+          thread.id,
+          Effect.gen(function* () {
+            const current = yield* store.getThread(thread.id).pipe(Effect.option);
+            if (current._tag === "Some") yield* finishMove(store, lostTurn, current.value);
+          }),
+        );
+      }
+      if (!due(thread)) continue;
       yield* updateThread(thread.id, (current) =>
         current.awaitingMachine === undefined || !due(current)
           ? current

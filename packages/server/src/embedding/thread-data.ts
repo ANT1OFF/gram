@@ -1,5 +1,6 @@
 import {
   type LimitWait,
+  type ServerEvent,
   redactText,
   type Thread,
   type ThreadError,
@@ -25,13 +26,18 @@ const limitWaitData = (wait: LimitWait): Record<string, unknown> => ({
   ...(wait.detail === undefined ? {} : { detail: wait.detail }),
 });
 
-/** A thread as `thread.upsert` and `sink.started` send it. */
+/**
+ * A thread as `thread.upsert` and `sink.started` send it. With `mode` always sent, an absent
+ * `effort` says that none is chosen, where a server from before both says nothing of either.
+ */
 export const threadData = (thread: Thread, status?: string): Record<string, unknown> => ({
   id: thread.id,
   title: thread.title,
   role: thread.role === "orchestrator" ? "orchestrator" : thread.spawnedBy ? "worker" : "plain",
   model: thread.model.model,
   agent: thread.model.agent,
+  mode: thread.mode,
+  ...(thread.model.variant === undefined ? {} : { effort: thread.model.variant }),
   ...(status === undefined ? {} : { status }),
   ...(thread.spawnedBy === undefined ? {} : { spawnedByThreadId: thread.spawnedBy.threadId }),
   ...(thread.spawnedBy?.placement === undefined
@@ -59,3 +65,15 @@ export const errorDetailData = (
       line.length <= THREAD_ERROR_TEXT_MAX ? line : `${line.slice(0, THREAD_ERROR_TEXT_MAX)}…`,
   };
 };
+
+/** The status and whether it leaves the session idle, as sent to the event sink. */
+export const statusData = ({
+  threadId,
+  status,
+  detail,
+}: Extract<ServerEvent, { type: "thread.status" }>) => ({
+  id: threadId,
+  status,
+  idle: status === "idle" || status === "cold",
+  ...errorDetailData(status, detail),
+});

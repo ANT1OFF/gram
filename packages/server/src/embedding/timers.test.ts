@@ -181,6 +181,24 @@ describe("Timers", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live(
+    "ends at once when the scheduler calls long before the time, and takes the wait back",
+    () =>
+      Effect.gen(function* () {
+        const { told, url } = yield* scheduler;
+        yield* withTimers({ url }, (timers) =>
+          Effect.gen(function* () {
+            const wait = yield* Effect.forkScoped(timers.until("limit:t", Date.now() + 86_400_000));
+            yield* toldAt(told, 1);
+            expect((yield* fire("limit:t")).body).toEqual({ fired: true });
+            yield* Fiber.join(wait).pipe(Effect.timeout("5 seconds"));
+            yield* toldAt(told, 2);
+            expect(told.at(-1)).toMatchObject({ method: "DELETE", path: "/v1/timers/limit%3At" });
+          }),
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.live("takes a cancelled wait back, and a wait armed again ends registered", () =>
     Effect.gen(function* () {
       const { told, url } = yield* scheduler;

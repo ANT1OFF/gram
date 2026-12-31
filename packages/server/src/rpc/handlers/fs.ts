@@ -75,6 +75,13 @@ const attemptRealPath = (path: string) =>
     catch: () => new InvalidState({ message: `${path} changed while it was checked` }),
   });
 
+const checkoutNamed = (thread: Thread, root: string | undefined) => {
+  if (root === undefined) return Effect.succeed(effectiveCheckout(thread).path);
+  return checkoutRoots(thread).includes(root)
+    ? Effect.succeed(root)
+    : Effect.fail(new InvalidState({ message: `${root} isn't one of this thread's folders` }));
+};
+
 const noThread = () => new InvalidState({ message: "Open a file from a thread to preview it" });
 
 /**
@@ -137,12 +144,7 @@ export const fsHandlers = Effect.gen(function* () {
       return yield* placed(there);
     });
 
-  const scopeRoot = (threadId: ThreadId | undefined) =>
-    threadId === undefined
-      ? Effect.succeed(undefined)
-      : threadOf(threadId).pipe(Effect.map((thread) => effectiveCheckout(thread).path));
-
-  const mentioned = makeWrittenPaths(store);
+  const mentioned = makeWrittenPaths(store, runtimes.liveMessages);
   const wrote = (threadId: ThreadId, path: string) =>
     Effect.gen(function* () {
       const forms = mentionForms(path);
@@ -297,7 +299,7 @@ export const fsHandlers = Effect.gen(function* () {
         );
       }),
 
-    "fs.search": ({ threadId, query, regex, caseSensitive, offset, limit }) =>
+    "fs.search": ({ threadId, root, query, regex, caseSensitive, offset, limit }) =>
       Effect.gen(function* () {
         const options = {
           regex: regex ?? false,
@@ -305,14 +307,14 @@ export const fsHandlers = Effect.gen(function* () {
           offset: offset ?? 0,
           limit: Math.min(limit ?? SEARCH_PAGE, SEARCH_MAX_PAGE),
         };
-        const thread = threadId === undefined ? undefined : yield* threadOf(threadId);
-        const machine = thread === undefined ? undefined : yield* machineOf(thread);
-        if (machine !== undefined && thread !== undefined) {
-          return yield* machine.files.search(yield* scopedOn(machine, ".", thread), query, options);
+        const thread = yield* threadOf(threadId);
+        const checkout = yield* checkoutNamed(thread, root);
+        const machine = yield* machineOf(thread);
+        if (machine !== undefined) {
+          const there = yield* scopedOn(machine, ".", thread, [checkout]);
+          return yield* machine.files.search(there, query, options);
         }
-        const checkout = yield* scopeRoot(threadId);
-        const root = yield* resolveScoped(".", checkout);
-        return yield* hostFiles.search(root, query, options);
+        return yield* hostFiles.search(yield* resolveScoped(".", checkout), query, options);
       }),
 
     "fs.files": ({ threadId, path }) =>
@@ -320,9 +322,13 @@ export const fsHandlers = Effect.gen(function* () {
         const thread = threadId === undefined ? undefined : yield* threadOf(threadId);
         const machine = thread === undefined ? undefined : yield* machineOf(thread);
         if (machine !== undefined && thread !== undefined) {
-          return yield* machine.files.names(yield* scopedOn(machine, path ?? ".", thread));
+          const there = yield* scopedOn(machine, path ?? ".", thread, checkoutRoots(thread));
+          return yield* machine.files.names(there);
         }
-        const root = yield* resolveScoped(path ?? ".", yield* scopeRoot(threadId));
+        const root =
+          thread === undefined
+            ? yield* resolveScoped(path ?? ".", undefined)
+            : yield* resolveScopedIn(path ?? ".", checkoutRoots(thread));
         return yield* hostFiles.names(root);
       }),
 

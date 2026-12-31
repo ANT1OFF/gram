@@ -324,7 +324,11 @@ export const ThreadRpcs = RpcGroup.make(
     error: errors(ThreadNotFound, WorktreeDirty, GitError, InvalidState),
   }),
   Rpc.make("thread.restoreWorktree", {
-    payload: { ...threadRef, fromPr: Schema.optionalKey(Schema.Boolean) },
+    payload: {
+      ...threadRef,
+      fromPr: Schema.optionalKey(Schema.Boolean),
+      afresh: Schema.optionalKey(Schema.Boolean),
+    },
     success: RestoreWorktreeResult,
     error: errors(ThreadNotFound, InvalidState, GitError, CheckoutInUse),
   }),

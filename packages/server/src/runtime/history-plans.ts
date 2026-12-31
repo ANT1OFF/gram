@@ -19,10 +19,15 @@ import {
   type GetRuntime,
   type Runtime,
 } from "./runtime-state.ts";
-import { isRestartMarker } from "./session-restarts.ts";
+import { neverHeard } from "./session-restarts.ts";
 import type { RewindPlan, ForkPlan, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 import { samePath } from "@gram/git";
-import { copyForkedAttachments, attachmentsDir } from "../attachments/attachments.ts";
+import {
+  attachmentsDir,
+  copyForkedAttachments,
+  referencedAttachments,
+} from "../attachments/attachments.ts";
+import { bringAttachments, type ObjectStoreShape } from "../embedding/object-store.ts";
 import type { ServerConfigShape } from "../config.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { FeedWriter } from "./feed-writer.ts";
@@ -31,6 +36,7 @@ export interface ResumeOptions {
   readonly resumeId?: string;
   readonly fork?: boolean;
   readonly resumeAt?: string;
+  readonly lastHeard?: ReadonlyArray<string>;
   readonly sessionId?: string;
   readonly codexHome?: NonNullable<Thread["codexHome"]>;
 }
@@ -41,7 +47,9 @@ export const replacesSession = (message: GramUIMessage): boolean =>
     (part) =>
       part.type === "data-handoff" ||
       (part.type === "data-session-restart" &&
-        (part.data.conversationLost !== undefined || part.data.relocated?.session === "rebuilt")),
+        (part.data.conversationLost !== undefined ||
+          part.data.retold !== undefined ||
+          part.data.relocated?.session === "rebuilt")),
   );
 
 /**
@@ -90,9 +98,25 @@ export const makeResumePlans = ({ store }: ResumePlansDeps) => {
       const home: ResumeOptions =
         thread.codexHome === undefined ? {} : { codexHome: thread.codexHome };
       if (thread.agentSessionId !== undefined && thread.agentSessionUnused !== true) {
+        const last =
+          resumeAt === undefined
+            ? yield* lastMessageWhere(
+                store,
+                thread.id,
+                (m) => replacesSession(m) || (m.metadata?.agentMessageIds?.length ?? 0) > 0,
+              )
+            : undefined;
+        const lastHeard =
+          last === undefined || replacesSession(last) ? undefined : last.metadata?.agentMessageIds;
+        const at =
+          resumeAt ??
+          (thread.rewoundTo !== undefined && lastHeard?.includes(thread.rewoundTo) === true
+            ? thread.rewoundTo
+            : undefined);
         const options: ResumeOptions = {
           resumeId: thread.agentSessionId,
-          ...(resumeAt === undefined ? {} : { resumeAt }),
+          ...(at === undefined ? {} : { resumeAt: at }),
+          ...(lastHeard === undefined ? {} : { lastHeard }),
           ...home,
         };
         return options;
@@ -109,7 +133,7 @@ export const makeResumePlans = ({ store }: ResumePlansDeps) => {
         (yield* lastMessageWhere(
           store,
           thread.id,
-          (m) => !unsent.has(m.id) && !isRestartMarker(m),
+          (m) => !unsent.has(m.id) && !neverHeard(m),
         ))?.metadata?.agentMessageIds?.at(-1);
       const options: ResumeOptions =
         anchor === undefined
@@ -144,8 +168,27 @@ export const forkHostRefusal = (
           "A fork stays on the machine its conversation ran on, where its history is: fork into a worktree on that machine.",
       });
 
+/** Runs a rewind and tells the server's own consumers which messages it took out of the thread. */
+export const publishRemoved = <A, E, R>(
+  {
+    store,
+    hub,
+  }: { readonly store: Pick<ThreadStoreShape, "listMessages">; readonly hub: EventHubShape },
+  threadId: ThreadId,
+  rewind: Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const before = yield* store.listMessages(threadId);
+    const done = yield* rewind;
+    const kept = new Set((yield* store.listMessages(threadId)).map((message) => message.id));
+    const ids = before.flatMap(({ id }) => (kept.has(id) ? [] : [id]));
+    if (ids.length > 0) yield* hub.publishOwn({ type: "messages.removed", threadId, ids });
+    return done;
+  });
+
 /** What rewinding and forking read and change beside the stored history. */
 export interface HistoryMethodsDeps {
+  readonly objects: Pick<ObjectStoreShape, "fetch">;
   readonly store: ThreadStoreShape;
   readonly hub: EventHubShape;
   readonly runtimes: ReadonlyMap<ThreadId, Runtime>;
@@ -165,6 +208,7 @@ export interface HistoryMethodsDeps {
 
 /** The `ThreadRuntimes` methods that rewind a thread or fork it at a message. */
 export const makeHistoryMethods = ({
+  objects,
   store,
   hub,
   runtimes,
@@ -201,7 +245,7 @@ export const makeHistoryMethods = ({
       }
       let anchor =
         target.role === "user" ? yield* store.previousMessage(threadId, messageId) : target;
-      while (anchor !== undefined && target.role === "user" && isRestartMarker(anchor)) {
+      while (anchor !== undefined && target.role === "user" && neverHeard(anchor)) {
         anchor = yield* store.previousMessage(threadId, anchor.id);
       }
       const resumeAt = anchor?.metadata?.agentMessageIds?.at(-1);
@@ -243,13 +287,18 @@ export const makeHistoryMethods = ({
           }
           const thread = yield* feedLocked(
             rt,
-            Effect.gen(function* () {
-              const committed = yield* store.rewindThread(threadId, plan, restoreFiles);
-              rt.open.clear();
-              yield* replaceFeed(rt);
-              return committed;
-            }),
+            publishRemoved(
+              { store, hub },
+              threadId,
+              Effect.gen(function* () {
+                const committed = yield* store.rewindThread(threadId, plan, restoreFiles);
+                rt.open.clear();
+                yield* replaceFeed(rt);
+                return committed;
+              }),
+            ),
           );
+          rt.lostSession = undefined;
           yield* openSession(rt, thread, plan.resumeAt).pipe(
             Effect.catchTag("AgentUnavailable", (e) => failUnavailable(rt, e)),
           );
@@ -272,7 +321,7 @@ export const makeHistoryMethods = ({
       }
       const target =
         messageId === undefined
-          ? (yield* store.listMessages(threadId)).findLast((m) => !isRestartMarker(m))
+          ? (yield* store.listMessages(threadId)).findLast((m) => !neverHeard(m))
           : yield* store.getMessage(threadId, messageId);
       if (target === undefined) {
         return yield* invalid(
@@ -342,6 +391,8 @@ export const makeHistoryMethods = ({
       };
       const stored = yield* store.insertThread(thread);
       const copies = yield* store.copyMessages(source.id, thread.id, plan.messageId);
+      const attached = referencedAttachments(copies);
+      yield* bringAttachments(objects, config.dataDir, source.id, attached);
       const owned = yield* copyForkedAttachments(
         attachmentsDir(config.dataDir),
         source.id,

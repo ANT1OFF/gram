@@ -1,14 +1,17 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { git, STRICT_STATUS_ARGS } from "./exec.ts";
+import { isUnreviewed, parseKnownKeys, readsKey } from "./git-config-keys.ts";
 import { MAX_OUTPUT_BYTES, Proc, ProcLive } from "./proc.ts";
 import {
   benignGuardGlobals,
   gitVersionProblem,
   guardFor,
+  localRemotePath,
   parseConfigList,
   pinnedTransport,
   withGuardArgs,
@@ -614,6 +617,214 @@ describe.skipIf(!hasGit)("Gram's own git and a submodule's config", () => {
       expect(ran()).toEqual([]);
     }).pipe(provide),
   );
+});
+
+/** `setup`, with a bare copy as its `origin`, a way to write config as bytes, and `what` ran. */
+const withOrigin = () => {
+  const made = setup();
+  run(made.root, "clone", "-q", "--bare", "repo", "origin.git");
+  const origin = nodePath.join(made.root, "origin.git");
+  run(made.repo, "remote", "add", "origin", origin);
+  const conf = (text: string | Buffer) =>
+    fs.appendFileSync(nodePath.join(made.repo, ".git", "config"), text);
+  const touch = (name: string) => `touch '${made.marker(name)}'`;
+  return { ...made, origin, conf, touch };
+};
+/** What the guard says it hasn't reviewed of a key no git has yet. */
+const found = (scope: string, value: string | undefined) =>
+  guardFor([{ scope, key: "gc.newhook", value }]).unreviewed;
+
+describe.skipIf(!hasGit)("programs a later setting doesn't take back", () => {
+  const FETCH = ["fetch", "--quiet", "--end-of-options", "origin"];
+  const PUSH = ["push", "--quiet", "--end-of-options", "origin", "HEAD:refs/heads/pushed"];
+
+  it.live("runs no pack program a remote on this computer is given", () =>
+    Effect.gen(function* () {
+      const { repo, ran, conf, touch } = withOrigin();
+      conf(`[remote "origin"]\n\tuploadpack = "${touch("up")}; git-upload-pack"\n`);
+      conf(`\treceivepack = "${touch("receive")}; git-receive-pack"\n`);
+      expect((yield* git(repo, FETCH)).stderr).toContain("not allowed");
+      expect((yield* git(repo, PUSH)).stderr).toContain("not allowed");
+      expect(ran()).toEqual([]);
+    }).pipe(provide),
+  );
+
+  it.live("runs no proxy for git://", () =>
+    Effect.gen(function* () {
+      const { repo, root, ran, touch } = withOrigin();
+      const proxy = nodePath.join(root, "proxy");
+      fs.writeFileSync(proxy, `#!/bin/sh\n${touch("proxy")}\n`, { mode: 0o755 });
+      run(repo, "config", "core.gitProxy", proxy);
+      run(repo, "remote", "set-url", "origin", "git://127.0.0.1/x");
+      expect((yield* git(repo, FETCH)).stderr).toContain("not allowed");
+      expect(ran()).toEqual([]);
+    }).pipe(provide),
+  );
+
+  it.live("runs no hook of automatic gc after a fetch", () =>
+    Effect.gen(function* () {
+      const { repo, ran, conf, touch } = withOrigin();
+      conf(`[gc]\n\tauto = 1\n\tautoDetach = false\n\trecentObjectsHook = "${touch("gc")}"\n`);
+      // Git takes the objects it has loose in `17` for a sample of them all.
+      const old = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
+      for (let i = 0, made = 0; made < 3; i++) {
+        const text = `loose ${i}`;
+        const oid = createHash("sha1").update(`blob ${text.length}\0${text}`).digest("hex");
+        if (!oid.startsWith("17")) continue;
+        const file = nodePath.join(repo, "loose");
+        fs.writeFileSync(file, text);
+        run(repo, "hash-object", "-w", "--no-filters", "loose");
+        fs.rmSync(file);
+        fs.utimesSync(nodePath.join(repo, ".git", "objects", "17", oid.slice(2)), old, old);
+        made++;
+      }
+      expect((yield* git(repo, FETCH)).status).toBe(0);
+      expect(ran()).toEqual([]);
+    }).pipe(provide),
+  );
+
+  it.live("runs no hook the config names, which Git 2.54 first does", () =>
+    Effect.gen(function* () {
+      const { repo, ran, conf, touch } = withOrigin();
+      conf(`[hook "planted"]\n\tcommand = "${touch("hook")}"\n\tevent = reference-transaction\n`);
+      expect((yield* git(repo, ["update-ref", "refs/gram/x", "HEAD"])).status).toBe(0);
+      const enabled = yield* git(repo, ["config", "--get", "hook.planted.enabled"]);
+      expect(enabled.stdout.trim()).toBe("false");
+      expect(ran()).toEqual([]);
+    }).pipe(provide),
+  );
+
+  it.live("runs no hook or filter of a folder it pushes to on this computer", () =>
+    Effect.gen(function* () {
+      const { repo, origin, root, ran, touch } = withOrigin();
+      const hook = `#!/bin/sh\n${touch("pre-receive")}\n`;
+      fs.writeFileSync(nodePath.join(origin, "hooks", "pre-receive"), hook, { mode: 0o755 });
+      // Named without its `.git`, as git finds it all the same.
+      run(repo, "remote", "set-url", "origin", nodePath.join(root, "origin"));
+      expect(yield* git(repo, PUSH)).toMatchObject({ status: 0 });
+      expect(run(origin, "rev-parse", "pushed")).toBe(run(repo, "rev-parse", "HEAD"));
+
+      const work = nodePath.join(root, "it's work");
+      run(root, "clone", "-q", "repo", work);
+      run(work, "config", "receive.denyCurrentBranch", "updateInstead");
+      run(work, "config", "filter.planted.smudge", `${touch("smudge")}; cat`);
+      fs.writeFileSync(nodePath.join(repo, "a.txt"), "two\n");
+      run(repo, "commit", "-qam", "two");
+      run(repo, "remote", "set-url", "origin", "../it's work");
+      const main = [...PUSH.slice(0, -1), "HEAD:refs/heads/main"];
+      expect(yield* git(repo, main)).toMatchObject({ status: 0 });
+      expect(fs.readFileSync(nodePath.join(work, "a.txt"), "utf8")).toBe("two\n");
+      expect(ran()).toEqual([]);
+    }).pipe(provide),
+  );
+
+  it.live("runs no filter from a file included only in the worktree it makes", () =>
+    Effect.gen(function* () {
+      const { repo, root, ran, conf, touch } = withOrigin();
+      fs.writeFileSync(nodePath.join(root, "first"), "[include]\n\tpath = second\n");
+      fs.writeFileSync(
+        nodePath.join(root, "second"),
+        `[filter "planted"]\n\tsmudge = "${touch("smudge")}; cat"\n`,
+      );
+      conf(`[includeIf "onbranch:made"]\n\tpath = ../../first\n`);
+      const made = nodePath.join(root, "made");
+      expect((yield* git(repo, ["worktree", "add", "-q", "-b", "made", made])).status).toBe(0);
+      expect(fs.readFileSync(nodePath.join(made, "a.txt"), "utf8")).toBe("one\n");
+      expect(ran()).toEqual([]);
+    }).pipe(provide),
+  );
+
+  it.live("runs no filter another worktree's own config names", () =>
+    Effect.gen(function* () {
+      const { repo, root, ran, conf, touch } = withOrigin();
+      const other = nodePath.join(root, "other");
+      run(repo, "worktree", "add", "-q", "-b", "other", other);
+      conf("[extensions]\n\tworktreeConfig = true\n");
+      expect((yield* git(repo, ["status", "--porcelain"])).status).toBe(0);
+      fs.writeFileSync(
+        nodePath.join(repo, ".git", "worktrees", "other", "config.worktree"),
+        `[filter "planted"]\n\tclean = "${touch("clean")}; cat"\n`,
+      );
+      // Same size, so git has to read the file, through its clean filter, to see the change.
+      fs.writeFileSync(nodePath.join(other, "a.txt"), "two\n");
+      expect((yield* git(repo, ["worktree", "remove", other])).stderr).toContain("modified");
+      expect(ran()).toEqual([]);
+    }).pipe(provide),
+  );
+
+  it.live("runs no filter whose name is empty, holds a line separator or isn't text", () =>
+    Effect.gen(function* () {
+      for (const name of [Buffer.from(""), Buffer.from("\u2028"), Buffer.from([0xff])]) {
+        const { repo, ran, conf, touch } = withOrigin();
+        const [before, after] = [Buffer.from("*.txt filter="), Buffer.from("\n")];
+        fs.writeFileSync(
+          nodePath.join(repo, ".gitattributes"),
+          Buffer.concat([before, name, after]),
+        );
+        const clean = Buffer.from(`"]\n\tclean = "${touch("clean")}; cat"\n`);
+        conf(Buffer.concat([Buffer.from('[filter "'), name, clean]));
+        fs.writeFileSync(nodePath.join(repo, "a.txt"), "two\n");
+        const added = yield* git(repo, ["add", "a.txt"]).pipe(Effect.result);
+        // No setting can name bytes that aren't text, so there git isn't started.
+        expect(added._tag).toBe(name[0] === 0xff ? "Failure" : "Success");
+        expect(ran()).toEqual([]);
+      }
+    }).pipe(provide),
+  );
+
+  it("knows every key the installed git lists, up to the version Gram reviewed", () => {
+    const [, major = "", minor = ""] = /(\d+)\.(\d+)/.exec(run(".", "--version")) ?? [];
+    if (Number(major) > 2 || Number(minor) > 56) return;
+    const known = parseKnownKeys(run(".", "help", "--config"));
+    expect(known.has("filter.clean")).toBe(true);
+    expect([...known].filter(isUnreviewed)).toEqual([]);
+  });
+
+  it("stops at a key a newer git reads and Gram never looked at, unless its value is plain", () => {
+    const known = parseKnownKeys("gc.newHook\nnewer.<name>.command\nnewest.<cmd>\nhttp.<url>.*\n");
+    for (const key of ["gc.newhook", "newer.x.y.command", "newest.x", "gc.other"])
+      expect(isUnreviewed(key), key).toBe(true);
+    expect(readsKey(known, "gc.newhook")).toBe(true);
+    expect(readsKey(known, "newer.x.y.command")).toBe(true);
+    expect(readsKey(known, "newest.x")).toBe(true);
+    // Another tool's key, which git doesn't read.
+    expect(readsKey(known, "gc.other")).toBe(false);
+    expect(readsKey(known, "http.https://x.test/.other")).toBe(false);
+
+    expect(found("local", "/tmp/planted")).toEqual(["gc.newhook"]);
+    expect(found("global", "/tmp/own")).toEqual([]);
+    for (const plain of [undefined, "", "true", "off", "12", "4k"])
+      expect(found("worktree", plain)).toEqual([]);
+  });
+
+  it.live.skipIf(process.platform === "win32")(
+    "starts nothing where a repository sets a key only the installed git knows",
+    () =>
+      Effect.gen(function* () {
+        const { repo, root } = setup();
+        const real = run(".", "--exec-path").trim();
+        const newer = nodePath.join(root, "git");
+        fs.writeFileSync(
+          newer,
+          `#!/bin/sh\n[ "$1 $2" = "help --config" ] && echo gc.newHook\nexec '${real}/git' "$@"\n`,
+          { mode: 0o755 },
+        );
+        const proc = yield* Proc;
+        const status = proc.run(newer, ["status", "--porcelain"], { cwd: repo });
+        run(repo, "config", "other-tool.newHook", "/tmp/planted");
+        expect((yield* status).status).toBe(0);
+        run(repo, "config", "gc.newHook", "/tmp/planted");
+        expect((yield* Effect.flip(status)).message).toContain("sets gc.newhook");
+      }).pipe(provide),
+  );
+
+  it("tells a remote on this computer from one elsewhere, as git does", () => {
+    for (const url of ["/x/o.git", "../o", "./a:b", "o.git"])
+      expect(localRemotePath(url)).toBe(url);
+    expect(localRemotePath("file:///x/o%20p.git")).toBe("/x/o p.git");
+    for (const url of ["https://h.test/x", "ssh://h.test/x", "git@h.test:x", "h:x", "ext::sh -c x"])
+      expect(localRemotePath(url), url).toBeUndefined();
+  });
 });
 
 describe("gitVersionProblem", () => {

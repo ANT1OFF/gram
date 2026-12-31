@@ -4,7 +4,7 @@
 // Code loads the core tools (`CORE_APP_TOOLS`, marked `alwaysLoad`) up front and lists every other
 // tool by name only, fetching its definition through tool search when the agent asks for it. Codex
 // keeps all MCP tools behind its `tool_search`. OpenCode, Grok and Antigravity, and Claude with tool
-// search off (a gateway profile, `ENABLE_TOOL_SEARCH=false`: `toolSearchOn`), load every tool in
+// search off (`ENABLE_TOOL_SEARCH=false`: `toolSearchOn`), load every tool in
 // full. So the budget is four caps per role, each protecting one thing:
 //
 // - Up-front (`UP_FRONT`): what a session on a harness that defers spends at every open: the
@@ -46,11 +46,15 @@ const ROLES: ReadonlyArray<Role> = ["orchestrator", "worker", "plain"];
  * Set on 2026-12-10 at about 3% over what was measured then, with `wrap_up` counted (the single
  * total never had it): orchestrator 15,290 + 3,910 + 1,491 = 20,691; worker 6,936 + 5,906 + 1,256
  * = 14,098; plain 422 + 5,906 + 778 = 7,106. Each is the Codex prompt, the longer one.
+ *
+ * Raised on 2026-12-29, about 2% over 22,286, 14,954 and 8,257: What's next and one request per
+ * thing for the orchestrator, the likeliest reading for a worker, how to work with the user for a
+ * plain thread, which had nothing on it, and a `wait_on_user` that says how an item ends itself.
  */
 const UP_FRONT: Readonly<Record<Role, number>> = {
-  orchestrator: 21_300,
-  worker: 14_500,
-  plain: 7_300,
+  orchestrator: 22_700,
+  worker: 15_250,
+  plain: 8_450,
 };
 
 /**
@@ -81,25 +85,26 @@ const CORE_TOOLS = 12;
 
 /**
  * What a thread that sends its answers may add to its role's limits: `message_user`'s definition,
- * 374 on 2026-12-21.
+ * 443 on 2026-12-29, which also says what to lead with.
  */
-const SENT_REPLIES = 390;
+const SENT_REPLIES = 460;
 
-/** The core tools a role is bound with, in full: 3,910, 5,906 and 5,906 on 2026-12-10. */
+/** The core tools a role is bound with, in full: 4,244, 6,264 and 6,264 on 2026-12-29. */
 const CORE: Readonly<Record<Role, number>> = {
-  orchestrator: 4_000,
-  worker: 6_000,
-  plain: 6_000,
+  orchestrator: 4_350,
+  worker: 6_400,
+  plain: 6_400,
 };
 
 /**
  * The longest prompt and every tool in full, where nothing is deferred. Measured on 2026-12-10
- * at 60,054, 42,579 and 23,789 (the Claude prompt, the longest of those harnesses').
+ * at 60,054, 42,579 and 23,789 (the Claude prompt, the longest of those harnesses'), and on
+ * 2026-12-29 at 63,680, 45,164 and 25,360, with `suggest_next` and what `UP_FRONT` names.
  */
 const FULL: Readonly<Record<Role, number>> = {
-  orchestrator: 63_000,
-  worker: 44_700,
-  plain: 25_000,
+  orchestrator: 65_000,
+  worker: 46_000,
+  plain: 26_000,
 };
 
 /** Harnesses whose sessions load only the core tools up front (see the header). */

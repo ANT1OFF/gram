@@ -1,5 +1,5 @@
 // Canonical known text signatures shared by source, documentation and pull request text checks.
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 
 export const forbiddenReference = new RegExp(
   ["nb(?:im)", "nb\\.im", "norges-bank\\.no", "jfrog-token-rotation", "aiusage"].join("|"),
@@ -66,7 +66,7 @@ export const embeddedCredential = {
   test: (content) => embeddedCredential.indexIn(content) !== -1,
 };
 
-export const sha256 = (word) => createHash("sha256").update(word).digest("hex");
+export const sha256 = (word) => hash("sha256", word, "hex");
 /**
  * Names matched by the SHA-256 of the lowercased word, so the list doesn't spell them. Text is
  * split into words on anything but a-z and 0-9: a name matches in `name#12`, `name's` or
@@ -75,8 +75,13 @@ export const sha256 = (word) => createHash("sha256").update(word).digest("hex");
 export const hashedNames = (hashes) => {
   const known = new Set(hashes);
   const indexIn = (content) => {
+    // Repeated identifiers and keywords dominate source files. Remember only
+    // exact misses for this text and bound the set even for generated files.
+    const misses = new Set();
     for (const word of content.toLowerCase().matchAll(/[a-z0-9]+/g)) {
+      if (misses.has(word[0])) continue;
       if (known.has(sha256(word[0]))) return word.index;
+      if (misses.size < 8192) misses.add(word[0]);
     }
     return -1;
   };

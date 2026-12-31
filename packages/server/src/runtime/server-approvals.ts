@@ -3,7 +3,6 @@ import type { EventSinkShape } from "../embedding/event-sink.ts";
 import { ActingPerson } from "../embedding/person.ts";
 import { AnsweringThread, otherAnswerer, withOtherAnswerer } from "./answerer.ts";
 import { TurnAnswers } from "./turn-answers.ts";
-import * as Cause from "effect/Cause";
 import {
   type ThreadId,
   RequestId,
@@ -47,22 +46,13 @@ import {
   requestActions,
 } from "../embedding/hooked-requests.ts";
 import { KEYLESS_ANSWER } from "./card-key.ts";
-import { type ApprovalReach, reachRefusal } from "./answer-reach.ts";
-import { PersonsAnswer } from "./persons-answer.ts";
+import { type ApprovalReach, reachRefusal, withheldFromSignedIn } from "./answer-reach.ts";
+import { approvalResolution, respondFailure } from "./approval-resolution.ts";
+import { sameCard, told } from "./card-answers.ts";
+import { type CardsKept, type KeptCards, OnlyAsItIsNow } from "./kept-cards.ts";
+import { PERSON_ONLY_REFUSAL, PersonsAnswer } from "./persons-answer.ts";
 
-/** Why a form the agent asked the person to fill in took no other answer. */
-export const PERSON_ONLY_REFUSAL =
-  "Only a person answers this form, from the card itself: it is the agent's question to them.";
-
-/** Why one answer of `respondMany` wasn't given, in words a row of the inbox can show. */
-export const respondFailure = (cause: Cause.Cause<unknown>): string => {
-  const error = Cause.squash(cause);
-  const tag =
-    typeof error === "object" && error !== null && "_tag" in error ? error._tag : undefined;
-  if (tag === "RequestNotFound") return "That request has already been answered.";
-  if (tag === "ThreadNotFound") return "That thread is closed.";
-  return error instanceof Error && error.message !== "" ? error.message : "The answer failed.";
-};
+export { PERSON_ONLY_REFUSAL };
 
 /** Internal result provenance; client RequestAnswer schemas have no resolution field. */
 export type ServerApprovalAnswer = ApprovalAnswer & {
@@ -86,36 +76,6 @@ export interface ServerApprovalRequest {
   readonly merge?: MergeAtStake;
 }
 
-export const approvalResolution = (
-  threadId: ThreadId,
-  requestId: RequestId,
-  toolName: string,
-  origin: AppToolApprovalResolution["origin"],
-  reason: string,
-  permissionMode?: PermissionMode,
-) =>
-  Effect.gen(function* () {
-    const resolution = {
-      threadId,
-      requestId,
-      origin,
-      reason,
-      resolvedAt: yield* Clock.currentTimeMillis,
-      ...(permissionMode === undefined ? {} : { permissionMode }),
-    };
-    yield* Effect.logInfo("app tool approval resolved").pipe(
-      Effect.annotateLogs({ ...resolution, toolName }),
-      Effect.catchCause(() =>
-        Effect.sync(() => {
-          if (origin === "runtime" && !resolution.reason.endsWith("-cleanup-failed")) {
-            resolution.reason += "-cleanup-failed";
-          }
-        }),
-      ),
-    );
-    return resolution;
-  });
-
 /** What the server's own cards, and the answers to any card, read and change beside a `Runtime`. */
 export interface ServerApprovalsDeps {
   readonly store: ThreadStoreShape;
@@ -133,6 +93,7 @@ export interface ServerApprovalsDeps {
   readonly drainQueue: MessageQueue["drainQueue"];
   readonly withSession: MessageQueue["withSession"];
   readonly becomeIdle: (rt: Runtime) => Effect.Effect<void>;
+  readonly keptCards: () => KeptCards;
 }
 
 interface AskAgain {
@@ -148,14 +109,6 @@ interface Confirmed {
   readonly card: PendingRequest | undefined;
 }
 
-const told = (message: string | undefined, inFlight: string | undefined) => {
-  const parts = [message, inFlight].filter((part) => part !== undefined);
-  return parts.length === 0 ? {} : { message: parts.join(" ") };
-};
-
-const sameCard = (a: PendingRequest, b: PendingRequest | undefined): boolean =>
-  b !== undefined && JSON.stringify(a) === JSON.stringify(b);
-
 export const makeServerApprovals = ({
   store,
   hub,
@@ -170,11 +123,12 @@ export const makeServerApprovals = ({
   drainQueue,
   withSession,
   becomeIdle,
+  keptCards,
 }: ServerApprovalsDeps) => {
   const askedAgain = new Map<string, number>();
-  const clearPendingRequests = (rt: Runtime, reason: string) =>
+  const clearPendingRequests = (rt: Runtime, reason: string, keep?: CardsKept) =>
     Effect.gen(function* () {
-      hooked.forget(rt.threadId);
+      hooked.forget(rt.threadId, keep === "heldAndHelpers");
       const cancelled: Array<[RequestId, ServerApprovalRequest]> = [];
       for (const [requestId, request] of serverRequests) {
         if (request.threadId !== rt.threadId) continue;
@@ -184,12 +138,26 @@ export const makeServerApprovals = ({
       yield* Effect.gen(function* () {
         const pending = yield* store.listRequests(rt.threadId);
         const nextBootReadsWhichCutTurnsWaitedOnACard = reason === "runtime-shutdown";
-        if (!nextBootReadsWhichCutTurnsWaitedOnACard) yield* store.clearRequests(rt.threadId);
+        const stays = ({ id, outlives, helper }: PendingRequest) =>
+          nextBootReadsWhichCutTurnsWaitedOnACard
+            ? outlives !== undefined
+            : (keep === "heldAndHelpers" && helper === true) ||
+              (keep !== undefined && keptCards().has(rt.threadId, id));
+        const gone = pending.filter((request) => !stays(request));
+        if (!nextBootReadsWhichCutTurnsWaitedOnACard) {
+          if (gone.length === pending.length) {
+            yield* store.clearRequests(rt.threadId);
+            keptCards().forget(rt.threadId);
+          } else
+            yield* Effect.forEach(gone, ({ id }) => store.removeRequest(rt.threadId, id), {
+              discard: true,
+            });
+        }
         for (const [id, threadId] of serverApprovalOrigins) {
           if (threadId === rt.threadId) serverApprovalOrigins.delete(id);
         }
         yield* Effect.forEach(
-          pending,
+          gone,
           (request) =>
             hub.publish({
               type: "thread.requestResolved",
@@ -243,13 +211,38 @@ export const makeServerApprovals = ({
   ) =>
     Effect.gen(function* () {
       const rt = yield* getRuntime(threadId);
+      const merge = yield* MergeDecisionAtStake;
+      const outlives =
+        eventSink !== undefined &&
+        merge === undefined &&
+        decided === undefined &&
+        !(yield* OnlyAsItIsNow) &&
+        (reach === "anyone" || reach === "lasting")
+          ? reach
+          : undefined;
       const request: ApprovalRequest = {
         kind: "approval",
         id: RequestId.make(randomUUID()),
         ...fields,
+        ...(outlives === undefined ? {} : { outlives }),
       };
+      const yes =
+        outlives === undefined ? undefined : yield* keptCards().takeYes(threadId, request);
+      if (yes !== undefined)
+        return {
+          kind: "approval" as const,
+          decision: "allow" as const,
+          scope: "once" as const,
+          resolution: yield* approvalResolution(
+            threadId,
+            request.id,
+            fields.toolName,
+            "user",
+            "approved-before-restart",
+          ),
+          ...(yes.by === undefined ? {} : { answeredBy: yes.by }),
+        };
       const answer = yield* Deferred.make<ServerApprovalAnswer>();
-      const merge = yield* MergeDecisionAtStake;
       const unreserved =
         merge === undefined
           ? undefined
@@ -298,8 +291,13 @@ export const makeServerApprovals = ({
             }),
             Effect.catchCause(() => Effect.void),
           );
-          if (decided !== undefined && eventSink !== undefined)
-            yield* eventSink.noteAsk(request.id, decided, threadId);
+          const withheld = withheldFromSignedIn(reach);
+          if (eventSink !== undefined && (decided !== undefined || withheld !== undefined))
+            yield* eventSink.noteAsk(
+              request.id,
+              { ...decided, ...(withheld === undefined ? {} : { withheld }) },
+              threadId,
+            );
           yield* hub.publish({ type: "thread.request", threadId, request });
           yield* setStatus(rt, "needsApproval");
         }),
@@ -320,6 +318,7 @@ export const makeServerApprovals = ({
                   pending?.permissionMode,
                 );
               }
+              if (keptCards().has(threadId, request.id)) return;
               const removed = yield* store.removeRequest(threadId, request.id);
               if (!removed) return;
               serverApprovalOrigins.delete(request.id);
@@ -384,7 +383,11 @@ export const makeServerApprovals = ({
         Effect.uninterruptible(
           Effect.gen(function* () {
             const pending = serverRequests.get(requestId);
-            if (pending === undefined || pending.threadId !== threadId) {
+            if (
+              pending === undefined ||
+              pending.threadId !== threadId ||
+              keptCards().has(threadId, requestId)
+            ) {
               return yield* new RequestNotFound({ threadId, requestId });
             }
             if (answer.kind !== "approval") {
@@ -641,6 +644,8 @@ export const makeServerApprovals = ({
   ) =>
     withSession(threadId, (rt, session) =>
       Effect.gen(function* () {
+        if (keptCards().has(threadId, requestId))
+          return yield* new RequestNotFound({ threadId, requestId });
         const { answer } = confirmed;
         const waiting = (yield* store.listRequests(threadId)).find(
           (request) => request.id === requestId,
@@ -688,13 +693,15 @@ export const makeServerApprovals = ({
     answer: RequestAnswer,
     shown?: string,
   ) =>
-    serverApprovalOrigins.has(requestId)
-      ? respondToServer(threadId, requestId, answer, shown)
-      : respondToSession(threadId, requestId, answer, shown);
+    keptCards().answerOr(threadId, requestId, answer, shown, () =>
+      serverApprovalOrigins.has(requestId)
+        ? respondToServer(threadId, requestId, answer, shown)
+        : respondToSession(threadId, requestId, answer, shown),
+    );
 
   const respond: ThreadRuntimesShape["respond"] = deliver;
 
-  return { clearPendingRequests, requestApproval, respond };
+  return { clearPendingRequests, requestApproval, respond, noteAnswer };
 };
 
 /** What `makeServerApprovals` gives the rest of `ThreadRuntimes`. */

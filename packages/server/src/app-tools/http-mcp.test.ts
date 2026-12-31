@@ -1,7 +1,6 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { describe, expect, it as effectTest, layer } from "@effect/vitest";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { appToolContent, type AppTool } from "@gram/agents";
 import { AppToolError, HostId, type ThreadId } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
@@ -343,7 +342,7 @@ layer(McpServer, { excludeTestServices: true })("HTTP MCP transport", (it) => {
       const duplicate = yield* rawPost(p, a.headers, message);
       expect(JSON.parse(duplicate.body)).toMatchObject({
         id: 77,
-        error: { code: -32600, message: "MCP error -32600: Duplicate active request id." },
+        error: { code: -32600, message: "Duplicate active request id." },
       });
       expect(state.cancelled).toBe(false);
       expect((yield* rawPost(p, a.headers, cancel)).status).toBe(202);

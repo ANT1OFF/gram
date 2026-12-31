@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { JoinedMachine, TokenRun } from "./machines-api";
@@ -50,6 +50,13 @@ const serve = (runs: ReadonlyArray<TokenRun>) => {
   return calls;
 };
 
+// Keep DOM events and requests live. Only the status poll advances on the test clock.
+async function startCapture() {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  fireEvent.click(screen.getByTestId("machines-token-start"));
+  await waitFor(() => expect(screen.queryByTestId("machines-token-start")).toBeNull());
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -74,12 +81,15 @@ describe("the setup-token consent dialog", () => {
     expect(screen.queryByText("laptop")).toBeNull();
     expect(calls).toEqual([]);
 
-    fireEvent.click(screen.getByTestId("machines-token-start"));
+    await startCapture();
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     expect(calls[0]).toEqual({
       path: "/machines/claude-token/start",
       body: { ids: [BOX.id], consent: TOKEN_CONSENT },
     });
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(screen.queryByTestId("machines-token-results")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
     await waitFor(() => expect(screen.getByTestId("machines-token-results")).toBeTruthy(), {
       timeout: 4000,
     });
@@ -93,7 +103,8 @@ describe("the setup-token consent dialog", () => {
     fireEvent.click(screen.getByRole("checkbox"));
     expect(screen.getByTestId<HTMLButtonElement>("machines-token-start").disabled).toBe(true);
     fireEvent.click(screen.getByRole("checkbox"));
-    fireEvent.click(screen.getByTestId("machines-token-start"));
+    await startCapture();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
     await waitFor(() => expect(screen.getByLabelText("Code from the sign-in page")).toBeTruthy(), {
       timeout: 4000,
     });
