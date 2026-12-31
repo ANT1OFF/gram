@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import { freePort as findFreePort } from "../browser/dev-servers.ts";
 import { ServerConfig } from "../config.ts";
 import { gitPlatformTest } from "../git/platform.ts";
 import {
@@ -61,18 +62,14 @@ afterAll(() =>
   }),
 );
 
-/** A port nothing listens on now, for an origin that has to name its port before the server binds. */
-const unusedPort = () =>
-  new Promise<number>((resolve, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      probe.close(() =>
-        resolve(typeof address === "object" && address !== null ? address.port : 0),
-      );
-    });
-  });
+// An origin must name its port before the host binds. Keep each fixture outside the default
+// ephemeral range so an unrelated listen(0) cannot take the port during the off interval.
+const fixturePorts = new Set<number>();
+const unusedPort = async () => {
+  const port = await findFreePort(10_000 + (process.pid % 4_000) * 5, fixturePorts);
+  fixturePorts.add(port);
+  return port;
+};
 const freePort = await unusedPort();
 const ORIGIN = `https://localhost:${freePort}`;
 const HOST = `localhost:${freePort}`;
@@ -400,6 +397,7 @@ layer(TestServer, { excludeTestServices: true })("provisioned hosts over TLS", (
         expect(yield* machines).toEqual([]);
         // Long enough for the listener to have opened, were it going to.
         yield* Effect.sleep("4 seconds");
+        expect((yield* ProvisionedListener).port()).toBeUndefined();
         expect(yield* listening).toBe(false);
       }),
     60_000,
