@@ -1,6 +1,7 @@
 // No install or new dependency is needed for classification on pinned Node 26.
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { checkPrInputs } from "./check/pr-inputs.mjs";
 import {
   CI_LANES,
   ciDiffArgs,
@@ -56,9 +57,8 @@ if (
     selected = new Set(CI_LANES);
   }
 }
-// release-please updates its draft metadata PR on every push to main. While it is a draft it runs
-// the static stages and Vitest, where the version's missing What's New cards fail
-// (docs/RELEASING.md); the other lanes run once it is marked ready, which runs this again.
+// A proven input error must fail classification outside the diff fallback.
+checkPrInputs(CI_EVENT, kind, CI_HEAD_REF);
 if (
   kind === "code" &&
   CI_EVENT === "pull_request" &&

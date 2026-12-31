@@ -260,10 +260,17 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
+  # PRs keep the first browser job and Linux Vitest parallel with static. Extra
+  # browser jobs and Linux packaging wait for static. On other events they still
+  # run after a static failure so a complete sweep reports independent defects.
   e2e-2:
-    needs: classify
+    needs: [classify, check-static]
     name: e2e 2/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
+    if: &wide-browser >-
+      !cancelled() && needs.classify.result == 'success' &&
+      (github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && needs.check-static.result == 'success')) &&
+      contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -276,9 +283,9 @@ jobs:
     steps: *e2e-steps
 
   e2e-3:
-    needs: classify
+    needs: [classify, check-static]
     name: e2e 3/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
+    if: *wide-browser
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -291,9 +298,9 @@ jobs:
     steps: *e2e-steps
 
   e2e-4:
-    needs: classify
+    needs: [classify, check-static]
     name: e2e 4/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
+    if: *wide-browser
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -306,9 +313,9 @@ jobs:
     steps: *e2e-steps
 
   e2e-5:
-    needs: classify
+    needs: [classify, check-static]
     name: e2e 5/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
+    if: *wide-browser
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -321,9 +328,9 @@ jobs:
     steps: *e2e-steps
 
   e2e-6:
-    needs: classify
+    needs: [classify, check-static]
     name: e2e 6/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
+    if: *wide-browser
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -336,9 +343,9 @@ jobs:
     steps: *e2e-steps
 
   e2e-7:
-    needs: classify
+    needs: [classify, check-static]
     name: e2e 7/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
+    if: *wide-browser
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -351,9 +358,9 @@ jobs:
     steps: *e2e-steps
 
   e2e-8:
-    needs: classify
+    needs: [classify, check-static]
     name: e2e 8/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
+    if: *wide-browser
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -469,9 +476,13 @@ jobs:
   # the AppImage each run `--smoke` under Xvfb with fake agents and temporary stores. Nothing is
   # published or signed: the artifacts are uploaded to this run only, with no write token.
   linux-package:
-    needs: classify
+    needs: [classify, check-static]
     name: linux package
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'package')
+    if: >-
+      !cancelled() && needs.classify.result == 'success' &&
+      (github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && needs.check-static.result == 'success')) &&
+      contains(fromJSON(needs.classify.outputs.lanes), 'package')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
