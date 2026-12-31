@@ -3,7 +3,7 @@ import type { AgentEvent, MessageId, RequestId, ThreadId } from "@gram/contracts
 import * as Effect from "effect/Effect";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "./fake-agent.ts";
-import { RuntimeTestLayer, waitFor } from "./test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer, waitFor } from "./test-harness.ts";
 import { PAUSE_STOP_TEXT, ThreadRuntimes } from "./thread-runtimes.ts";
 
 // `stopAtToolBoundary`, which the user's pause of a workspace stops its turns with. It never

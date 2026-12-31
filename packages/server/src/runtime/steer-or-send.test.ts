@@ -6,7 +6,7 @@ import * as Fiber from "effect/Fiber";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "./fake-agent.ts";
 import { steerOrSend } from "./steer-or-send.ts";
-import { RuntimeTestLayer, waitFor } from "./test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer, waitFor } from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
 
 const waitStatus = (threadId: ThreadId, status: string) =>

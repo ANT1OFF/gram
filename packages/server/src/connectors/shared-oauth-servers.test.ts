@@ -9,7 +9,7 @@ import {
   connectorHandlers,
   localAppConnectorWrites,
 } from "../rpc/handlers/connectors.ts";
-import { RuntimeTestLayer } from "../runtime/test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { makeSharedProxyTargets } from "./shared-proxy.ts";
 import { forgetSharedSeal, sharedSeal, sharedSignIns, sharedValueStore } from "./shared-seal.ts";

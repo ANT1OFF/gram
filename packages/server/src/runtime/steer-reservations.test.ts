@@ -12,7 +12,11 @@ import { clonedTestStore } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl, type FakeSession } from "./fake-agent.ts";
 import { STEER_WAIT } from "./steer-landed.ts";
-import { makeRuntimeTestLayer, RuntimeTestLayer, waitFor } from "./test-harness.ts";
+import {
+  makeRuntimeTestLayer,
+  ClonedRuntimeTestLayer as RuntimeTestLayer,
+  waitFor,
+} from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
 import type { ServerRecords } from "../persistence/server-records.ts";
 
