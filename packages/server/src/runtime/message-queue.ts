@@ -293,7 +293,9 @@ export const makeMessageQueue = ({
       const forAgentInput = yield* inputForAgent(store, rt.threadId, input, rt.identity?.commands);
       const prelude = [seed, hookNote, stopped].filter((value) => value !== undefined).join("\n");
       const read =
-        prelude === "" || runsCommand(forAgentInput.text, rt.identity?.commands)
+        prelude === "" ||
+        sent.notice?.kind === "idleCompact" ||
+        runsCommand(forAgentInput.text, rt.identity?.commands)
           ? forAgentInput
           : { ...forAgentInput, text: `${prelude}\n${forAgentInput.text}` };
       const lost = yield* session.send(read, { messageId }).pipe(

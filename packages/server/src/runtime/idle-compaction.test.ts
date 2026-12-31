@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { stopNote } from "@gram/agents";
 import type { AgentEvent, MessageId, TurnId, UserInput } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -219,6 +220,44 @@ describe("idle compaction in the runtime", () => {
       const result = yield* runtimes.sendNotice(thread.id, "review:o/r#7", notice);
       expect(result).toMatchObject({ queued: true, steered: false });
       expect(session.steered).toEqual([]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("keeps idle compaction separate from pending notes without advertised commands", () =>
+    Effect.gen(function* () {
+      const { thread, runtimes } = yield* start;
+      const fake = yield* FakeAgentControl;
+      const by = { kind: "thread", title: "Lead", orchestrator: true } as const;
+      yield* runtimes.restartSession(thread.id, "interrupt", by);
+      const session = yield* waitFor(
+        "the restarted session",
+        Effect.sync(() => fake.sessions.length === 2 && fake.sessions[1]),
+      );
+      yield* idle(thread.id);
+      const compact: UserInput = {
+        text: "/compact",
+        notice: { kind: "idleCompact", contextTokens: 302_004 },
+      };
+      yield* runtimes.requestSystemDelivery(thread.id, "idle-compact", {
+        build: () => Effect.succeed(compact),
+        accepted: () => Effect.void,
+        failed: () => Effect.void,
+      });
+      yield* waitFor(
+        "the compact send",
+        Effect.sync(() => session.sent.length === 1),
+      );
+      expect(session.sent[0]).toEqual(compact);
+      yield* session.completeTurn();
+      yield* idle(thread.id);
+      yield* runtimes.send(thread.id, { text: "Continue." });
+      yield* waitFor(
+        "the next message",
+        Effect.sync(() => session.sent.length === 2),
+      );
+      expect(session.sent[1]?.text).toBe(
+        `${stopNote({ ...by, why: "restarting your session" })}\nContinue.`,
+      );
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
