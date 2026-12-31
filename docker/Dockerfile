@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.20.0@sha256:26147acbda4f14c5add9946e2fd2ed543fc402884fd75146bd342a7f6271dc1d
 # Gram's server and web app on Linux, for a machine that isn't Linux (Docker Desktop on Windows or
 # macOS) or a cluster later. The agents, git and terminals run inside the container; you open the
 # web app from the machine's browser through a port mapped to its loopback.
@@ -18,8 +19,14 @@ ARG NODE_IMAGE=node:26.15.1-trixie-slim
 FROM ${BUILD_IMAGE} AS build
 RUN npm install -g bun@1.5.0
 WORKDIR /opt/gram
-COPY . .
+# A source edit or a new REVISION leaves the native install reusable by both targets.
+# Keep workspace paths intact for Bun and include the speech library postinstall.
+COPY package.json bun.lock bunfig.toml .npmrc ./
+COPY --parents apps/*/package.json packages/*/package.json ./
+COPY patches ./patches
+COPY tools/sherpa-onnx ./tools/sherpa-onnx
 RUN bun install --frozen-lockfile
+COPY . .
 
 # The worker host as a folder that runs on its own: one bundle and its two native modules, built
 # here where the compilers are.

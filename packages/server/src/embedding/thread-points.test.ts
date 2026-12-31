@@ -4,6 +4,7 @@
 import { afterAll, describe, expect, layer } from "@effect/vitest";
 import type { Checkout, GramUIMessage, MessageId, Thread, ThreadId } from "@gram/contracts";
 import { captureLogs } from "@gram/agents/testing/logs";
+import { CHECKPOINT_REF_PREFIX } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -133,7 +134,8 @@ const files = (thread: Thread) => {
 };
 const writeNotes = (thread: Thread, text: string) => {
   writeFileSync(join(thread.checkout.path, "notes.txt"), text);
-  writeFileSync(join(thread.extraCheckouts![0]!.path, "notes.txt"), text);
+  for (const other of thread.extraCheckouts ?? [])
+    writeFileSync(join(other.path, "notes.txt"), text);
 };
 
 const turn = (thread: Thread, text: string, reply: string, notes: string) =>
@@ -148,39 +150,46 @@ const turn = (thread: Thread, text: string, reply: string, notes: string) =>
 
 let starts = 0;
 
-/** A thread in two repositories with two turns, each writing `notes.txt` in both. */
-const twoTurns = Effect.gen(function* () {
-  const runtimes = yield* ThreadRuntimes;
-  const store = yield* ThreadStore;
-  const text = `first ask ${++starts}`;
-  const worktree = (name: string): Checkout => {
-    const repoRoot = join(clones, name);
-    const path = join(repoRoot, ".worktrees", `start-${starts}`);
-    run(repoRoot, "worktree", "add", "--quiet", "-b", `start-${starts}`, path, "main");
-    return { kind: "worktree", path, repoRoot, branch: `start-${starts}`, base: "main" };
-  };
-  yield* store.ensureProject({ root: join(clones, "web"), name: "web" });
-  const [api, web] = [worktree("api"), worktree("web")];
-  const thread = yield* runtimes
-    .create({
-      projectRoot: join(clones, "api"),
-      checkout: api,
-      extraCheckouts: [web],
-      additionalDirectories: [web.path],
-      mode: "acceptEdits",
-      input: { text },
-    })
-    .pipe(Effect.provideService(ActingPerson, ADA.id));
-  const { session } = yield* sentTo(thread.id, text);
-  writeNotes(thread, "one\n");
-  yield* session.completeTurn("first reply");
-  yield* idle(thread.id);
-  run(thread.checkout.path, "add", "-A");
-  run(thread.checkout.path, "commit", "--quiet", "-m", "committed after the first turn");
-  yield* turn(thread, "second ask", "second reply", "two\n");
-  const [u1, a1, u2, a2] = yield* store.listMessages(thread.id);
-  return { thread, u1: u1!, a1: a1!, u2: u2!, a2: a2!, ask: text };
-});
+/** Each turn writes notes in every checkout. Only tests of the conversation use one checkout. */
+const prepareThread = (repositories: "api" | "both") =>
+  Effect.gen(function* () {
+    const runtimes = yield* ThreadRuntimes;
+    const store = yield* ThreadStore;
+    const text = `first ask ${++starts}`;
+    const worktree = (name: string): Checkout => {
+      const repoRoot = join(clones, name);
+      const path = join(repoRoot, ".worktrees", `start-${starts}`);
+      run(repoRoot, "worktree", "add", "--quiet", "-b", `start-${starts}`, path, "main");
+      return { kind: "worktree", path, repoRoot, branch: `start-${starts}`, base: "main" };
+    };
+    const web = repositories === "both" ? worktree("web") : undefined;
+    if (web) yield* store.ensureProject({ root: join(clones, "web"), name: "web" });
+    const thread = yield* runtimes
+      .create({
+        projectRoot: join(clones, "api"),
+        checkout: worktree("api"),
+        ...(web && { extraCheckouts: [web], additionalDirectories: [web.path] }),
+        mode: "acceptEdits",
+        input: { text },
+      })
+      .pipe(Effect.provideService(ActingPerson, ADA.id));
+    const { session } = yield* sentTo(thread.id, text);
+    writeNotes(thread, "one\n");
+    yield* session.completeTurn("first reply");
+    yield* idle(thread.id);
+    run(thread.checkout.path, "add", "-A");
+    run(thread.checkout.path, "commit", "--quiet", "-m", "committed after the first turn");
+    yield* turn(thread, "second ask", "second reply", "two\n");
+    const [u1, a1, u2, a2] = yield* store.listMessages(thread.id);
+    return { thread, u1: u1!, a1: a1!, u2: u2!, a2: a2!, ask: text };
+  });
+
+const twoTurns = prepareThread("both");
+const conversation = prepareThread("api");
+
+// Only the branch cases that read an unchanged source share these two expensive turns.
+// Their child threads, sessions, branch keys and real worktrees are still separate.
+const branchSource = Effect.runSync(Effect.cached(twoTurns));
 
 const threadOf = (body: Record<string, unknown>) =>
   Effect.gen(function* () {
@@ -193,7 +202,7 @@ layer(testLayer, { excludeTestServices: true })("a point of a thread", (it) => {
       Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
         const store = yield* ThreadStore;
-        const { thread, a1, ask } = yield* twoTurns;
+        const { thread, a1, ask } = yield* branchSource;
         const body = { key: "b-agent", threadId: thread.id, messageId: a1.id };
         const made = yield* branch(body);
         const id = threadIdOfBranch(ADA.id, "b-agent");
@@ -254,7 +263,7 @@ layer(testLayer, { excludeTestServices: true })("a point of a thread", (it) => {
 
     it.effect("leaves a person's message out and sends the words given instead", () =>
       Effect.gen(function* () {
-        const { thread, a1, u2, ask } = yield* twoTurns;
+        const { thread, a1, u2, ask } = yield* branchSource;
         const made = yield* branch({
           key: "b-person",
           threadId: thread.id,
@@ -289,7 +298,7 @@ layer(testLayer, { excludeTestServices: true })("a point of a thread", (it) => {
 
     it.effect("starts over from the very first message", () =>
       Effect.gen(function* () {
-        const { thread, u1 } = yield* twoTurns;
+        const { thread, u1 } = yield* branchSource;
         const made = yield* branch({
           key: "b-first",
           threadId: thread.id,
@@ -486,7 +495,7 @@ layer(testLayer, { excludeTestServices: true })("a point of a thread", (it) => {
     it.effect("is told to another agent, and nothing said after it is", () =>
       Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
-        const { thread, a1 } = yield* twoTurns;
+        const { thread, a1 } = yield* branchSource;
         const made = yield* branch({
           key: "b-codex",
           threadId: thread.id,
@@ -513,7 +522,7 @@ layer(testLayer, { excludeTestServices: true })("a point of a thread", (it) => {
 
     it.effect("keeps the session for another model of the same agent", () =>
       Effect.gen(function* () {
-        const { thread, a1 } = yield* twoTurns;
+        const { thread, a1 } = yield* branchSource;
         const made = yield* branch({
           key: "b-model",
           threadId: thread.id,
@@ -587,7 +596,7 @@ layer(testLayer, { excludeTestServices: true })("a point of a thread", (it) => {
         const control = yield* FakeAgentControl;
         const runtimes = yield* ThreadRuntimes;
         const store = yield* ThreadStore;
-        const { thread, a1 } = yield* twoTurns;
+        const { thread, a1 } = yield* conversation;
         const source = yield* store.getThread(thread.id);
         yield* control.setResumeNeedsTranscript(true);
         yield* Effect.addFinalizer(() => control.setResumeNeedsTranscript(false));
@@ -651,7 +660,7 @@ layer(testLayer, { excludeTestServices: true })("a point of a thread", (it) => {
         const control = yield* FakeAgentControl;
         const runtimes = yield* ThreadRuntimes;
         const store = yield* ThreadStore;
-        const { thread, a1, ask } = yield* twoTurns;
+        const { thread, a1, ask } = yield* conversation;
         yield* runtimes.send(thread.id, { text: "third ask" });
         const { session } = yield* sentTo(thread.id, "third ask");
         yield* session.emit({
@@ -701,7 +710,7 @@ layer(testLayer, { excludeTestServices: true })("a point of a thread", (it) => {
     it.effect("is refused where the thread went on since it was looked at", () =>
       Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
-        const { thread, a1 } = yield* twoTurns;
+        const { thread, a1 } = yield* conversation;
         const point = yield* runtimes.rewindPoint(thread.id, a1.id);
         yield* turn(thread, "third ask", "third reply", "three\n");
         let put = false;
@@ -743,10 +752,16 @@ layer(testLayer, { excludeTestServices: true })("a point of a thread", (it) => {
           const { thread, a1, ask } = yield* twoTurns;
           // One repository without them is enough: nothing goes half back.
           const web = thread.extraCheckouts![0]!.path;
-          for (const ref of run(web, "for-each-ref", "--format=%(refname)", "refs/gram/")
+          const refs = run(
+            web,
+            "for-each-ref",
+            "--format=%(refname)",
+            `${CHECKPOINT_REF_PREFIX}/${thread.id}/`,
+          )
             .split("\n")
-            .filter((each) => each !== ""))
-            run(web, "update-ref", "-d", ref);
+            .filter((each) => each !== "");
+          expect(refs.length).toBeGreaterThan(0);
+          for (const ref of refs) run(web, "update-ref", "-d", ref);
           expect(
             yield* rewind({ threadId: thread.id, messageId: a1.id, files: true }),
           ).toMatchObject({ status: 409, body: { error: FILES_NOT_SAVED } });
@@ -773,7 +788,7 @@ layer(testLayer, { excludeTestServices: true })("a point of a thread", (it) => {
     () =>
       Effect.gen(function* () {
         const store = yield* ThreadStore;
-        const { thread, a1 } = yield* twoTurns;
+        const { thread, a1 } = yield* conversation;
         const at = { threadId: thread.id, messageId: a1.id };
         for (const body of [
           { ...at, key: "has a space" },
@@ -816,7 +831,7 @@ layer(testLayer, { excludeTestServices: true })("a point of a thread", (it) => {
   it.effect("is a reader's to branch and not to rewind, and stays between the same people", () =>
     Effect.gen(function* () {
       const store = yield* ThreadStore;
-      const { thread, a1 } = yield* twoTurns;
+      const { thread, a1 } = yield* conversation;
       const id = "private-source" as ThreadId;
       const { extraCheckouts: _extra, additionalDirectories: _dirs, ...own } = thread;
       yield* store.insertThread({
