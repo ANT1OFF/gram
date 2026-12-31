@@ -5,7 +5,8 @@ import type { HostBusy } from "@gram/contracts/host";
 import { Proc, ProcLive, realPath, WorktreesLive } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { makeRepo, removeDir, run, tempDir, write } from "../git/test-repo.ts";
+import { removeDir, run, tempDir, write } from "../git/test-repo.ts";
+import { worldRepo } from "../git/test-template.ts";
 import { makeAdmission } from "./admission.ts";
 import { stopOn } from "./stop.ts";
 
@@ -17,9 +18,19 @@ export const live = Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLiv
 
 /** Clones `origin`'s main at `into`, with an identity to commit there: a clone has none of its own. */
 export const cloneTo = (origin: string, into: string) => {
-  run(join(origin, ".."), "clone", "--quiet", "--branch", "main", origin, into);
-  run(into, "config", "user.name", "t");
-  run(into, "config", "user.email", "t@t");
+  run(
+    join(origin, ".."),
+    "clone",
+    "--quiet",
+    "--branch",
+    "main",
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@t",
+    origin,
+    into,
+  );
   return into;
 };
 
@@ -27,7 +38,7 @@ export const cloneTo = (origin: string, into: string) => {
 export const worktree = Effect.gen(function* () {
   const dir = tempDir();
   yield* Effect.addFinalizer(() => Effect.sync(() => removeDir(dir)));
-  const repo = makeRepo(dir);
+  const repo = worldRepo(dir);
   const origin = join(dir, "origin.git");
   run(dir, "init", "--bare", "--quiet", origin);
   run(repo, "remote", "add", "origin", origin);

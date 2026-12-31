@@ -46,13 +46,13 @@ import {
 import {
   eventually,
   hasGit,
-  makeRepo,
   removeDir,
   removeDirStrict,
   run,
   tempDir,
   write,
 } from "./test-repo.ts";
+import { worldRepo } from "./test-template.ts";
 
 const badge = (overrides: Partial<PrStatus> = {}): PrStatus => ({
   number: 7,
@@ -487,7 +487,7 @@ describe.skipIf(!hasGit)("GitStatePublisher", () => {
   const repo = () => {
     const dir = tempDir();
     dirs.push(dir);
-    return makeRepo(dir);
+    return worldRepo(dir);
   };
 
   it.live("keeps a joined machine's checkout apart from this one's at the same path", () =>

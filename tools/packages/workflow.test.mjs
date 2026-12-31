@@ -2,15 +2,12 @@
 // quietly: only main and releases publish, the switch stops both, and the token that
 // writes packages never meets an install.
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-const text = readFileSync(
-  join(dirname(fileURLToPath(import.meta.url)), "../../.github/workflows/packages.yml"),
-  "utf8",
-);
+const read = (file) => readFileSync(new URL("../../" + file, import.meta.url), "utf8");
+const text = read(".github/workflows/packages.yml");
+
 /** A job's lines, from its key to the next job's. */
 const job = (name) => {
   const start = text.indexOf(`\n  ${name}:\n`);
@@ -73,4 +70,25 @@ describe("packages.yml", () => {
     expect(scripts.length).toBeGreaterThan(0);
     for (const script of scripts) expect(script).not.toContain("${{");
   });
+});
+
+it("installs every workspace and its native postinstall before copying changing sources", () => {
+  const { workspaces } = JSON.parse(read("package.json"));
+  const [inputs, build] = read("docker/Dockerfile").split("RUN bun install --frozen-lockfile");
+  expect(build).toContain("COPY . .");
+  const copies = [...inputs.matchAll(/^COPY (?:--parents )?(.+) \S+$/gm)].flatMap(([, paths]) =>
+    paths.split(" "),
+  );
+  expect(copies.toSorted()).toEqual(
+    [
+      "package.json",
+      "bun.lock",
+      "bunfig.toml",
+      ".npmrc",
+      "patches",
+      "tools/sherpa-onnx",
+      ...workspaces.packages.map((path) => path + "/package.json"),
+    ].toSorted(),
+  );
+  expect(inputs).toContain("COPY --parents ");
 });
