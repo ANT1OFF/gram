@@ -33,6 +33,8 @@ export declare function spawnVite(
   options?: { readonly isolatedDir?: string },
 ): ChildProcess;
 
+export declare function previewReady(env: NodeJS.ProcessEnv, dist?: string): boolean;
+
 export declare function buildForPreview(env?: NodeJS.ProcessEnv, outDir?: string): Promise<void>;
 
 export declare function spawnVitePreview(

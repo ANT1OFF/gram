@@ -201,6 +201,23 @@ jobs:
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
+      # The first browser worker starts in parallel with static. Build its mock
+      # app early so the seven later workers can serve the very same files.
+      - id: preview
+        if: env.SHARD == '1' && needs.classify.outputs.browser != 'focused' && vars.GRAM_SHARE_PREVIEW != 'off' && github.run_attempt == 1
+        run: node --input-type=module -e 'import { buildForPreview } from "./apps/web/scripts/e2e-server.mjs"; await buildForPreview()'
+        env:
+          GRAM_E2E_SERVER: preview
+      - if: steps.preview.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: &preview-name gram-preview-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: apps/web/dist-e2e/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
       # The installed Playwright version pins the browser revisions. Unrelated lockfile changes
       # can reuse them. The install step still supplies any missing binaries or system packages.
       - id: playwright
@@ -223,10 +240,21 @@ jobs:
             'e2e/(ai-helpers|approval-states|folder-access|gateways|subscription-agents)\.spec\.ts$'
         env:
           GRAM_E2E_SERVER: preview
+      # Scope downloads to this run. A missed or invalid transfer falls back
+      # to the worker's usual local build. No browser job waits on a peer.
+      - id: shared-preview
+        if: env.SHARD != '1' && needs.classify.outputs.browser != 'focused' && vars.GRAM_SHARE_PREVIEW != 'off' && github.run_attempt == 1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: *preview-name
+          path: apps/web/dist-e2e/
+          digest-mismatch: error
       - if: needs.classify.outputs.browser != 'focused'
         run: bun run --filter @gram/web e2e --shard="$SHARD/8" --workers=1
         env:
           GRAM_E2E_SERVER: preview
+          GRAM_E2E_PREVIEW_SHA: ${{ (steps.preview.outcome == 'success' || steps.shared-preview.outcome == 'success') && github.sha || '' }}
       # Use the shortest full shard for the extra build. The package is built as it ships and
       # mounted by a separate app that adds pages of its own (docs/EMBEDDED_WEB_APP.md).
       - name: Mount the embeddable package in another app

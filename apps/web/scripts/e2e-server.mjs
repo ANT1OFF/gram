@@ -4,6 +4,7 @@
 // another checkout's server can hold 127.0.0.1:<port> while a `localhost` bind still gets
 // ::1:<port>, and then the token check and the browser can each reach a different server.
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,8 +91,18 @@ export function spawnVite(port, token, env = process.env, dir = webDir, { isolat
   );
 }
 
+export function previewReady(env, dist = join(webDir, E2E_DIST_DIR)) {
+  return (
+    env["GITHUB_ACTIONS"] === "true" &&
+    /^[0-9a-f]{40}$/.test(env["GITHUB_SHA"] ?? "") &&
+    env["GRAM_E2E_PREVIEW_SHA"] === env["GITHUB_SHA"] &&
+    existsSync(join(dist, "index.html"))
+  );
+}
+
 /** Builds the mock app for the Playwright preview server. */
 export function buildForPreview(env = process.env) {
+  if (previewReady(env)) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,

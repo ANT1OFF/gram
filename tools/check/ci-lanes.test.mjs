@@ -131,6 +131,38 @@ describe("known failures before expensive jobs", () => {
     }
   });
 
+  it("shares only a full run's first preview and rebuilds on a transfer failure", () => {
+    const workflow = readFileSync(join(root, ".github/workflows/check.yml"), "utf8");
+    const steps = workflow.split("    steps: &e2e-steps")[1].split("\n  e2e-2:")[0];
+    const enabled = (step, shard, browser = "full", attempt = 1, flag = "") => {
+      const expression = steps.split(`- id: ${step}\n`)[1].split("if: ")[1].split("\n")[0];
+      return runInNewContext(expression, {
+        github: { run_attempt: attempt },
+        env: { SHARD: String(shard) },
+        vars: { GRAM_SHARE_PREVIEW: flag },
+        needs: { classify: { outputs: { browser } } },
+      });
+    };
+    for (let i = 1; i <= 8; i++) {
+      expect(enabled("preview", i)).toBe(i === 1);
+      expect(enabled("shared-preview", i)).toBe(i !== 1);
+      for (const step of ["preview", "shared-preview"]) {
+        expect(enabled(step, i, "focused")).toBe(false);
+        expect(enabled(step, i, "full", 2)).toBe(false);
+        expect(enabled(step, i, "full", 1, "off")).toBe(false);
+      }
+    }
+    expect(steps).toContain(
+      "gram-preview-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}",
+    );
+    expect(steps).toContain("name: *preview-name");
+    expect(steps).toContain("digest-mismatch: error");
+    expect(steps).toContain(
+      "steps.preview.outcome == 'success' || steps.shared-preview.outcome == 'success'",
+    );
+    expect(steps).toContain('e2e --shard="$SHARD/8" --workers=1');
+  });
+
   it("saves the extra browser shards and Linux packaging for PRs with passing static checks", () => {
     const workflow = readFileSync(join(root, ".github/workflows/check.yml"), "utf8");
     const job = (name) => workflow.split(`\n  ${name}:\n`)[1].split("\n\n")[0];
