@@ -1,9 +1,12 @@
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { findFreePort, isPortFree } from "./dev-ports.mjs";
-import { checkServer, e2eServerMode, startE2eServer } from "./e2e-server.mjs";
+import { checkServer, e2eServerMode, previewReady, startE2eServer } from "./e2e-server.mjs";
 
 const TOKEN = "run-token";
 const servers = [];
@@ -197,4 +200,21 @@ describe("e2eServerMode", () => {
     expect(e2eServerMode({ GRAM_E2E_SERVER: "preview" })).toBe("preview");
     expect(e2eServerMode({ GRAM_E2E_SERVER: "other" })).toBe("dev");
   });
+});
+
+it("rebuilds unless this GitHub run prepared the preview for this exact commit", () => {
+  const dist = mkdtempSync(join(tmpdir(), "web-preview-"));
+  const sha = "a".repeat(40);
+  const env = { GITHUB_ACTIONS: "true", GITHUB_SHA: sha, GRAM_E2E_PREVIEW_SHA: sha };
+  try {
+    expect(previewReady(env, dist)).toBe(false);
+    writeFileSync(join(dist, "index.html"), "page");
+    expect(previewReady(env, dist)).toBe(true);
+    expect(previewReady({ ...env, GITHUB_ACTIONS: "false" }, dist)).toBe(false);
+    expect(previewReady({ ...env, GITHUB_SHA: "b".repeat(40) }, dist)).toBe(false);
+    expect(previewReady({ ...env, GRAM_E2E_PREVIEW_SHA: "" }, dist)).toBe(false);
+    expect(previewReady({ GITHUB_ACTIONS: "true" }, dist)).toBe(false);
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+  }
 });
