@@ -92,6 +92,11 @@ export interface OpenSessionOptions {
   /** With `resumeId`: keep the conversation only up to and including this message UUID (rewind). */
   readonly resumeAt?: string;
   /**
+   * With `fork` and `resumeAt`: that message is the last the source session holds, so an agent that
+   * can only fork a whole session may.
+   */
+  readonly forkAtEnd?: boolean;
+  /**
    * With `resumeId`: the ids of the last message the thread heard from that session. A session whose
    * own record holds none of them says it is `behind`.
    */

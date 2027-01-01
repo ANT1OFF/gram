@@ -113,6 +113,7 @@ import {
 import { makeFeedWriter, makeFeedMethods, unsettledIn } from "./feed-writer.ts";
 import { makeWorkingThreads } from "./working-threads.ts";
 import { makeStartFreshOn } from "./fresh-on.ts";
+import { makeFactsOf } from "./thread-facts.ts";
 import { makeLimitMethods } from "./limit-methods.ts";
 import { retoldContextOf } from "./recent-turns.ts";
 import { onBackup } from "./backup-model.ts";
@@ -1625,6 +1626,7 @@ const make = Effect.gen(function* () {
     drainQueue,
     freshSession: restartMethods.freshSession,
     emitChunk: feedMethods.emitChunk,
+    factsOf: makeFactsOf({ store, gitState: (cwd) => git.local(cwd) }),
   });
 
   const sideChats = yield* makeSideChats({

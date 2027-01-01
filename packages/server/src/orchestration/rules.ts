@@ -107,12 +107,14 @@ export { gateNeeds } from "./gate-needs.ts";
 export type OrchestrationRole = ThreadRole | "worker";
 
 /**
- * Codex and Claude Code take executable orchestration roles; Antigravity and Grok Build take
- * orchestrator and worker roles, and OpenCode takes the worker role. Claude
+ * Codex and Claude Code take executable orchestration roles; OpenCode, Antigravity and Grok Build
+ * take orchestrator and worker roles. Claude
  * uses its outward hook and strict Dream file bridge. Codex requires an isolated gateway home for
  * outward approval enforcement; its Dreams use guided native permissions rather than a file-only
- * guarantee. Antigravity, Grok Build and OpenCode hold no outward gate (`holdsNoGate`), so they
- * work only where none applies: with pushes and merges set to Allow, with no decision hook on (`workerModelVerdict`,
+ * guarantee. OpenCode asks through its session's own permission rules in every mode
+ * (`sessionRules`), and Antigravity asks about every command and connector call from 1.6.0, the
+ * oldest it opens a gated session on. Grok Build holds no outward gate (`holdsNoGate`), so it
+ * works only where none applies: with pushes and merges set to Allow, with no decision hook on (`workerModelVerdict`,
  * and `gatedRoleRefusal` at every session open). Antigravity and Grok Build run on a config folder
  * of Gram's own, reset at each start, so no grant or rule from one session reaches the next:
  * Grok's cards offer no grant past its session (`GROK_CAPABILITIES.approvalScopes`). OpenCode
@@ -120,8 +122,8 @@ export type OrchestrationRole = ThreadRole | "worker";
  * ownership and confirmed system delivery remain authoritative.
  */
 export const ADMITTED: Readonly<Record<OrchestrationRole, ReadonlyArray<AgentKind>>> = {
-  orchestrator: ["claude", "codex", ...FULL_ONLY_ORCHESTRATORS],
-  worker: ["claude", "codex", ...FULL_ONLY_ORCHESTRATORS, "opencode"],
+  orchestrator: ["claude", "codex", "opencode", "antigravity", ...FULL_ONLY_ORCHESTRATORS],
+  worker: ["claude", "codex", "opencode", "antigravity", ...FULL_ONLY_ORCHESTRATORS],
   dream: AgentKind.literals.filter((agent) => {
     const mode = dreamSupportFor(agent, { kind: "implementation" }).mode;
     return mode === "confined" || mode === "guided";
@@ -296,25 +298,6 @@ export const mcpListsFor = (input: {
   if (set === undefined) return lean;
   return "allow" in set ? { mcpAllowlist: set.allow, ...lean } : { ...deny, ...lean };
 };
-
-/**
- * Whether a workspace's connector set leaves any server out. An OpenCode session loads the MCP
- * servers of the person's own OpenCode config, which no list of Gram's can narrow, so a worker on
- * it can't be held to such a set and isn't started under one (`openCodeUnderConnectorSet`).
- */
-export const narrowsConnectors = (charter: Pick<OrchestratorCharter, "connectors">): boolean => {
-  const set = connectorSetOf(charter);
-  return set !== undefined && ("allow" in set || set.deny.length > 0);
-};
-
-/** Why a worker on `agent` can't run under a connector set that narrows, as a line ending in its fix. */
-export const openCodeUnderConnectorSet = (
-  agent: AgentKind,
-  narrowed: boolean,
-): string | undefined =>
-  agent === "opencode" && narrowed
-    ? "OpenCode loads the MCP servers of your own OpenCode config, which this workspace's Connectors list can't narrow; clear that list in Settings → Workspaces, or choose another agent"
-    : undefined;
 
 /**
  * What an orchestrator does to a worker it spawned itself without a card, at every level of
@@ -668,8 +651,6 @@ export interface RosterContext {
   readonly gated?: boolean | undefined;
   /** The adapter can prepare a native login home with Gram's prompt rules. */
   readonly gateReady?: boolean | undefined;
-  /** The workspace's connector set leaves servers out (`narrowsConnectors`). */
-  readonly connectorsNarrowed?: boolean | undefined;
 }
 
 const isGatewayKind = (agent: AgentKind): boolean => agent === "codex";
@@ -693,8 +674,6 @@ export const workerModelUnavailable = (
   const { model } = input;
   if (!admittedForRole(model.agent, "worker"))
     return `${kindName(model.agent)} can't run as a worker; choose another agent in Settings → Workspaces`;
-  const unheld = openCodeUnderConnectorSet(model.agent, input.connectorsNarrowed === true);
-  if (unheld !== undefined) return unheld;
   if (model.profileId !== undefined) {
     const profile = input.profiles.find((each) => each.id === model.profileId);
     if (profile === undefined) {
@@ -813,8 +792,6 @@ export const workerModelVerdict = (
     readonly autonomy: Autonomy;
     /** The decision hook is on: every session it opens is gated (`gatedRoleRefusal`). */
     readonly hooked?: boolean | undefined;
-    /** The workspace's connector set leaves servers out (`narrowsConnectors`). */
-    readonly connectorsNarrowed?: boolean | undefined;
   },
 ): WorkerModelVerdict => {
   const { model, autonomy } = input;
@@ -825,8 +802,6 @@ export const workerModelVerdict = (
       reason: `${kindName(model.agent)} threads can't be workers yet.`,
     };
   }
-  const unheld = openCodeUnderConnectorSet(model.agent, input.connectorsNarrowed === true);
-  if (unheld !== undefined) return { ok: false, code: "not_admitted", reason: `${unheld}.` };
   const hooked = input.hooked === true && holdsNoGate(model.agent);
   const needs = hooked ? "harness" : gateNeeds({ ...input, gate: gateOfAutonomy(autonomy) });
   if (needs === "harness")

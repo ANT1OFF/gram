@@ -29,6 +29,7 @@ export const LOST_SESSION_MESSAGES = 200;
 export const recentTurnsOf = (
   store: Pick<ThreadStoreShape, "listQueue" | "lastMessages" | "firstMessages">,
   rt: Pick<Runtime, "threadId" | "launch" | "inFlight">,
+  budgetTokens = HANDOFF_TURNS_TOKENS,
 ) =>
   Effect.gen(function* () {
     const unsent = new Set<string>(
@@ -43,7 +44,7 @@ export const recentTurnsOf = (
     ].filter((message) => !unsent.has(message.id));
     const turns = renderRecentTurns(
       fromStoredMessages(messages.map((message, seq) => ({ seq, message }))),
-      HANDOFF_TURNS_TOKENS,
+      budgetTokens,
       "this thread",
     );
     return turns.kept === 0 ? undefined : turns.text;

@@ -1315,7 +1315,8 @@ export interface LookDefaults {
     | "indigo-dusk"
     | "fuji-morning"
     | "persimmon-haze"
-    | "kyoto-dusk";
+    | "kyoto-dusk"
+    | "ember-arc";
   /** How opaque cards, the sidebar and the title bar are over a picture. */
   readonly surfaces?: "solid" | "frosted" | "clear";
   /** The open sidebar flush with the window, or inset as a rounded panel apart from its edges. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { type AgentModel, InvalidState, type ThreadId } from "@gram/contracts";
+import { type AgentModel, InvalidState, type ModelRef, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { hasGit } from "../git/test-repo.ts";
@@ -7,6 +7,8 @@ import {
   makeWorld,
   openOrchestrator,
   spawn,
+  waitReal,
+  waitSent,
   waitStatus,
   withServer,
 } from "../orchestration/test-harness.ts";
@@ -32,6 +34,13 @@ const MODELS: ReadonlyArray<AgentModel> = [
   { id: "plain", displayName: "Plain", supportsEffort: false },
 ];
 
+const CODEX: AgentModel = {
+  id: "fake-opus",
+  displayName: "Fake Opus",
+  supportsEffort: true,
+  efforts: ["low", "high"],
+};
+
 /** The route's own handler over a server's threads, without its HTTP and token. */
 const servedWith = (instead: Partial<ThreadRuntimes["Service"]>) =>
   Effect.gen(function* () {
@@ -54,7 +63,7 @@ const servedWith = (instead: Partial<ThreadRuntimes["Service"]>) =>
                 hosts.get(agent).pipe(
                   Effect.map((host) => ({
                     ...host,
-                    listModels: () => Effect.succeed([...MODELS]),
+                    listModels: () => Effect.succeed(agent === "codex" ? [CODEX] : [...MODELS]),
                   })),
                 ),
             }),
@@ -181,6 +190,170 @@ describe.skipIf(!hasGit)("a thread's model, effort and mode set by a person outs
               changed: false,
             });
           expect((yield* store.getThread(thread.id)).model.model).toBe("deep");
+        }),
+      );
+    }),
+  );
+
+  it.effect(
+    "move a thread to another agent once its turn has ended, and tell it what it needs",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const { session: orchestrator } = yield* openOrchestrator(world);
+            const { thread, session } = yield* spawn(orchestrator, { feature: "msi" });
+            yield* waitStatus(thread.id, "running");
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            const fake = yield* FakeAgentControl;
+            yield* fake.setNativeGateReady(true);
+            const set = yield* served;
+            const { id } = thread;
+            const choice = { agent: "codex", model: "fake-opus", mode: "acceptEdits" };
+
+            expect(yield* set(id, { agent: "codex" })).toMatchObject({ status: 409 });
+            expect(yield* set(id, choice, { revision: 7 })).toEqual({
+              status: 409,
+              busy: "working",
+              error:
+                "The thread moves to its new agent once its turn has ended. Send this again then.",
+            });
+            expect(yield* store.getThread(id)).toMatchObject({
+              model: thread.model,
+              mode: thread.mode,
+            });
+
+            yield* session.completeTurn("Built it.");
+            yield* waitSent(id, 2);
+            yield* session.completeTurn("Nothing left.");
+            yield* waitStatus(id, "idle");
+            expect(yield* set(id, choice, { revision: 7 })).toEqual({ status: 200, changed: true });
+            expect(yield* store.getThread(id)).toMatchObject({
+              mode: "acceptEdits",
+              model: { agent: "codex", model: "fake-opus" },
+            });
+            expect(session.closed).toBe(true);
+
+            yield* runtimes.send(id, { text: "now test it" });
+            const next = yield* waitReal(
+              "the turn on Codex",
+              fake.latest(id).pipe(Effect.map((s) => s !== session && s.sent.length === 1 && s)),
+            );
+            const told = next.sent[0]!.text;
+            expect(told).toContain("continues here in a fresh Codex session");
+            expect(told).toContain("## Facts from Gram");
+            expect(told).toContain(`- Title: ${thread.title}`);
+            expect(told).toContain("Built it.");
+            expect(told.endsWith("now test it")).toBe(true);
+          }),
+        );
+      }),
+  );
+
+  it.effect("move an orchestrator after it saved its memory, and never leave it halfway", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { thread, session } = yield* openOrchestrator(world);
+          const store = yield* ThreadStore;
+          const set = yield* served;
+          const { id } = thread;
+          yield* (yield* FakeAgentControl).setNativeGateReady(true);
+          yield* session.completeTurn("Ready.");
+          yield* waitStatus(id, "idle");
+          const saving = { status: 409, busy: "saving" };
+          const choice = { agent: "codex", model: "fake-opus" };
+
+          expect(yield* set(id, choice, { revision: 3 })).toMatchObject(saving);
+          yield* waitSent(id, 2);
+          expect(yield* set(id, choice, { revision: 3 })).toMatchObject(saving);
+          const back = { agent: "claude", model: thread.model.model };
+          expect(yield* set(id, back, { revision: 4 })).toMatchObject(saving);
+          expect((yield* store.getThread(id)).model).toEqual(thread.model);
+          yield* session.completeTurn("Saved.");
+          yield* waitReal(
+            "the move",
+            set(id, choice, { revision: 3 }).pipe(Effect.map(({ status }) => status === 200)),
+          );
+          expect((yield* store.getThread(id)).model).toMatchObject(choice);
+        }),
+      );
+    }),
+  );
+
+  it.effect("open an archived thread they move, and leave the mode as it was when refused", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { session: orchestrator } = yield* openOrchestrator(world);
+          const { thread, session } = yield* spawn(orchestrator, { feature: "msi" });
+          const { id } = thread;
+          yield* session.completeTurn("Built it.");
+          yield* waitSent(id, 2);
+          yield* session.completeTurn("Nothing left.");
+          yield* waitStatus(id, "idle");
+          const store = yield* ThreadStore;
+          const runtimes = yield* ThreadRuntimes;
+          yield* (yield* FakeAgentControl).setNativeGateReady(true);
+          yield* runtimes.updateThread(id, (t) => ({
+            ...t,
+            parked: true,
+            model: { ...t.model, variant: "high" },
+          }));
+          const choice = { agent: "codex", model: "fake-opus", mode: "acceptEdits" };
+          const asked: Array<ModelRef> = [];
+          const refusing = yield* servedWith({
+            startFreshOn: (_id, model) => {
+              asked.push(model);
+              return Effect.fail(new InvalidState({ message: "Background work." }));
+            },
+          });
+          expect(yield* refusing(id, choice)).toMatchObject({ error: "Background work." });
+          expect(asked).toEqual([{ agent: "codex", model: "fake-opus", variant: "high" }]);
+          expect(yield* store.getThread(id)).toMatchObject({ mode: thread.mode, parked: true });
+
+          yield* runtimes.updateThread(id, (t) => ({ ...t, parked: true, model: thread.model }));
+          const set = yield* served;
+          expect(yield* set(id, choice, { revision: 5 })).toMatchObject({ status: 200 });
+          const moved = yield* store.getThread(id);
+          expect(moved.parked).toBe(false);
+          expect(moved).toMatchObject({ mode: "acceptEdits", model: { agent: "codex" } });
+        }),
+      );
+    }),
+  );
+
+  it.effect("move an orchestrator whose agent can't save its memory any more", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { thread, session } = yield* openOrchestrator(world);
+          const store = yield* ThreadStore;
+          const { id } = thread;
+          yield* (yield* FakeAgentControl).setNativeGateReady(true);
+          yield* session.completeTurn("Ready.");
+          yield* waitStatus(id, "idle");
+          const set = yield* servedWith({
+            switchNotePlan: () =>
+              Effect.succeed({ mode: "limit" as const, limit: { reason: "usage" as const } }),
+          });
+          const choice = { agent: "codex", model: "fake-opus" };
+
+          yield* waitReal(
+            "the move",
+            set(id, choice, { revision: 3 }).pipe(Effect.map(({ status }) => status === 200)),
+          );
+          expect((yield* store.getThread(id)).model).toMatchObject(choice);
+          expect(session.sent).toHaveLength(1);
         }),
       );
     }),

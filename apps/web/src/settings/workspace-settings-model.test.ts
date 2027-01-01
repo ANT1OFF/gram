@@ -277,7 +277,7 @@ describe("worker models", () => {
     ]);
   });
 
-  it("admits Antigravity, Grok Build and OpenCode workers at Full alone", () => {
+  it("admits Grok Build workers at Full alone, and Antigravity's and OpenCode's anywhere", () => {
     const antigravity = { agent: "antigravity", model: "gemini-synthetic" } as const;
     const grok = { agent: "grok", model: "grok-synthetic" } as const;
     const opencode = { agent: "opencode", model: "synthetic/model" } as const;
@@ -285,11 +285,11 @@ describe("worker models", () => {
     expect(workerModelIssues({ workerModels, autonomy: "full" })).toEqual([]);
     for (const autonomy of ["supervised", "publish"] as const) {
       const issues = workerModelIssues({ workerModels, autonomy });
-      expect(issues.map(({ index, unavailable }) => ({ index, unavailable }))).toEqual(
-        [1, 2, 3].map((index) => ({ index, unavailable: { fix: "workspaces" } })),
-      );
+      expect(issues.map(({ index, unavailable }) => ({ index, unavailable }))).toEqual([
+        { index: 2, unavailable: { fix: "workspaces" } },
+      ]);
       expect(issues[0]?.message).toContain(
-        "Antigravity workers need pushes and merges set to Allow",
+        "Grok Build workers need pushes and merges set to Allow",
       );
     }
   });

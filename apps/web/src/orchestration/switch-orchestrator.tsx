@@ -157,14 +157,7 @@ export function SwitchOrchestratorAction({
           </p>
         )}
       </div>
-      {pending === undefined &&
-        targets
-          .slice(1)
-          .map(
-            ({ offer: other }) =>
-              (fullOnlyOrchestrator(other.to) || fullOnlyOrchestrator(current.model.agent)) &&
-              button(other),
-          )}
+      {pending === undefined && targets.slice(1).map(({ offer: other }) => button(other))}
       {pending !== undefined && savedAvailable && !carries && state !== undefined ? (
         <StartFreshOn
           state={state}

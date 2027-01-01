@@ -43,6 +43,7 @@ import {
   ProjectId,
   ProjectLocalCheck,
   QueueItemId,
+  RequestId,
   SeenConnector,
   Settings,
   SettingsPatch,
@@ -2327,6 +2328,15 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               WHERE thread_id = ${threadId} ORDER BY created_at, rowid`.pipe(
               Effect.flatMap(requestsOf),
               Effect.map((rows) => rows.map(({ request }) => request)),
+            ),
+          ),
+        requestsRaisedAt: (threadId) =>
+          run(
+            sql<{ id: string; created_at: number }>`SELECT id, created_at FROM pending_requests
+              WHERE thread_id = ${threadId}`.pipe(
+              Effect.map(
+                (rows) => new Map(rows.map((r) => [RequestId.make(r.id), Number(r.created_at)])),
+              ),
             ),
           ),
         listThreadWakes: run(

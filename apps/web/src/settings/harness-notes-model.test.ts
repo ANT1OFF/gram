@@ -22,8 +22,10 @@ describe("harness notes", () => {
   });
 
   it("explains Antigravity only where the app admits it to a role", () => {
-    // On the desktop it takes no role, so a default on it says nothing of roles.
-    expect(harnessNotes([claude], "antigravity")).toEqual([]);
+    expect(harnessNotes([claude], "antigravity", ["claude", "codex"])).toEqual([]);
+    expect(harnessNotes([claude], "antigravity").map((note) => note.agent)).toEqual([
+      "antigravity",
+    ]);
     const admitted = ["claude", "codex", "antigravity"] as const;
     expect(harnessNotes([agy, codex], undefined, admitted).map((note) => note.agent)).toEqual([
       "antigravity",

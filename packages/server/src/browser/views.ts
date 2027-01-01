@@ -3,46 +3,14 @@ import {
   viewHostMessage,
   viewInput,
   type BrowserViewEvent,
-  type BrowserViewPage,
   type ViewControl,
   type ViewInput,
 } from "@gram/contracts";
 
 import type { PaneViewPort } from "./pane-port.ts";
-import * as Predicate from "effect/Predicate";
 
 export type ViewEvent = BrowserViewEvent;
 type PageEvent = Extract<ViewEvent, { type: "page" }>;
-
-const URL_MAX = 8_192;
-const TITLE_MAX = 300;
-
-const pageOf = (raw: unknown): BrowserViewPage | null => {
-  if (!Predicate.isObject(raw)) return null;
-  const r = raw;
-  if (typeof r["url"] !== "string" || typeof r["title"] !== "string") return null;
-  const action = Predicate.isObject(r["action"]) ? r["action"] : undefined;
-  return {
-    url: r["url"].slice(0, URL_MAX),
-    title: r["title"].slice(0, TITLE_MAX),
-    loading: r["loading"] === true,
-    canGoBack: r["canGoBack"] === true,
-    canGoForward: r["canGoForward"] === true,
-    ...(r["driver"] === "agent" || r["driver"] === "user" ? { driver: r["driver"] } : {}),
-    ...(typeof action?.["summary"] === "string" && typeof action["at"] === "number"
-      ? { action: { summary: action["summary"].slice(0, TITLE_MAX), at: action["at"] } }
-      : {}),
-    ...(r["recording"] === true ? { recording: true } : {}),
-  };
-};
-
-const statusOf = (raw: unknown): PageEvent["status"] => {
-  if (!Predicate.isObject(raw)) return undefined;
-  if (raw["kind"] === "starting") return { kind: "starting" };
-  return raw["kind"] === "failed" && typeof raw["message"] === "string"
-    ? { kind: "failed", message: raw["message"] }
-    : undefined;
-};
 
 export interface BrowserViews {
   /** Watches `threadId`'s page: what it is now at once, then each change and frame. Returns the end. */
@@ -76,8 +44,7 @@ export const createBrowserViews = (
     if (watched === undefined) return;
     watched.heard = true;
     if (message.type === "pane.view.page") {
-      const page = pageOf(message.page);
-      const status = page === null ? statusOf(message.status) : undefined;
+      const { page, status } = message;
       watched.page = { type: "page", page, ...(status === undefined ? {} : { status }) };
       if (page === null) watched.frame = undefined;
       tell(watched, watched.page);

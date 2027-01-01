@@ -29,6 +29,8 @@ export interface OpenCodeHostLiveConfig {
   readonly shell?: string;
   /** An `opencode` to use instead of the one on the login-shell PATH. */
   readonly binaryPath?: string;
+  /** `OpenCodeHostConfig.machineHolds`. */
+  readonly machineHolds?: boolean;
 }
 
 const inherited = (): Record<string, string> =>
@@ -92,6 +94,7 @@ export const OpenCodeHostLive = (
         credentials: (profileId) => gateway.credentials(profileId, "opencode"),
         start: startOpenCodeServer,
         newMessageId: () => MessageId.make(randomUUID()),
+        machineHolds: config.machineHolds === true,
       });
     }),
   );

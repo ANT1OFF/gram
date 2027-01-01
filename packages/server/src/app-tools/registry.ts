@@ -73,8 +73,9 @@ import { waitAppTools } from "./wait-tools.ts";
 import { showWidgetTool } from "./widget-tool.ts";
 import { moveToWorktreeTool } from "./worktree-tools.ts";
 import { forThread } from "../embedding/gh-thread.ts";
-import { type PendingCard, pendingCardsOf } from "./pending-cards.ts";
+import { askedElsewhere, type PendingCard, pendingCardsOf } from "./pending-cards.ts";
 import { type ApprovalGate, makeApprovalGate, plainCardText } from "./approval-gate.ts";
+import { tellingCardEnded } from "./card-ended.ts";
 import { allowedWithoutApproval, approvalFor } from "./approval-rule.ts";
 import {
   atStake,
@@ -112,13 +113,6 @@ type Approved =
       readonly why: AskedDespiteAutonomy | undefined;
     }
   | { readonly kind: "joined"; readonly askedIn: ThreadId };
-
-/** What a call gets that joined its caller's own waiting card (`sharedCard`): it did nothing. */
-export const askedElsewhere = (tool: string, askedIn: ThreadId) => ({
-  askedElsewhere: askedIn,
-  done: false,
-  note: `The user is already being asked this same ${tool} call from this thread. That card is the one decision; this call did nothing, raised no card and needn't be repeated.`,
-});
 
 /** What a thread readable by one person is told that writes into a thread of another reader. */
 export const WRITES_STAY_PRIVATE =
@@ -293,7 +287,11 @@ export const bindAppTools = (
           )
           .pipe(Effect.provideService(OnlyAsItIsNow, cardDetails !== undefined));
         const moot = shared?.moot;
-        const settled =
+        const settled = tellingCardEnded(
+          definition,
+          threadId,
+          target,
+        )(
           moot === undefined
             ? asking
             : Effect.raceFirst(
@@ -317,7 +315,8 @@ export const bindAppTools = (
                     ),
                   ),
                 ),
-              );
+              ),
+        );
         if (shared === undefined) {
           yield* settled;
           return yield* acted(true, why);

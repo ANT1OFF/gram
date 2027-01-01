@@ -697,7 +697,7 @@ function ApprovalDetailsFold({
     <Collapsible className="mt-2" defaultOpen={open || details.kind === "issue"}>
       <CollapsibleTrigger
         data-testid="approval-details"
-        className="group flex items-center gap-1 text-meta text-muted-foreground hover:text-foreground"
+        className="group flex items-center gap-1 text-meta text-muted-foreground hover:text-foreground phone:min-h-11 phone:w-full"
       >
         <ChevronRight
           aria-hidden

@@ -1,6 +1,7 @@
 import {
   ACCENTS,
   accentColor,
+  arcPreview,
   CUSTOM_GRADIENT_KEYS,
   customFrom,
   customGradient,
@@ -199,8 +200,12 @@ export function LookRows({
 
 const PREVIEW_DEPTH = 0.15;
 
-const tileCss = (gradient: Gradient, mode: Mode) =>
-  gradientCss(gradientAt(gradient, mode, gradient.mode === mode ? 0.6 : 0.4));
+function tileCss(gradient: Gradient, mode: Mode) {
+  const shown = gradientAt(gradient, mode, gradient.mode === mode ? 0.6 : 0.4);
+  return gradientCss(
+    gradient.arc ? { ...shown, layers: [arcPreview(mode), ...shown.layers] } : shown,
+  );
+}
 
 function Gradients({
   value,
@@ -498,6 +503,9 @@ function OwnGradient({ colors }: { colors: CustomGradient }) {
   );
 }
 
+const ACCENT =
+  "relative size-6 rounded-full phone:m-1 phone:size-7 phone:before:absolute phone:before:-inset-2";
+
 function Accents({ value, mode }: { value: AccentId | "palette" | undefined; mode: Mode }) {
   return (
     <Radios label="Accent">
@@ -505,7 +513,7 @@ function Accents({ value, mode }: { value: AccentId | "palette" | undefined; mod
         label="The palette's own"
         checked={value === undefined || value === "palette"}
         onSelect={() => switchTheme({ accent: "palette" })}
-        className="size-6 rounded-full border border-dashed border-border-strong"
+        className={cn(ACCENT, "border border-dashed border-border-strong")}
       />
       {ACCENTS.map((accent) => (
         <Radio
@@ -513,7 +521,7 @@ function Accents({ value, mode }: { value: AccentId | "palette" | undefined; mod
           label={accent.name}
           checked={value === accent.id}
           onSelect={() => switchTheme({ accent: accent.id })}
-          className="size-6 rounded-full shadow-[inset_0_0_0_1px_var(--border-subtle)]"
+          className={cn(ACCENT, "shadow-[inset_0_0_0_1px_var(--border-subtle)]")}
           style={{ background: accentColor(accent.id, mode) }}
         />
       ))}

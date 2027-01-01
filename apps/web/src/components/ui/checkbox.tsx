@@ -18,7 +18,7 @@ function ChoiceLabel({
   return (
     <label
       className={cn(
-        "group/choice flex cursor-pointer items-start gap-2 text-body has-disabled:cursor-not-allowed",
+        "group/choice flex cursor-pointer items-start gap-2 text-body has-disabled:cursor-not-allowed phone:py-3",
         className,
       )}
     >
@@ -126,7 +126,7 @@ export function RadioGroup<T extends string>({
       role="radiogroup"
       {...(labelledBy === undefined ? { "aria-label": label } : { "aria-labelledby": labelledBy })}
       data-testid={testId}
-      className={cn("flex flex-col gap-1.5", className)}
+      className={cn("flex flex-col gap-1.5 phone:gap-0", className)}
     >
       {options.map((option, index) => (
         <ChoiceLabel key={option.value} label={option.label} description={option.description}>

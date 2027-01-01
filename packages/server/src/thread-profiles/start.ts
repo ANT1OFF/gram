@@ -67,7 +67,7 @@ import {
   type ThreadMoverDeps,
 } from "./move.ts";
 import { NAME_A_MACHINE, PROFILES_OFF, refuse, SUPPLIED_ID } from "./refusals.ts";
-import { sameValue } from "./same-value.ts";
+import { startedFrom } from "./profile-match.ts";
 
 type StartBase = Pick<
   CreateThreadInput,
@@ -278,7 +278,7 @@ export const makeProfileStarter = ({
             const decoded = decodeThreadProfile(value);
             if (
               !decoded.ok ||
-              !sameValue(profileBindingOf(decoded.profile), existing.value.profile) ||
+              !startedFrom(existing.value.profile, decoded.profile) ||
               (options.startedBy !== undefined && existing.value.startedBy !== options.startedBy)
             )
               return yield* refuse(ID_HELD_BY_ANOTHER);
@@ -560,7 +560,7 @@ export const makeProfileStarter = ({
         const decoded = decodeThreadProfile(value);
         if (!decoded.ok)
           return yield* refuse(`That profile can't be applied. ${decoded.problems.join(" ")}`);
-        if (!sameValue(profileBindingOf(decoded.profile), thread.profile))
+        if (!startedFrom(thread.profile, decoded.profile))
           return yield* refuse("That isn't the profile the thread was started from.");
         files = profileFilesOf(decoded.profile);
       }

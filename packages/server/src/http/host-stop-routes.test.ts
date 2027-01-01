@@ -34,7 +34,13 @@ const COMMIT = "a".repeat(40);
 const thread = (id: string, path: string) =>
   ({
     id: id as ThreadId,
-    checkout: { kind: "worktree", hostId: MACHINE, path, cloneIdentity: cloneIdentityOf(URL)! },
+    checkout: {
+      kind: "worktree",
+      hostId: MACHINE,
+      path,
+      repoRoot: "/clones/repo",
+      cloneIdentity: cloneIdentityOf(URL)!,
+    },
   }) as unknown as Thread;
 
 const THREADS = [thread("t-a", "/clones/a"), thread("t-b", "/clones/b")];
@@ -142,6 +148,42 @@ const durableMarks = () => {
 };
 
 describe("a machine's resume as a job, through its routes", () => {
+  it.effect("asks again for a folder the remote had nothing of only when told to look again", () =>
+    Effect.gen(function* () {
+      const stops = durableMarks().open();
+      const { deps, asked, letThrough } = machine(stops, new Set(["/clones/repo"]));
+      const generation = stops.generation(MACHINE);
+      const looked = { url: URL };
+      stops.foundNothing(MACHINE, "t-a" as ThreadId, "/clones/a", looked, generation);
+      const jobs = yield* Scope.provide(yield* Scope.make())(makeMachineJobs());
+      const resume = (body: object) =>
+        post(deps, jobs, MACHINES_STOP_RESUME_PATH, { id: MACHINE, ...body });
+      expect((yield* resume({ lookAgain: "yes" })).status).toBe(400);
+      const start = (body: object) =>
+        Effect.map(
+          post(deps, jobs, MACHINES_STOP_RESUME_START_PATH, { id: MACHINE, key: "wake", ...body }),
+          (answer) => ({
+            id: (answer.body["job"] as MachineJob).id,
+            joined: answer.body["joined"],
+          }),
+        );
+      const first = yield* start({});
+      yield* pollUntil(deps, jobs, first.id, (job) =>
+        (job.folders ?? []).some(({ cwd, state }) => cwd === "/clones/b" && state === "running"),
+      );
+      expect(asked.map(({ cwd }) => cwd)).toEqual(["/clones/b"]);
+      // Asked for while a resume that already passed the folder runs: it isn't taken for that one.
+      const again = yield* start({ lookAgain: true });
+      expect(again.joined).toBe(false);
+      expect(yield* start({ lookAgain: true })).toEqual({ id: again.id, joined: true });
+      expect(yield* start({})).toEqual({ id: first.id, joined: true });
+      yield* letThrough("/clones/a");
+      yield* letThrough("/clones/b");
+      yield* pollUntil(deps, jobs, again.id, (job) => job.state === "done");
+      expect(asked.map(({ cwd }) => cwd)).toContain("/clones/a");
+    }),
+  );
+
   it.effect("is started, polled until done, and joined by a synchronous resume meanwhile", () =>
     Effect.scoped(
       Effect.gen(function* () {

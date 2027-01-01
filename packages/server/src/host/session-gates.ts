@@ -46,6 +46,33 @@ export const HOST_CODEX_MISSING =
 export const HOST_OPENCODE_SESSIONS_MISSING =
   "Its gram-host is older than this Gram and doesn't run OpenCode sessions. Update Gram there (Settings → Machines), then try again.";
 
+/** Why an OpenCode session that must be held isn't opened on a host without `agent-opencode-gate`. */
+export const HOST_OPENCODE_GATE_MISSING =
+  "Its gram-host is older than this Gram and can't make OpenCode ask before it acts. Update Gram there (Settings → Machines), then try again.";
+
+/** Why an Antigravity session that must be held isn't opened on a host without `agent-antigravity-gate`. */
+export const HOST_ANTIGRAVITY_GATE_MISSING =
+  "Its gram-host is older than this Gram and can't make Antigravity ask before it acts. Update Gram there (Settings → Machines), then try again.";
+
+const heldAntigravity = (request: HostSessionOpen): boolean =>
+  request.agent === "antigravity" &&
+  ((request.outwardGate !== undefined && request.outwardGate !== false) ||
+    request.gateConnectors === true ||
+    request.outwardLog !== undefined);
+
+const heldOpenCode = (request: HostSessionOpen): boolean =>
+  request.agent === "opencode" &&
+  ((request.outwardGate !== undefined && request.outwardGate !== false) ||
+    request.gateConnectors === true ||
+    request.outwardLog !== undefined ||
+    request.readOnly === true ||
+    request.mcpAllowlist !== undefined ||
+    (request.mcpDenylist ?? []).length > 0);
+
+/** Why an OpenCode session isn't branched or taken back on a host without `agent-opencode-gate`. */
+export const HOST_OPENCODE_HISTORY_MISSING =
+  "Its gram-host is older than this Gram and can't branch or go back in OpenCode. Update Gram there (Settings → Machines), then try again.";
+
 /** Why a Grok Build session isn't opened on a host that doesn't name `agent-grok`. */
 export const HOST_GROK_MISSING =
   "Its gram-host doesn't run Grok Build sessions: it is older than this Gram, or has no Grok Build. Update Gram there (Settings → Machines), then try again.";
@@ -130,9 +157,19 @@ export const openRefusal = (
   if (request.agent === "codex" && !hostServes(hello, "agent-codex")) return HOST_CODEX_MISSING;
   if (request.agent === "opencode" && !hostServes(hello, "agent-opencode-sessions"))
     return HOST_OPENCODE_SESSIONS_MISSING;
+  if (heldOpenCode(request) && !hostServes(hello, "agent-opencode-gate"))
+    return HOST_OPENCODE_GATE_MISSING;
+  if (
+    request.agent === "opencode" &&
+    (request.fork === true || request.resumeAt !== undefined) &&
+    !hostServes(hello, "agent-opencode-gate")
+  )
+    return HOST_OPENCODE_HISTORY_MISSING;
   if (request.agent === "grok" && !hostServes(hello, "agent-grok")) return HOST_GROK_MISSING;
   if (request.agent === "antigravity" && !hostServes(hello, "agent-antigravity"))
     return HOST_ANTIGRAVITY_MISSING;
+  if (heldAntigravity(request) && !hostServes(hello, "agent-antigravity-gate"))
+    return HOST_ANTIGRAVITY_GATE_MISSING;
   if (request.agent === "copilot") return COPILOT_REMOVED;
   if (
     (request.dreamFilesOnly === true || request.audience === "dream") &&

@@ -580,7 +580,11 @@ and in the same worktree there:
   A tool call the restart cut off, such as a shell command still running, ends as interrupted by
   the restart, its result unknown; it isn't run again by itself.
 - A thread with messages waiting in its queue sends them, and shows `resumed the session`.
-- An idle thread just rests, and opens again on your next message.
+- A thread whose turn had ended while work it started still ran in the background (a shell, a
+  background task, a subagent) is told that this work stopped, and asked to look how far it got and
+  start it again if it wasn't finished. One left to its people (you stopped its last turn, or it is
+  archived, done or waiting for a limit) rests.
+- Any other idle thread just rests, and opens again on your next message.
 
 Gram doesn't carry on by itself when the turn was waiting on you (an approval, a question or a
 plan), when you had stopped it, or after it already did so 3 times for that thread in the last
@@ -619,7 +623,8 @@ machine instead of failing:
   with a note telling the agent the machine was replaced mid-turn and to check the state of what
   it was doing. The transcript marks it `build-box moved to a new machine · continued the turn`.
   A turn that waited on the user is continued too: the agent asks again. Queued messages go on,
-  and an idle thread just rests. The cap of 3 continuations an hour still applies.
+  a thread whose background work stopped is told so, and any other idle thread just rests. The cap
+  of 3 continuations an hour still applies.
 - A machine that doesn't come back within the move's time (20 minutes; `withinMs`, or
   `GRAM_MACHINE_MOVE_MINUTES` on the server, from 1 to 240), or comes back on another disk, ends
   the turn as a lost machine, saying why (see below).
@@ -912,7 +917,9 @@ the local app, as the other `/machines/*` routes are.
   does taking its stop back. Time this Gram was down doesn't count towards the 25 minutes.
 - A thread's session opens as soon as its own folders are confirmed back: every one of them put
   back or found there by this resume, or one before it on the same disk. A thread with one folder
-  still coming back doesn't open. The folders of threads a session waits for go first.
+  still coming back doesn't open. What goes next is chosen each time a folder is done: the folders
+  of threads a session waits for go first, the thread asked for last before the others, so a thread
+  opened while the resume runs waits only for the folder under way.
 - A resume that loses its connection, or whose machine comes back on another disk meanwhile,
   stops where it is and leaves the machine owed. That covers reopening the threads at rest: each
   leaves the list only once its session is seen open (within two minutes of its start) on the
@@ -958,8 +965,22 @@ the local app, as the other `/machines/*` routes are.
   from a clone is always the host's to decide: it puts it back or says it is there already. So a
   clone that another folder's restore made first doesn't count as restored, and a folder the machine
   can't read doesn't count as there.
-- Folders are made again a few at a time, and threads that share a folder take it in turn. Once one
-  of them has it back, it is back for all of them.
+- Folders are made again one at a time, as the host puts back one at a time, and threads that share
+  a folder take it in turn. Once one of them has it back, it is back for all of them.
+- A folder that isn't on the disk, of which this Gram knows of no kept work, and of which the remote
+  was reached and had nothing, isn't asked for again at every resume: its thread stays held off with
+  the same reason. That is kept in the machine's record, so it holds over a new disk and a restart
+  of Gram. The next resume asks again once work of the folder is kept, the folder is there again or
+  made again, its branch or repository changed, a person writes to its thread, answers in it or
+  starts its session, or a day has passed (a push made by other means is found then). It also asks
+  where the disk has no clone of the repository yet, as the host makes the clone then, which
+  **Restore worktree** needs. `"lookAgain": true` in the resume call asks again for all of them at
+  once; while a resume without it runs, it runs after that one rather than join it. A look that
+  failed (the network, a sign-in, a timeout) is never remembered, and a folder a stop kept work of
+  is asked for at every resume.
+- The log line "a machine's threads were resumed" has the time the whole resume took (`tookMs`),
+  and how much of it went to folders put back (`restoredMs`) and to folders that couldn't be
+  (`blockedMs`).
 - `"remote"` names where the hidden refs are fetched from; left out, it is where the stop pushed
   them. `"kept"` gives the stop's `kept` back, as it was answered: see
   [what a resume is held to](#what-a-resume-is-held-to). `"fromBranch"` lists threads to make from
@@ -992,7 +1013,8 @@ the local app, as the other `/machines/*` routes are.
   replaced whole on each change: the disk and start its host last said, the disks it was
   replaced from, whether it was readied and left, the threads at rest, an `expect`, what each stop
   kept (without the diff), and the resume it owes (its generation, the threads confirmed back,
-  those that couldn't be put back, and the folders a resume didn't finish with). So a machine owed
+  those that couldn't be put back, and the folders a resume didn't finish with), and the folders
+  the remote had nothing of. So a machine owed
   a resume when Gram restarts is still owed it after, and its sessions still wait.
   - What lifts a debt (a thread confirmed back, a resume completed, a thread at rest reopened, a
     stop taken back) is written before it is taken as so. When the write fails, nothing changes

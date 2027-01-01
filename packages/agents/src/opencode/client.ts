@@ -6,6 +6,15 @@ import {
   type OpenCodePermission,
   type OpenCodePermissionReply,
   type OpenCodePermissionRule,
+  type OpenCodeCommand,
+  type OpenCodeContext,
+  type OpenCodeFile,
+  type OpenCodeForm,
+  type OpenCodeFormAnswer,
+  type OpenCodeMcpStatus,
+  type OpenCodeMessage,
+  type OpenCodeSavedPermission,
+  formOf,
   permissionOf,
 } from "./protocol.ts";
 
@@ -46,12 +55,22 @@ export interface OpenCodeSessionInfo {
   readonly created?: number;
   /** The session a subagent's session was made from. */
   readonly parentID?: string;
+  /** The session this one was forked from: its messages are copies, in order, with ids of their own. */
+  readonly forkedFrom?: string;
+  readonly projectID?: string;
+}
+
+export interface OpenCodePromptOptions {
+  readonly delivery?: "steer" | "queue";
+  readonly files?: ReadonlyArray<OpenCodeFile>;
 }
 
 /** An MCP server of OpenCode's own config: `url` for a remote one. */
 export interface OpenCodeConfiguredServer {
   readonly name: string;
   readonly url?: string;
+  /** Turned off in the config, though it can be connected all the same. */
+  readonly disabled?: true;
 }
 
 export interface OpenCodeClient {
@@ -68,7 +87,39 @@ export interface OpenCodeClient {
   /** The MCP servers OpenCode's own config gives a session in `directory`, less the disabled. */
   configuredServers(directory: string): Promise<ReadonlyArray<OpenCodeConfiguredServer>>;
   /** Starts a turn, or (`steer`) delivers mid-turn at the next step. */
-  prompt(sessionId: string, text: string, delivery?: "steer" | "queue"): Promise<void>;
+  prompt(sessionId: string, text: string, options?: OpenCodePromptOptions): Promise<void>;
+  /** Runs one of `commands` with what follows its name. */
+  command(
+    sessionId: string,
+    name: string,
+    text: string,
+    options?: OpenCodePromptOptions,
+  ): Promise<void>;
+  compact(sessionId: string): Promise<void>;
+  commands(directory: string): Promise<ReadonlyArray<OpenCodeCommand>>;
+  /** The session's whole history, oldest first. */
+  messages(sessionId: string): Promise<ReadonlyArray<OpenCodeMessage>>;
+  /** A new session with this one's history, or only what came before one of its messages. */
+  fork(sessionId: string, before?: string): Promise<OpenCodeSessionInfo>;
+  /** Puts the session in another folder, from its next step on. */
+  move(sessionId: string, directory: string): Promise<void>;
+  /** Drops this message and everything after it from the session, leaving files as they are. */
+  revert(sessionId: string, messageId: string): Promise<void>;
+  /** Standing instructions in the session's system context, which outlive a compaction. */
+  setInstructions(sessionId: string, text: string): Promise<void>;
+  /** Takes `setInstructions`'s away; nothing when there are none. */
+  clearInstructions(sessionId: string): Promise<void>;
+  deleteSession(sessionId: string): Promise<void>;
+  context(sessionId: string): Promise<OpenCodeContext | undefined>;
+  savedPermissions(projectId: string): Promise<ReadonlyArray<OpenCodeSavedPermission>>;
+  forgetPermission(id: string): Promise<void>;
+  forms(sessionId: string): Promise<ReadonlyArray<OpenCodeForm>>;
+  answerForm(sessionId: string, formId: string, answer: OpenCodeFormAnswer): Promise<void>;
+  cancelForm(sessionId: string, formId: string): Promise<void>;
+  /** Every MCP server a session in `directory` has, connected or not. */
+  mcpServers(directory: string): Promise<ReadonlyArray<OpenCodeMcpStatus>>;
+  connectMcp(directory: string, name: string): Promise<void>;
+  disconnectMcp(directory: string, name: string): Promise<void>;
   interrupt(sessionId: string): Promise<void>;
   setPermissions(sessionId: string, rules: ReadonlyArray<OpenCodePermissionRule>): Promise<void>;
   setAgent(sessionId: string, agent: string): Promise<void>;
@@ -95,6 +146,7 @@ const sessionInfo = (value: unknown): OpenCodeSessionInfo | undefined => {
   if (!isRecord(value) || typeof value["id"] !== "string") return undefined;
   const time = isRecord(value["time"]) ? value["time"] : {};
   const location = isRecord(value["location"]) ? value["location"] : {};
+  const fork = isRecord(value["fork"]) ? value["fork"] : {};
   return {
     id: value["id"],
     ...(typeof value["title"] === "string" ? { title: value["title"] } : {}),
@@ -102,6 +154,8 @@ const sessionInfo = (value: unknown): OpenCodeSessionInfo | undefined => {
     ...(typeof time["updated"] === "number" ? { updated: time["updated"] } : {}),
     ...(typeof time["created"] === "number" ? { created: time["created"] } : {}),
     ...(typeof value["parentID"] === "string" ? { parentID: value["parentID"] } : {}),
+    ...(typeof fork["sessionID"] === "string" ? { forkedFrom: fork["sessionID"] } : {}),
+    ...(typeof value["projectID"] === "string" ? { projectID: value["projectID"] } : {}),
   };
 };
 
@@ -117,7 +171,7 @@ const sessionList = (body: unknown): ReadonlyArray<OpenCodeSessionInfo> => {
     : [];
 };
 
-const enabledServers = (documents: unknown): ReadonlyArray<OpenCodeConfiguredServer> => {
+const serversIn = (documents: unknown): ReadonlyArray<OpenCodeConfiguredServer> => {
   if (!Array.isArray(documents)) throw new OpenCodeRequestError(0, "OpenCode gave no config");
   const found = new Map<string, Readonly<Record<string, unknown>>>();
   for (const document of documents) {
@@ -127,12 +181,71 @@ const enabledServers = (documents: unknown): ReadonlyArray<OpenCodeConfiguredSer
     for (const [name, server] of Object.entries(isRecord(servers) ? servers : {}))
       if (isRecord(server)) found.set(name, server);
   }
-  return [...found].flatMap(([name, { disabled, url }]) =>
-    disabled === true ? [] : [{ name, ...(typeof url === "string" ? { url } : {}) }],
-  );
+  return [...found].map(([name, { disabled, url }]) => ({
+    name,
+    ...(typeof url === "string" ? { url } : {}),
+    ...(disabled === true ? { disabled: true as const } : {}),
+  }));
 };
 
 const sessionPath = (sessionId: string) => `/api/session/${encodeURIComponent(sessionId)}`;
+
+const instructionsPath = (sessionId: string) =>
+  `/api/experimental/session/${encodeURIComponent(sessionId)}/instructions/entries/gram`;
+
+const listOf = <A>(value: unknown, read: (each: unknown) => A | undefined): ReadonlyArray<A> =>
+  (Array.isArray(value) ? value : []).flatMap((each: unknown) => {
+    const found = read(each);
+    return found === undefined ? [] : [found];
+  });
+
+const messageOf = (value: unknown): OpenCodeMessage | undefined =>
+  isRecord(value) && typeof value["id"] === "string" && typeof value["type"] === "string"
+    ? { id: value["id"], type: value["type"] }
+    : undefined;
+
+const savedOf = (value: unknown): OpenCodeSavedPermission | undefined =>
+  isRecord(value) &&
+  typeof value["id"] === "string" &&
+  typeof value["action"] === "string" &&
+  typeof value["resource"] === "string"
+    ? { id: value["id"], action: value["action"], resource: value["resource"] }
+    : undefined;
+
+const commandOf = (value: unknown): OpenCodeCommand | undefined =>
+  isRecord(value) && typeof value["name"] === "string"
+    ? {
+        name: value["name"],
+        ...(typeof value["description"] === "string" ? { description: value["description"] } : {}),
+      }
+    : undefined;
+
+const mcpStatusOf = (value: unknown): OpenCodeMcpStatus | undefined => {
+  if (!isRecord(value) || typeof value["name"] !== "string") return undefined;
+  const status = isRecord(value["status"]) ? value["status"] : {};
+  return {
+    name: value["name"],
+    status: typeof status["status"] === "string" ? status["status"] : "pending",
+    ...(typeof status["error"] === "string" ? { error: status["error"] } : {}),
+  };
+};
+
+const contextOf = (value: unknown): OpenCodeContext | undefined => {
+  const window = isRecord(value) ? value["window"] : undefined;
+  if (!isRecord(window) || typeof window["measured"] !== "number") return undefined;
+  return {
+    tokens: window["measured"],
+    ...(typeof window["limit"] === "number" && window["limit"] > 0
+      ? { limit: window["limit"] }
+      : {}),
+    ...(typeof window["compactionTrigger"] === "number"
+      ? { compactsAt: window["compactionTrigger"] }
+      : {}),
+  };
+};
+
+const PAGE = "200";
+const at = (directory: string) => ({ "location[directory]": directory });
 
 const withoutTrailingSlashes = (url: string): string => {
   let end = url.length;
@@ -217,14 +330,92 @@ export const makeOpenCodeClient = (options: OpenCodeClientOptions): OpenCodeClie
         await call("GET", "/api/session", undefined, { parentID: sessionId, limit: "1000" }),
       ),
     configuredServers: async (directory) =>
-      enabledServers(
-        await call("GET", "/api/config", undefined, { "location[directory]": directory }),
+      serversIn(await call("GET", "/api/config", undefined, { "location[directory]": directory })),
+    prompt: async (sessionId, text, prompt = {}) => {
+      await call("POST", `${sessionPath(sessionId)}/prompt`, { text, ...prompt });
+    },
+    command: async (sessionId, name, text, prompt = {}) => {
+      await call("POST", `${sessionPath(sessionId)}/command`, { name, text, ...prompt });
+    },
+    compact: async (sessionId) => {
+      await call("POST", `${sessionPath(sessionId)}/compact`, {});
+    },
+    commands: async (directory) =>
+      listOf(dataOf(await call("GET", "/api/command", undefined, at(directory))), commandOf),
+    messages: async (sessionId) => {
+      const all: Array<OpenCodeMessage> = [];
+      let query: Record<string, string> = { limit: PAGE, order: "asc" };
+      for (;;) {
+        const page = await call("GET", `${sessionPath(sessionId)}/message`, undefined, query);
+        const found = listOf(dataOf(page), messageOf);
+        all.push(...found);
+        const cursor = isRecord(page) && isRecord(page["cursor"]) ? page["cursor"] : {};
+        if (found.length < Number(PAGE) || typeof cursor["next"] !== "string") return all;
+        query = { limit: PAGE, cursor: cursor["next"] };
+      }
+    },
+    fork: async (sessionId, before) => {
+      const forked = sessionInfo(
+        dataOf(
+          await call(
+            "POST",
+            `${sessionPath(sessionId)}/fork`,
+            before === undefined ? {} : { before },
+          ),
+        ),
+      );
+      if (forked === undefined) throw new OpenCodeRequestError(0, "OpenCode made no fork");
+      return forked;
+    },
+    move: async (sessionId, directory) => {
+      await call("POST", `${sessionPath(sessionId)}/move`, { directory });
+    },
+    revert: async (sessionId, messageID) => {
+      await call("POST", `${sessionPath(sessionId)}/revert/stage`, { messageID, files: false });
+      await call("POST", `${sessionPath(sessionId)}/revert/commit`);
+    },
+    setInstructions: async (sessionId, value) => {
+      await call("PUT", instructionsPath(sessionId), { value });
+    },
+    clearInstructions: async (sessionId) => {
+      await call("DELETE", instructionsPath(sessionId));
+    },
+    deleteSession: async (sessionId) => {
+      await call("DELETE", sessionPath(sessionId));
+    },
+    context: async (sessionId) =>
+      contextOf(
+        dataOf(
+          await call(
+            "GET",
+            `/api/experimental/session/${encodeURIComponent(sessionId)}/context/usage`,
+          ),
+        ),
       ),
-    prompt: async (sessionId, text, delivery) => {
-      await call("POST", `${sessionPath(sessionId)}/prompt`, {
-        text,
-        ...(delivery === undefined ? {} : { delivery }),
+    savedPermissions: async (projectID) =>
+      listOf(dataOf(await call("GET", "/api/permission/saved", undefined, { projectID })), savedOf),
+    forgetPermission: async (id) => {
+      await call("DELETE", `/api/permission/saved/${encodeURIComponent(id)}`);
+    },
+    forms: async (sessionId) =>
+      listOf(dataOf(await call("GET", `${sessionPath(sessionId)}/form`)), formOf),
+    answerForm: async (sessionId, formId, answer) => {
+      await call("POST", `${sessionPath(sessionId)}/form/${encodeURIComponent(formId)}/reply`, {
+        answer,
       });
+    },
+    cancelForm: async (sessionId, formId) => {
+      await call("DELETE", `${sessionPath(sessionId)}/form/${encodeURIComponent(formId)}`);
+    },
+    mcpServers: async (directory) =>
+      listOf(dataOf(await call("GET", "/api/mcp", undefined, at(directory))), mcpStatusOf),
+    connectMcp: async (directory, name) => {
+      const path = `/api/experimental/mcp/${encodeURIComponent(name)}/connect`;
+      await call("POST", path, undefined, at(directory));
+    },
+    disconnectMcp: async (directory, name) => {
+      const path = `/api/experimental/mcp/${encodeURIComponent(name)}/disconnect`;
+      await call("POST", path, undefined, at(directory));
     },
     interrupt: async (sessionId) => {
       await call("POST", `${sessionPath(sessionId)}/interrupt`);

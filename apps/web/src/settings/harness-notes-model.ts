@@ -16,7 +16,7 @@ const HARNESS_NOTES: Partial<Record<AgentKind, readonly string[]>> = {
     "An approval card offers once, the only grant Antigravity gives over ACP. Under the outward gate its Auto asks about every command, and Gram lets through what the gate doesn't stop.",
     "It won't start in a folder whose repository carries Antigravity's own `.agents/hooks.json`, `.agents/mcp_config.json` or `.agents/plugins/`, which `agy` would run unasked; the thread fails with that reason.",
     "Antigravity reports tokens, not cost, and no plan quota.",
-    "Works only with pushes and merges set to Allow: it can't enforce Gram's outward approval gate for actions through external connectors, so under Ask first or Ask before merging, or where the host's policy asks before actions leave the machine, a spawn on it gets the default model.",
+    "Needs Antigravity 1.6.0 or newer wherever the workspace asks before pushes, merges or a connector's call.",
     "Takes no messages mid-turn: one the orchestrator sends while it works waits for its next turn.",
   ],
   grok: [
@@ -27,8 +27,8 @@ const HARNESS_NOTES: Partial<Record<AgentKind, readonly string[]>> = {
   ],
   opencode: [
     "Uses your own OpenCode config and sign-ins: its providers, MCP servers, plugins and rules all reach it. A repository's own `opencode.json` doesn't.",
-    "A worker on it runs only with pushes and merges set to Allow, and starts in Allow all, since OpenCode has no Auto: under the outward gate it asks before a shell command, but a connector's call runs unasked.",
-    "A worker on it isn't started in a workspace with a Connectors list, which can't narrow the MCP servers of your own OpenCode config.",
+    "Has no Auto: an orchestrator or a worker on it starts in Allow all, and still asks before a push, a merge or a connector's call where the workspace says so.",
+    "A workspace's Connectors list turns the MCP servers of your own OpenCode config off for its sessions.",
   ],
 };
 

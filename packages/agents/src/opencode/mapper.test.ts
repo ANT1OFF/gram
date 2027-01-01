@@ -32,7 +32,7 @@ describe("the OpenCode mapper on a recorded turn with an approval", () => {
   const events = recorded("events-ask");
   const sessionId = sessionOf(events);
   const mapper = mapperFor(sessionId);
-  const out = events.flatMap((event) => mapper.map(event));
+  const out = events.flatMap((event) => mapper.map(event, { scopes: ["once", "always"] }));
 
   it("asks for the shell command as Claude Code's Bash, once or always", () => {
     const request = out.find((event) => event.type === "request");
@@ -52,17 +52,18 @@ describe("the OpenCode mapper on a recorded turn with an approval", () => {
   it("streams one assistant message: the call, its result, then the text", () => {
     expect(chunks(out)).toEqual([
       "start",
+      "message-metadata",
       "start-step",
       "tool-input-start",
       "tool-input-available",
       "tool-output-available",
       "finish-step",
+      "message-metadata",
       "start-step",
       "text-start",
       "text-delta",
       "text-end",
       "finish-step",
-      "message-metadata",
       "finish",
     ]);
     const text = out.flatMap((event) =>

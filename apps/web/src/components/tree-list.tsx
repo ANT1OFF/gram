@@ -81,7 +81,7 @@ function TreeItem({
             aria-expanded={expanded}
             aria-controls={rows}
             onClick={() => toggle(node.id)}
-            className="relative grid size-6 shrink-0 place-items-center rounded-(--radius-sm) text-muted-foreground outline-none transition-colors duration-(--dur-fast) hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="relative grid size-6 shrink-0 place-items-center rounded-(--radius-sm) text-muted-foreground outline-none transition-colors duration-(--dur-fast) hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring phone:after:absolute phone:after:top-1/2 phone:after:left-1/2 phone:after:h-full phone:after:min-h-11 phone:after:w-full phone:after:min-w-11 phone:after:-translate-x-1/2 phone:after:-translate-y-1/2"
           >
             <ChevronRight
               aria-hidden

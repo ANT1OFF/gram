@@ -275,6 +275,13 @@ GRAM_LIVE_SUBSCRIPTIONS=codex GRAM_LIVE_CONFINED=1 bun run test packages/agents/
 GRAM_LIVE_CODEX_WEB_SEARCH=1 bun run test packages/agents/src/subscription.live.test.ts
 ```
 
+OpenCode's adapter has a live test of its own. It needs no sign-in: a scripted model and MCP server
+on this machine answer a real OpenCode CLI, in a home of the test's own.
+
+```sh
+GRAM_LIVE_OPENCODE=1 GRAM_LIVE_OPENCODE_BIN="$(command -v opencode)" bun run test packages/agents/src/opencode/live.test.ts
+```
+
 Record the CLI's actual version with results. Resolve expired logins, entitlement and upstream
 failures locally; never send credentials to chat. A model listing, login or successful reply does not
 establish Pro/Max or ChatGPT plan tier.

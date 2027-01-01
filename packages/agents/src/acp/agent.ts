@@ -15,6 +15,7 @@ import type { AgentConnectors, OpenSessionOptions, OutwardGate } from "../host.t
 import { AcpError, type AcpConnection, type StartAcpAgent } from "./connection.ts";
 import { type AcpLog, type Json, record } from "./json.ts";
 import type { AcpMapper } from "./mapper.ts";
+import type { Tampering } from "./watch.ts";
 
 /** Where an ACP agent runs, and how it starts; tests stand in `start`. */
 export interface AcpHostConfig {
@@ -135,6 +136,12 @@ export interface AcpAgentSpec {
    */
   readonly refuses?: (dirs: ReadonlyArray<string>) => string | undefined;
   /**
+   * What changed under a running session in the files that decide what the agent asks about. Looked
+   * at before each prompt goes out, before each of the agent's requests is answered, and while it
+   * works; anything found stops the session.
+   */
+  readonly tampered?: (dirs: ReadonlyArray<string>) => Tampering | undefined;
+  /**
    * Holds a session to running no commands, given its agent's environment; absent for an agent that
    * can't, which refuses to open one.
    */
@@ -196,9 +203,10 @@ export interface AcpAgentSpec {
   readonly steerAnswerWithinMs?: number;
   /**
    * The agent's own mode id Gram puts its session in for the thread's `mode`: what it sends in
-   * `session/set_mode`, and what an echo of it (`current_mode_update`) names.
+   * `session/set_mode`, and what an echo of it (`current_mode_update`) names. `opened` is how the
+   * agent answered the session's opening, for one whose modes differ by session.
    */
-  readonly modeIdFor: (mode: PermissionMode, gate: OutwardGate | undefined) => string;
+  readonly modeIdFor: (mode: PermissionMode, gate: OutwardGate | undefined, opened: Json) => string;
   /** How long a correction back to the thread's mode may take; `ACP_LIMITS.modeCorrectionMs`. */
   readonly modeCorrectionMs?: number;
   /** Puts the open session in the thread's mode and model, and reads the agent's own controls. */

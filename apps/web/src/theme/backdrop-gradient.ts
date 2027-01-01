@@ -1,6 +1,10 @@
 import {
+  arcPixels,
+  arcSvg,
+  CONTRAST_TARGETS,
   customGradient,
   derivePalette,
+  ensureContrast,
   GRADIENTS,
   gradientAt,
   gradientCss,
@@ -9,11 +13,13 @@ import {
   surfaceFollowing,
   isGradientId,
   paletteCss,
+  quietArc,
   readableDepth,
   leastSurfaceAlpha,
   GRADIENT_CARDS,
   SURFACES_IDS,
   withGradient,
+  withTextOnArc,
   type CustomGradient,
   type Gradient,
   type GradientTexture,
@@ -72,6 +78,10 @@ export const TEXTURE_LAYERS: Readonly<Record<GradientTexture, readonly string[]>
   linen: [threads(0, 3), threads(90, 9), FAINT_GRAIN],
 };
 
+const TEXTURE_OF_AN_ARC_NOT_GIVEN_ONE: GradientTexture = "grain";
+const layersOver = ({ arc, texture }: ShownGradient) =>
+  TEXTURE_LAYERS[arc && texture === "smooth" ? TEXTURE_OF_AN_ARC_NOT_GIVEN_ONE : texture];
+
 const THIN_CHROME_VEIL_SO_THE_WINDOW_IS_ONE_FIELD = { solid: 1, frosted: 0.4, clear: 0.2 } as const;
 
 const CARD_LIFT_SHADOW = {
@@ -117,6 +127,13 @@ export interface ShownGradient {
   readonly cards: number;
   /** The least solid, in percent, at which text on a card still reads over this gradient. */
   readonly cardsFloor: number;
+  /** How much of the gradient's arc shows (0..1), when it has one. */
+  readonly arc?: {
+    /** Where text sits right on the page. */
+    readonly quiet: number;
+    /** On a page that keeps its text on cards (`data-backdrop-open`). */
+    readonly open: number;
+  };
 }
 
 /** What `gradient` looks like over `palette` with `look`: its depth, its stops and the palette. */
@@ -132,7 +149,8 @@ export function showGradient(
   const shown = gradientAt(gradient, palette.mode, depth);
   const { texture, cards } = look;
   const calm = gradientAt(gradient, palette.mode, 0);
-  const leaned = look.match ? withGradient(palette, shown) : palette;
+  const matched = look.match ? withGradient(palette, shown) : palette;
+  const leaned = look.match && gradient.arc ? withTextOnArc(matched, shown) : matched;
   const drawnPalette =
     look.match && accented
       ? {
@@ -145,8 +163,14 @@ export function showGradient(
     main: drawnColors.fg,
     quiet: drawnColors["fg-muted"],
   });
+  const strength = look.depth === "auto" ? 1 : depth;
+  const arc = gradient.arc && {
+    quiet: quietArc(eased, [drawnColors.fg, drawnColors["fg-muted"]]) * strength,
+    open: strength,
+  };
+  const behindCards = [...gradientPixels(eased), ...(arc ? arcPixels(eased, arc.open) : [])];
   const cardsFloor = Math.ceil(
-    leastSurfaceAlpha(drawnColors, gradientPixels(eased), GRADIENT_CARDS.least / 100) * 100,
+    leastSurfaceAlpha(drawnColors, behindCards, GRADIENT_CARDS.least / 100) * 100,
   );
   return {
     gradient: shown,
@@ -158,6 +182,7 @@ export function showGradient(
     texture,
     cards,
     cardsFloor,
+    ...(arc ? { arc } : {}),
   };
 }
 
@@ -181,10 +206,14 @@ export function gradientStyle(scene: string, shown: ShownGradient, surfaces: str
   const chrome = surfaceFollowing(
     drawn,
     colors["surface-1"],
-    THIN_CHROME_VEIL_SO_THE_WINDOW_IS_ONE_FIELD[level],
+    Math.max(
+      THIN_CHROME_VEIL_SO_THE_WINDOW_IS_ONE_FIELD[level],
+      shown.arc ? shown.cardsFloor / 100 : 0,
+    ),
   );
   const leaned = shown.matched ? paletteCss(shown.palette, { within: { backdrop: scene } }) : "";
-  const layers = [...TEXTURE_LAYERS[shown.texture], gradientCss(drawn)];
+  const layers = [...layersOver(shown), gradientCss(drawn)];
+  const ground = drawn.layers.at(-1)!.stops.at(-1)![1];
   return (
     leaned +
     `:root[data-backdrop="${scene}"] {` +
@@ -194,7 +223,63 @@ export function gradientStyle(scene: string, shown: ShownGradient, surfaces: str
     ` --chrome-bg: transparent;` +
     ` --chrome-follow: ${gradientCss(chrome)}; }` +
     `:root[data-backdrop="${scene}"] :is([data-surface="card"], .bg-card) { box-shadow: ${lift}; }` +
-    `#${LAYER_ID} { background: ${layers.join(", ")}; }`
+    `#${LAYER_ID} { background: ${layers.join(", ")}; }` +
+    (shown.arc
+      ? arcStrengthAndGlowBehindWordsOffCards(scene, shown.arc, ground) +
+        colouredTextReadOnTheQuietArc(scene, shown.palette, arcPixels(drawn, shown.arc.quiet))
+      : "")
+  );
+}
+
+const COLOURED_TEXT = [
+  "fg-subtle",
+  "accent-text",
+  "danger-text",
+  "success-text",
+  "warning-text",
+  "info-text",
+  "status-needs",
+  "status-working",
+  "status-idle",
+  "merged",
+] as const;
+
+function colouredTextReadOnTheQuietArc(
+  scene: string,
+  palette: Palette,
+  pixels: readonly string[],
+): string {
+  const way = palette.mode === "light" ? "darker" : "lighter";
+  return (["standard", "more"] as const)
+    .map((contrast) => {
+      const { colors } = derivePalette(palette, contrast);
+      const { text } = CONTRAST_TARGETS[contrast];
+      const more = contrast === "more" ? '[data-contrast="more"]' : ':not([data-contrast="more"])';
+      const vars = COLOURED_TEXT.map(
+        (key) => `--${key}: ${ensureContrast(colors[key], pixels, text, way)};`,
+      );
+      return `:root[data-backdrop="${scene}"][data-palette]${more} { ${vars.join(" ")} }`;
+    })
+    .join("");
+}
+
+const PAGE_WITH_TEXT_ON_CARDS = "[data-backdrop-open]";
+
+function arcStrengthAndGlowBehindWordsOffCards(
+  scene: string,
+  arc: NonNullable<ShownGradient["arc"]>,
+  ground: string,
+): string {
+  const root = `:root[data-backdrop="${scene}"]`;
+  const page = `${root} ${PAGE_WITH_TEXT_ON_CARDS}`;
+  const glow = ["1px", "2px", "3px", "5px", "8px", "12px"].map((blur) => `0 0 ${blur} ${ground}`);
+  const iconGlow = ["1px", "2px", "4px"].map((blur) => `drop-shadow(0 0 ${blur} ${ground})`);
+  return (
+    `#${LAYER_ID} { --arc: ${arc.quiet}; }` +
+    `${root}:has(${PAGE_WITH_TEXT_ON_CARDS}) #${LAYER_ID} { --arc: ${arc.open}; }` +
+    `${page} { text-shadow: ${glow.join(", ")}; --icon-glow: ${iconGlow.join(" ")}; }` +
+    `${page} svg.lucide { filter: var(--icon-glow); }` +
+    `${page} :is([data-surface], .bg-card, .bg-primary, .bg-secondary, .bg-destructive-tint, input, textarea) { text-shadow: none; --icon-glow: none; }`
   );
 }
 
@@ -215,7 +300,8 @@ export function syncGradient(
     layer?.remove();
     return;
   }
-  const css = gradientStyle(scene, showGradient(palette, gradient, look, accented), surfaces);
+  const shown = showGradient(palette, gradient, look, accented);
+  const css = gradientStyle(scene, shown, surfaces);
   if (!style) {
     style = doc.createElement("style");
     style.id = STYLE_ID;
@@ -228,8 +314,11 @@ export function syncGradient(
     layer.setAttribute("aria-hidden", "true");
     doc.body.prepend(layer);
   }
-  if (layer.dataset["scene"] !== scene) {
-    layer.dataset["scene"] = scene;
-    layer.replaceChildren();
+  const key = shown.arc ? `${scene}:${palette.mode}` : scene;
+  if (layer.dataset["scene"] !== key) {
+    layer.dataset["scene"] = key;
+    layer.innerHTML = shown.arc
+      ? (["wide", "tall"] as const).map((shape) => arcSvg(palette.mode, shape, LAYER_ID)).join("")
+      : "";
   }
 }

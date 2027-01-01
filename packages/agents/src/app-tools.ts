@@ -4,6 +4,13 @@ import * as Predicate from "effect/Predicate";
 /** The MCP server name each thread's app tools are registered under, in every agent's config. */
 export const APP_TOOLS_SERVER_NAME = "gram";
 
+/**
+ * Tools only the main agent may call. Their effect belongs to the turn as the user sees it, and the
+ * registry can't tell who called: a subagent's `wrap_up` would land on the main reply as the turn's
+ * box, or ask the user a question the main agent never saw.
+ */
+export const MAIN_AGENT_APP_TOOLS: ReadonlySet<string> = new Set(["wrap_up", "message_user"]);
+
 /** One part of a tool result that is more than text: an image beside it, as a screenshot's. */
 export type AppToolPart =
   | { readonly type: "text"; readonly text: string }

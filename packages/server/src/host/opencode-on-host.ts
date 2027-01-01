@@ -5,11 +5,14 @@ import type { HostOpenCodeStatus } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { parseToolVersion } from "../launch-checks/checks.ts";
+import { HOST_HOLDS_THREADS_ENV } from "./codex-on-host.ts";
 import { hostModelOf, loginShell, type ShellRun } from "./claude-sign-in.ts";
 
 /** The machine's OpenCode, with no gateway key: a profile's session never opens on a machine. */
 export const hostOpenCodeLive = (): Layer.Layer<OpenCodeHost> =>
-  OpenCodeHostLive().pipe(Layer.provide(GatewayKeyProvider.layerNone));
+  OpenCodeHostLive({ machineHolds: process.env[HOST_HOLDS_THREADS_ENV] === "1" }).pipe(
+    Layer.provide(GatewayKeyProvider.layerNone),
+  );
 
 const PART_TIMEOUT_MS = 20_000;
 

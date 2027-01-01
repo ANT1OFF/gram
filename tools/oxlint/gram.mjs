@@ -68,6 +68,7 @@ import { noRawEffect } from "./no-raw-effect.mjs";
 import { noComment } from "./no-comment.mjs";
 import { noRawGit } from "./no-raw-git.mjs";
 import { remoteGitOnly } from "./remote-git-only.mjs";
+import { noContractDoubleCast } from "./no-contract-double-cast.mjs";
 import { noTimer } from "./no-timer.mjs";
 import { narrowSubscriptions } from "./narrow-subscriptions.mjs";
 import { linkNotButton } from "./link-not-button.mjs";
@@ -322,6 +323,7 @@ const clockOf = (sourceCode, node, seen = new Set()) => {
 export default {
   meta: { name: "gram" },
   rules: {
+    "no-contract-double-cast": noContractDoubleCast,
     "no-sleep": {
       meta: {
         type: "problem",

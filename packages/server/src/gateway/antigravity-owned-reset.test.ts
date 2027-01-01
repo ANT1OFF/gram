@@ -512,6 +512,7 @@ describe("the reset of Gram's own Antigravity config folder", () => {
             yield* prepareOwnedAntigravityHome(data, home, { HOME: home });
             expect(filesUnder(dir)).toEqual([
               "antigravity-cli/settings.json",
+              "config/hooks.json",
               "config/mcp_config.json",
             ]);
             for (const folder of ["antigravity-cli", "antigravity-cli/cache"])
@@ -578,7 +579,7 @@ describe("the reset of Gram's own Antigravity config folder", () => {
               expect(failure).not.toContain(root);
             }
             if (Exit.isSuccess(exit))
-              expect(filesUnder(join(dir, "config"))).toEqual(["mcp_config.json"]);
+              expect(filesUnder(join(dir, "config"))).toEqual(["hooks.json", "mcp_config.json"]);
           } finally {
             resetTesting.plan = {};
             if (existsSync(join(dir, "config", "plugins", "left")))

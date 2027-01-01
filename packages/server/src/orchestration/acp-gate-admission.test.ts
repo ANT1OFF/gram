@@ -6,7 +6,6 @@ import {
   gateNeeds,
   gateNeedsReason,
   hasAuto,
-  narrowsConnectors,
   workerModelVerdict,
 } from "./rules.ts";
 import { gateHoldsIn } from "./service/roster.ts";
@@ -14,38 +13,35 @@ import { gateHoldsIn } from "./service/roster.ts";
 vi.hoisted(() => vi.stubEnv("GRAM_ROLE_AGENTS", "grok,antigravity"));
 afterAll(() => vi.unstubAllEnvs());
 
-describe.each(["antigravity", "grok", "opencode"] as const)(
-  "%s admission under the outward gate",
-  (agent) => {
-    const cases = (["supervised", "publish"] as const).flatMap((autonomy) =>
-      PermissionMode.literals.map((mode) => ({ autonomy, mode })),
-    );
+describe.each(["grok"] as const)("%s admission under the outward gate", (agent) => {
+  const cases = (["supervised", "publish"] as const).flatMap((autonomy) =>
+    PermissionMode.literals.map((mode) => ({ autonomy, mode })),
+  );
 
-    it.each(cases)("$autonomy in $mode explains the harness-wide limit", ({ autonomy, mode }) => {
-      expect(admittedForRole(agent, "worker")).toBe(true);
-      expect(admittedForRole(agent, "orchestrator")).toBe(agent !== "opencode");
-      const input = {
-        model: { agent, model: "synthetic" },
-        autonomy,
-        mode,
-        hasGatewayProfile: false,
-        gateHoldsInMode: gateHoldsIn(agent, mode),
-      };
-      const why = /cannot enforce.*approval.*connector/i;
-      expect(workerModelVerdict(input)).toMatchObject({
-        ok: false,
-        reason: expect.stringMatching(why),
-      });
-      const needs = gateNeeds({
-        ...input,
-        gate: autonomy === "supervised" ? "all" : "irreversible",
-      });
-      expect(needs).toBe("harness");
-      expect(gateNeedsReason("harness", agent, mode)).toMatch(why);
-      expect(workerModelVerdict({ ...input, autonomy: "full" })).toEqual({ ok: true });
+  it.each(cases)("$autonomy in $mode explains the harness-wide limit", ({ autonomy, mode }) => {
+    expect(admittedForRole(agent, "worker")).toBe(true);
+    expect(admittedForRole(agent, "orchestrator")).toBe(true);
+    const input = {
+      model: { agent, model: "synthetic" },
+      autonomy,
+      mode,
+      hasGatewayProfile: false,
+      gateHoldsInMode: gateHoldsIn(agent, mode),
+    };
+    const why = /cannot enforce.*approval.*connector/i;
+    expect(workerModelVerdict(input)).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(why),
     });
-  },
-);
+    const needs = gateNeeds({
+      ...input,
+      gate: autonomy === "supervised" ? "all" : "irreversible",
+    });
+    expect(needs).toBe("harness");
+    expect(gateNeedsReason("harness", agent, mode)).toMatch(why);
+    expect(workerModelVerdict({ ...input, autonomy: "full" })).toEqual({ ok: true });
+  });
+});
 
 describe("gatedRoleRefusal", () => {
   const spawnedBy = { threadId: ThreadId.make("orchestrator"), feature: "f" };
@@ -67,7 +63,7 @@ describe("gatedRoleRefusal", () => {
     "$agent $name under $gate (hooked $hooked)",
     ({ agent, name, thread, gate, hooked }) => {
       const refused = gatedRoleRefusal({ ...thread, model: { agent, model: "m" } }, gate, hooked);
-      const ungateable = agent === "antigravity" || agent === "grok" || agent === "opencode";
+      const ungateable = agent === "grok";
       const role = name === "worker" || name === "orchestrator";
       expect(refused !== undefined).toBe(ungateable && role && gate !== undefined);
     },
@@ -87,7 +83,7 @@ describe("workerModelVerdict under the decision hook", () => {
         gateHoldsInMode: gateHoldsIn(agent, "bypassPermissions"),
         hooked: true,
       });
-      if (agent === "antigravity" || agent === "grok" || agent === "opencode")
+      if (agent === "grok")
         expect(verdict).toMatchObject({
           ok: false,
           reason: expect.stringMatching(/host's policy asks before actions leave the machine/),
@@ -97,31 +93,30 @@ describe("workerModelVerdict under the decision hook", () => {
   );
 });
 
-const verdictUnder = (agent: AgentKind, connectorsNarrowed: boolean) =>
-  workerModelVerdict({
-    model: { agent, model: "synthetic" },
-    autonomy: "full",
-    mode: "bypassPermissions",
-    hasGatewayProfile: true,
-    gateReady: true,
-    gateHoldsInMode: gateHoldsIn(agent, "bypassPermissions"),
-    connectorsNarrowed,
-  });
+describe.each(["opencode", "antigravity"] as const)("%s in a role", (agent) => {
+  const cases = (["supervised", "publish", "full"] as const).flatMap((autonomy) =>
+    PermissionMode.literals.flatMap((mode) =>
+      [false, true].map((hooked) => ({ autonomy, mode, hooked })),
+    ),
+  );
 
-describe("an OpenCode worker and the workspace's connector set", () => {
-  it("is refused under a set that leaves servers out, which its own config would ignore", () => {
-    expect(narrowsConnectors({ connectors: { allow: [] } })).toBe(true);
-    expect(verdictUnder("opencode", true)).toMatchObject({
-      ok: false,
-      code: "not_admitted",
-    });
-    expect(narrowsConnectors({ connectors: { deny: [] } })).toBe(false);
-    expect(narrowsConnectors({})).toBe(false);
-    expect(verdictUnder("opencode", false)).toEqual({ ok: true });
-    for (const agent of ["claude", "codex", "antigravity", "grok"] as const)
-      expect(verdictUnder(agent, true)).toEqual({ ok: true });
+  it.each(cases)("works at $autonomy in $mode (hooked $hooked)", ({ autonomy, mode, hooked }) => {
+    expect(admittedForRole(agent, "orchestrator")).toBe(true);
+    expect(admittedForRole(agent, "dream")).toBe(false);
+    expect(
+      workerModelVerdict({
+        model: { agent, model: "synthetic" },
+        autonomy,
+        mode,
+        hasGatewayProfile: false,
+        gateHoldsInMode: gateHoldsIn(agent, mode),
+        hooked,
+      }),
+    ).toEqual({ ok: true });
   });
+});
 
+describe("OpenCode", () => {
   it("starts in Bypass, having no Auto of its own", () => {
     expect(hasAuto("opencode", { gate: undefined, autoReviewReady: true })).toBe(false);
   });

@@ -16,6 +16,8 @@ import { RoutedFor } from "../host/ownership.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { actorEventsOf } from "../rpc/actor-guard.ts";
+import { personsRuntimes } from "../host/person-wants.ts";
+import { RemoteHosts } from "../host/remote-hosts.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { answer, type EmbedHandler, EmbedInbound, refusal } from "./inbound.ts";
 import { ObjectStore } from "./object-store.ts";
@@ -56,7 +58,10 @@ export const workspaceIdOfStart = (person: string, key: string): WorkspaceId =>
 export const WorkspaceStartsInboundLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const inbound = yield* EmbedInbound;
-    const runtimes = yield* ThreadRuntimes;
+    const runtimes = personsRuntimes(
+      yield* ThreadRuntimes,
+      Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts))?.stops,
+    );
     const store = yield* ThreadStore;
     const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
     if (orchestration === undefined) return;

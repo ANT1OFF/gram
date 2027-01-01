@@ -17,14 +17,14 @@ import {
   replyOf,
   restsAfterExit,
 } from "./runtime-state.ts";
-import { MACHINE_RESTART_KEY, machineRestartText, restartMarkerOf } from "./machine-restart.ts";
+import { restartMarkerOf } from "./machine-restart.ts";
 import { type ConversationLost, makeSessionArrival, takeSessionMarks } from "./session-arrival.ts";
 import { makeSessionContinuations } from "./session-continuations.ts";
-import { queueContinuation, resumeAfterLateReconnect } from "./late-session-recovery.ts";
+import { exitNote, queueContinuation, resumeAfterLateReconnect } from "./late-session-recovery.ts";
 import { cutToolText } from "./cut-tool-text.ts";
 import { lostNoteOf } from "./lost-note.ts";
 import { endMachineMove } from "./machine-move.ts";
-import { computeLossReason, computeRecoveryNote } from "./machine-lost.ts";
+import { computeLossReason } from "./machine-lost.ts";
 import { missingThreadFolder } from "../fs/folders.ts";
 import {
   type AgentEvent,
@@ -84,7 +84,6 @@ import { noteEventsHandled } from "./steer-landed.ts";
 
 const MACHINE_WAIT_DETAIL =
   "The machine stopped answering. Waiting for it to reconnect, then trying once more.";
-const AGENT_KILLED_KEY = "agent-killed";
 
 /** What opening and ending a session read and change beside a thread's `Runtime`. */
 export interface SessionLifecycleDeps {
@@ -462,17 +461,9 @@ const sessionLifecycle = (
             }
             if (restart?.kind === "continue" || recoveredKill) {
               rt.endedReason = undefined;
-              const text = recoveredKill
-                ? `Note: ${killed} Your last turn was interrupted. Check which edits, commands, ` +
-                  "and external changes finished before you continue. Do not repeat the interrupted " +
-                  "operation unchanged. If it was resource-intensive, reduce its scope or concurrency. " +
-                  "If it cannot safely proceed, report what happened and ask for help."
-                : restart?.kind === "continue" && restart.continued === "turn"
-                  ? machineRestartText(restart.machine, restart.moved) +
-                    computeRecoveryNote(computeIncident)
-                  : undefined;
-              if (text !== undefined) {
-                queueContinuation(rt, recoveredKill ? AGENT_KILLED_KEY : MACHINE_RESTART_KEY, text);
+              const note = exitNote(recoveredKill ? killed : undefined, restart, computeIncident);
+              if (note !== undefined) {
+                queueContinuation(rt, note.key, note.text);
                 yield* syncQueue(rt);
               }
               if (restart?.kind === "continue") rt.machineRestart = restartMarkerOf(restart);

@@ -351,7 +351,7 @@ describe("explicit workspace orchestrator switch", () => {
           // An agent that can't orchestrate is refused before anything starts.
           const refused = yield* handlers["workspace.taskPreflight"]({
             target,
-            orchestrator: { agent: "opencode", model: "openai/fake" },
+            orchestrator: { agent: "copilot", model: "fake" },
           }).pipe(Effect.flip);
           expect(refused).toMatchObject({ _tag: "InvalidState" });
         }),

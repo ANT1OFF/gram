@@ -48,6 +48,7 @@ import {
   afterMachineRestart,
   MACHINE_RESTART_CONTINUATIONS,
   MACHINE_RESTART_WINDOW_MS,
+  machineBackgroundText,
   machineMovedText,
   machineRestartText,
   machineRestartToolText,
@@ -790,6 +791,95 @@ describe("a joined machine replaced mid-turn", () => {
   );
 
   it.live(
+    "asks a thread at rest to go on when the move stopped what it had left running",
+    () => {
+      const machine = fakeMachine();
+      return Effect.gen(function* () {
+        const { thread, first } = yield* midTurn(machine);
+        const store = yield* ThreadStore;
+        yield* first.emit({
+          type: "backgroundTasks",
+          tasks: [{ taskId: "b1", kind: "shell", description: "count to thirty", startedAt: 1 }],
+        });
+        yield* first.completeTurn();
+        yield* statusIs(thread.id, "idle");
+        yield* first.end(KILLED);
+        yield* Effect.sleep("300 millis");
+        yield* machine.stopInOrder;
+        yield* eventually(
+          "the move's notice",
+          store.getThread(thread.id).pipe(Effect.map((t) => t.machineMove)),
+        );
+        yield* machine.start;
+        const second = yield* nthSession(thread.id, 2);
+        yield* second.emit({ type: "status", status: "idle" });
+        yield* eventually(
+          "the continuation",
+          Effect.sync(() => second.sent.length === 1),
+        );
+        expect(second.sent[0]).toMatchObject({ text: machineBackgroundText(NAME, true) });
+        expect((yield* store.getThread(thread.id)).lastError).toBeUndefined();
+      }).pipe(
+        Effect.ensuring(machine.stop),
+        Effect.scoped,
+        Effect.provide(onMachine(machine, 1_000, () => 10_000)),
+      );
+    },
+    30_000,
+  );
+
+  it.live(
+    "asks it so too when the machine only restarted, before a move was heard of",
+    () => {
+      const machine = fakeMachine();
+      return Effect.gen(function* () {
+        const { thread, first } = yield* midTurn(machine);
+        yield* first.emit({
+          type: "backgroundTasks",
+          tasks: [{ taskId: "b1", kind: "shell", description: "count to thirty", startedAt: 1 }],
+        });
+        yield* first.completeTurn();
+        yield* statusIs(thread.id, "idle");
+        yield* restart(machine, first);
+        const second = yield* nthSession(thread.id, 2);
+        yield* second.emit({ type: "status", status: "idle" });
+        yield* eventually(
+          "the continuation",
+          Effect.sync(() => second.sent.length === 1),
+        );
+        expect(second.sent[0]).toMatchObject({ text: machineBackgroundText(NAME) });
+      }).pipe(Effect.ensuring(machine.stop), Effect.scoped, Effect.provide(onMachine(machine)));
+    },
+    30_000,
+  );
+
+  it.live(
+    "leaves a thread at rest that had nothing running",
+    () => {
+      const machine = fakeMachine();
+      return Effect.gen(function* () {
+        const { thread, first } = yield* midTurn(machine);
+        const store = yield* ThreadStore;
+        yield* first.completeTurn();
+        yield* statusIs(thread.id, "idle");
+        yield* first.end(KILLED);
+        yield* Effect.sleep("300 millis");
+        yield* machine.stopInOrder;
+        yield* machine.start;
+        yield* statusIs(thread.id, "cold");
+        yield* Effect.sleep("300 millis");
+        expect(machine.opened).toEqual([thread.id]);
+        expect(yield* store.listQueue(thread.id)).toEqual([]);
+      }).pipe(
+        Effect.ensuring(machine.stop),
+        Effect.scoped,
+        Effect.provide(onMachine(machine, 1_000, () => 10_000)),
+      );
+    },
+    30_000,
+  );
+
+  it.live(
     "fails as a lost machine, saying so, when it isn't back within the move's time",
     () => {
       const machine = fakeMachine();
@@ -800,7 +890,7 @@ describe("a joined machine replaced mid-turn", () => {
         yield* machine.stopInOrder;
         yield* statusIs(thread.id, "error");
         const kept = yield* (yield* ThreadStore).getThread(thread.id);
-        expect(kept.lastError?.text ?? "").toContain(`${NAME} was being replaced`);
+        expect(kept.lastError?.text ?? "").toContain(`${NAME} was stopped or replaced`);
         expect(kept.lastError?.machineLost?.machine).toBe(NAME);
         expect(kept.machineMove).toBeUndefined();
         const fake = yield* FakeAgentControl;
@@ -992,6 +1082,19 @@ describe("what a machine restart leaves a thread to do", () => {
     expect(afterMachineRestart(facts({ turnOpen: false, turnCut: false })).next.kind).toBe("rest");
     expect(afterMachineRestart(facts({ stopAsked: true })).next.kind).toBe("rest");
     expect(afterMachineRestart(facts({ stopAsked: true, queued: true })).next.kind).toBe("rest");
+  });
+
+  it("goes on for background work it stopped, though no turn was open", () => {
+    const idle = { turnOpen: false, turnCut: false, moved: true, backgroundCut: true };
+    expect(afterMachineRestart(facts(idle)).next).toMatchObject({
+      kind: "continue",
+      background: true,
+    });
+    expect(afterMachineRestart(facts({ ...idle, archived: true })).next.kind).toBe("rest");
+    const waits = { ...idle, moved: false, waitingOnUser: true };
+    expect(afterMachineRestart(facts(waits)).next.kind).toBe("rest");
+    const spent = [1, 2, 3].map((minutes) => facts().now - minutes * 60_000);
+    expect(afterMachineRestart(facts({ ...idle, recent: spent })).next.kind).toBe("fail");
   });
 
   it("lets an archived thread rest, whatever was going on and however often it was continued", () => {

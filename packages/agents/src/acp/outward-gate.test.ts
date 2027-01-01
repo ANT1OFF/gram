@@ -35,7 +35,10 @@ const actionCall = (agent: AcpKind, action: (typeof ACTIONS)[number]) =>
         toolCallId: action.id,
         kind: action.kind,
         ...(agent === "antigravity"
-          ? { name: `mcp_example_${action.tool}`, rawInput: {} }
+          ? {
+              name: "call_mcp_tool",
+              rawInput: { ServerName: "example", ToolName: action.tool, Arguments: {} },
+            }
           : { rawInput: { tool_name: `example__${action.tool}`, tool_input: {} } }),
       };
 
@@ -47,6 +50,7 @@ const observe = (agent: AcpKind, outwardGate: OutwardGate, permissionMode: Permi
         const outcomes: Array<unknown> = [];
         const start = ({ handlers }: StartAcpAgent) => ({
           request: async (method: string) => {
+            if (method === "initialize") return { agentInfo: { version: "1.6.0" } };
             if (method === "session/new") return { sessionId: "session" };
             if (method !== "session/prompt") return {};
             for (const action of ACTIONS) {
@@ -122,7 +126,7 @@ describe.each(["antigravity", "grok"] as const)("%s under the outward gate", (ag
         if (denied) return false;
         if (!answersItself) return true;
         if ("command" in action) return gate === "all" || action.irreversible;
-        return agent === "antigravity" && action.kind === "other";
+        return agent === "antigravity";
       }).map(({ id }) => id);
       expect(cards).toEqual(expectedCards);
       expect(outcomes).toEqual(

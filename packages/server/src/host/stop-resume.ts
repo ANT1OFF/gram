@@ -13,15 +13,18 @@ import { HostFailed, hostServes } from "@gram/contracts/host";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as FiberSet from "effect/FiberSet";
-import * as Schedule from "effect/Schedule";
-import type * as Scope from "effect/Scope";
 import type { ThreadStore } from "../persistence/thread-store.ts";
-import type { RemoteHostsShape } from "./remote-hosts.ts";
 import { cloneUrlOf } from "./repos.ts";
 import { HOST_RESTORE_MS, STOP_CANCEL_MS } from "./budgets.ts";
 import type { JobReport } from "./machine-jobs.ts";
-import { cutHostText, FOLDER_THERE, KEPT_WORK_GONE_REASON, keptWorkGone } from "./stop.ts";
+import {
+  cutHostText,
+  FOLDER_THERE,
+  KEPT_WORK_GONE_REASON,
+  keptWorkGone,
+  NOTHING_KEPT,
+} from "./stop.ts";
+import { repoOf } from "./machine-restore.ts";
 import { blockedInLog } from "./resume-log.ts";
 import { sessionOpened } from "./session-opened.ts";
 import {
@@ -190,7 +193,7 @@ const madeFrom = (thread: Thread, id: HostId, cwd: string) => {
     if (hostOf(checkout) !== id || checkout.path !== cwd) continue;
     const url =
       checkout.cloneIdentity === undefined ? undefined : cloneUrlOf(checkout.cloneIdentity);
-    if (url !== undefined) return { url, branch: checkout.branch };
+    if (url !== undefined) return { url, branch: checkout.branch, clone: repoOf(checkout) };
   }
   return undefined;
 };
@@ -255,14 +258,20 @@ export const restoreFromBranch = (
     }
   });
 
-/**
- * How many of a machine's folders a resume puts back at once: one, as the host restores one at a
- * time (`stop.ts`'s lock). Asked more at once, a folder's `RESTORE_WITHIN` would run while it
- * waits its turn there, and a slow folder ahead of it would make it read as not answering while
- * the host went on with it.
- */
-export const RESTORE_CONCURRENCY = 1;
 const LOOK_CONCURRENCY = 4;
+
+type Folder = { readonly thread: Thread; readonly cwd: string };
+
+const awaitedLastElseFirst = (
+  left: ReadonlyArray<ReadonlyArray<Folder>>,
+  awaited: ReadonlySet<ThreadId>,
+): number => {
+  const order = [...awaited];
+  const ranks = left.map((sharing) =>
+    Math.max(...sharing.map(({ thread }) => order.indexOf(thread.id))),
+  );
+  return ranks.indexOf(Math.max(...ranks));
+};
 
 /**
  * Resumes the machine's threads on the host that dialled in as it: checks each thread's folders
@@ -278,6 +287,17 @@ const LOOK_CONCURRENCY = 4;
  * back, is the host's to decide (`host.stop.restore`). A thread whose folder is missing or refused
  * isn't back: its session doesn't open on the machine (`StopMarks.block`), and says why. A folder
  * several threads share comes back with the work of the one active last.
+ *
+ * One folder is put back at a time, as the host restores one at a time (`stop.ts`'s lock). Asked
+ * more at once, a folder's `RESTORE_WITHIN` would run while it waits its turn there, and a slow
+ * folder ahead of it would make it read as not answering while the host went on with it. Which
+ * goes next is chosen as each is done: one whose thread a session waits for, the thread asked for
+ * last first, so a thread somebody opens meanwhile goes next.
+ *
+ * A folder the remote truthfully had nothing of isn't asked for again (`StopMarks.foundNothing`),
+ * and its thread stays held off as before, unless the call says `lookAgain` or names what to take
+ * (`kept`, `fromBranch`). It is where its repository has no clone on the disk yet: the host makes
+ * one as it looks, which a person who has the folder made again needs.
  *
  * A folder made again is held to what the stop said it kept of it: `options.kept` (a stop's
  * answer, given back by whoever asks) before what this Gram remembers of its own stops. With
@@ -296,12 +316,15 @@ export const resumeHost = (
      * the remote (`keptWorkGone`): without that work, rather than not at all.
      */
     readonly fromBranch?: ReadonlyArray<ThreadId> | undefined;
+    /** A person asks: the remote is asked again for folders it had nothing of before. */
+    readonly lookAgain?: boolean | undefined;
   } = {},
 ): Effect.Effect<HostResumed, HostUnavailable> =>
   Effect.suspend(() => {
     const stops = deps.hosts.stops;
     const generation = stops.resumeStarted(id);
     return Effect.gen(function* () {
+      const startedAt = yield* Clock.currentTimeMillis;
       const connection = yield* deps.hosts.connection(id);
       const lost = (): boolean => (connection.gone as (() => boolean) | undefined)?.() === true;
       const placed = placedOn(yield* deps.store.listThreads, id);
@@ -453,6 +476,14 @@ export const resumeHost = (
             before?.commit !== undefined && OID.test(before.commit) ? before.commit : undefined;
           const branch = (commit === undefined ? undefined : before?.branch) ?? made.branch;
           const remote = options.remote ?? (commit === undefined ? undefined : before?.remote);
+          const looked = { url: made.url, branch, remote };
+          const mayHoldNothing = commit === undefined && there === false && !fromBranch;
+          if (
+            mayHoldNothing &&
+            stops.knownNothing(id, thread.id, cwd, looked) &&
+            (yield* presence(made.clone)) === true
+          )
+            return { kind: "missing", note: NOTHING_KEPT };
           const answer = yield* restore({
             threadId: thread.id,
             cwd,
@@ -503,6 +534,8 @@ export const resumeHost = (
                   note: "A resume before set out to put this folder back, and this machine's host can't check it: update it, or remove the folder.",
                 }
               : { kind: "there" };
+          if (mayHoldNothing && said.note === NOTHING_KEPT && !lost())
+            stops.foundNothing(id, thread.id, cwd, looked, generation);
           return {
             kind: "missing",
             ...note,
@@ -540,15 +573,13 @@ export const resumeHost = (
           if (why === undefined) stops.threadBack(id, threadId, generation);
           else stops.block(id, threadId, why, generation);
         });
-      const awaited = stops.awaited(id);
-      const groups = [...Map.groupBy(folders, ({ cwd }) => cwd).values()].toSorted(
-        (a, b) =>
-          Number(b.some(({ thread }) => awaited.has(thread.id))) -
-          Number(a.some(({ thread }) => awaited.has(thread.id))),
-      );
+      let restoredMs = 0;
+      let blockedMs = 0;
       const putBackShared = (sharing: ReadonlyArray<(typeof folders)[number]>) =>
         Effect.gen(function* () {
           const cwd = sharing[0]!.cwd;
+          const from = yield* Clock.currentTimeMillis;
+          if (options.lookAgain === true || seen.get(cwd) !== false) stops.askAgain(id, cwd);
           const again =
             remakeable(sharing) &&
             (owedBefore.has(cwd) || (verifyThere(cwd) && seen.get(cwd) === true));
@@ -598,11 +629,13 @@ export const resumeHost = (
           }
           if (!lost() && back)
             yield* Effect.try(() => stops.folderDone(id, cwd, generation)).pipe(Effect.ignore);
+          const took = (yield* Clock.currentTimeMillis) - from;
+          if (outcomes.some(({ kind }) => kind === "restored")) restoredMs += took;
+          else if (!back && outcomes.some(({ kind }) => kind !== "there")) blockedMs += took;
         });
-      yield* Effect.forEach(groups, putBackShared, {
-        concurrency: RESTORE_CONCURRENCY,
-        discard: true,
-      });
+      const left = [...Map.groupBy(folders, ({ cwd }) => cwd).values()];
+      while (left.length > 0)
+        yield* putBackShared(left.splice(awaitedLastElseFirst(left, stops.awaited(id)), 1)[0]!);
       if (lost() || !stops.isCurrent(id, generation))
         return yield* new HostUnavailable({
           hostId: id,
@@ -612,7 +645,7 @@ export const resumeHost = (
         });
       const live = new Set(placed.filter(({ session }) => session).map(({ thread }) => thread.id));
       const reopened: Array<ThreadId> = [];
-      const left: Array<{ readonly threadId: ThreadId; readonly reason: string }> = [];
+      const unopened: Array<HostResumed["left"][number]> = [];
       const superseded = () =>
         lost() || !stops.isCurrent(id, generation)
           ? new HostUnavailable({
@@ -625,7 +658,7 @@ export const resumeHost = (
       for (const threadId of stops.restedOf(id)) {
         const why = notBack.get(threadId);
         if (why !== undefined) {
-          left.push({ threadId, reason: why });
+          unopened.push({ threadId, reason: why });
           continue;
         }
         if (!live.has(threadId)) {
@@ -641,7 +674,7 @@ export const resumeHost = (
         const stop = superseded();
         if (stop !== undefined) return yield* stop;
         if (started === undefined) opening.push(threadId);
-        else left.push({ threadId, reason: started });
+        else unopened.push({ threadId, reason: started });
       }
       const opened = yield* Effect.forEach(
         opening,
@@ -653,7 +686,7 @@ export const resumeHost = (
       if (stop !== undefined) return yield* stop;
       for (const [threadId, ok] of opened) {
         if (!ok) {
-          left.push({ threadId, reason: "Its session didn't open." });
+          unopened.push({ threadId, reason: "Its session didn't open." });
           continue;
         }
         reopened.push(threadId);
@@ -685,6 +718,9 @@ export const resumeHost = (
           refused: refused.length,
           restored: restored.length,
           blocked: notBack.size,
+          tookMs: (yield* Clock.currentTimeMillis) - startedAt,
+          restoredMs,
+          blockedMs,
           ...(missing.length === 0 ? {} : { missingWhy: counted(missing) }),
           ...(refused.length === 0 ? {} : { refusedWhy: counted(refused) }),
           ...blockedInLog(id, stops, placed, notBack),
@@ -692,7 +728,7 @@ export const resumeHost = (
       );
       return {
         reopened,
-        left,
+        left: unopened,
         missing,
         refused,
         restored,
@@ -702,98 +738,3 @@ export const resumeHost = (
   });
 
 export { type StopState, stopStatus, savedDiffOf } from "./stop-status.ts";
-
-const OWED_SWEEP = "1 minute";
-/**
- * How often a machine that owes nothing but has threads whose folders couldn't be put back is
- * resumed again: one put back by hand, or a fetch that failed for a while, is found then.
- */
-export const BLOCKED_RETRY_MS = 10 * 60_000;
-/** The first wait before threads at rest whose sessions didn't open are tried again, doubled up to the most. */
-export const RESTED_RETRY_FIRST_MS = 60_000;
-export const RESTED_RETRY_MOST_MS = 30 * 60_000;
-
-/**
- * With the hosted features off, nothing outside this Gram starts or resumes its machines, so one
- * that dials in owing a resume (back on another disk, `StopMarks.owes`) is resumed here as soon as
- * it is online, one resume at a time: its sessions wait for that rather than open over folders
- * that aren't there. A resume that doesn't complete leaves it owed, and it is tried again at the
- * next change or sweep. An embedding provider that connects its own machines asks
- * (`POST /machines/stop/resume`). For a relayed worker, this Gram owns the threads and resumes them.
- */
-export const resumeOwedMachines = (
-  deps: StopResumeDeps & {
-    readonly hosts: Pick<RemoteHostsShape, "watch">;
-    readonly settings: Pick<ThreadStore["Service"], "getSettings">;
-  },
-): Effect.Effect<void, never, Scope.Scope> =>
-  Effect.gen(function* () {
-    const run = yield* FiberSet.makeRuntime<never>();
-    const going = new Set<HostId>();
-    const triedBlocked = new Map<HostId, number>();
-    const restedBackoff = new Map<HostId, { wait: number; next: number }>();
-    const sweep = Effect.gen(function* () {
-      const hosted = embeddingOn(yield* deps.settings.getSettings);
-      for (const machine of deps.hosts.machines.list()) {
-        const id = machine.id;
-        if (machine.confirmedAt === undefined || going.has(id)) continue;
-        const { stops } = deps.hosts;
-        if (stops.resumeRunning(id)) continue;
-        const at = yield* Clock.currentTimeMillis;
-        const resting =
-          stops.restedOf(id).length > 0 && !stops.owes(id) && stops.stoppedAt(id) === undefined;
-        const providerResumes = hosted && machine.via === undefined;
-        let onlyDelivery = false;
-        if (providerResumes || !stops.owes(id)) {
-          const backoff = restedBackoff.get(id);
-          const restedDue = resting && (backoff === undefined || at >= backoff.next);
-          const blockedDue =
-            !providerResumes &&
-            stops.anyBlocked(id) &&
-            at - (triedBlocked.get(id) ?? 0) >= BLOCKED_RETRY_MS;
-          onlyDelivery = !restedDue && !blockedDue;
-          if (onlyDelivery && (!deps.carryOn || !stops.continuing(id).length)) continue;
-          if (blockedDue) triedBlocked.set(id, at);
-          if (restedDue) {
-            const wait = Math.min(
-              (backoff?.wait ?? RESTED_RETRY_FIRST_MS / 2) * 2,
-              RESTED_RETRY_MOST_MS,
-            );
-            restedBackoff.set(id, { wait, next: at + wait });
-          }
-        }
-        if (!resting) restedBackoff.delete(id);
-        const online = yield* deps.hosts.connection(id).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        if (!online) continue;
-        if (onlyDelivery && deps.carryOn) {
-          yield* deps.carryOn(stops.continuing(id), {
-            stops,
-            hostId: id,
-            generation: stops.generation(id),
-          });
-          continue;
-        }
-        going.add(id);
-        run(
-          Effect.logInfo("a machine's threads are resumed by this Gram").pipe(
-            Effect.annotateLogs({ hostId: id }),
-            Effect.andThen(resumeHost(deps, id)),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("a machine's resume didn't complete; it is tried again").pipe(
-                Effect.annotateLogs({ hostId: id, reason: Cause.pretty(cause).slice(0, 300) }),
-              ),
-            ),
-            Effect.ensuring(Effect.sync(() => going.delete(id))),
-          ),
-        );
-      }
-    }).pipe(Effect.catchCause(() => Effect.void));
-    yield* Effect.acquireRelease(
-      Effect.sync(() => deps.hosts.watch(() => void run(sweep))),
-      (unwatch) => Effect.sync(unwatch),
-    );
-    yield* sweep.pipe(Effect.repeat(Schedule.spaced(OWED_SWEEP)), Effect.forkScoped);
-  });

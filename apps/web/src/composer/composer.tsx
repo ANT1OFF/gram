@@ -931,7 +931,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
             >
               <DeliveryGlyph action={delivery} />
               {DELIVERY_WORDS[delivery]}
-              <kbd className="ml-auto pl-3 font-mono text-caption text-muted-foreground">
+              <kbd className="ml-auto pl-3 font-mono text-caption text-muted-foreground phone:hidden">
                 {deliveryKeys[delivery]}
               </kbd>
             </ContextMenuItem>
@@ -940,7 +940,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
           <ContextMenuItem disabled={!canSend} onClick={() => void send()}>
             <ArrowUp aria-hidden />
             Send
-            <kbd className="ml-auto pl-3 font-mono text-caption text-muted-foreground">
+            <kbd className="ml-auto pl-3 font-mono text-caption text-muted-foreground phone:hidden">
               {sendKeyHint}
             </kbd>
           </ContextMenuItem>
@@ -948,7 +948,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
         <ContextMenuItem disabled={!canSend} onClick={() => void send(true)}>
           <SquarePen aria-hidden />
           Send and start a new draft
-          <kbd className="ml-auto pl-3 font-mono text-caption text-muted-foreground">
+          <kbd className="ml-auto pl-3 font-mono text-caption text-muted-foreground phone:hidden">
             {newDraftHint}
           </kbd>
         </ContextMenuItem>
@@ -1502,7 +1502,7 @@ function GhostHint({
       aria-hidden
       data-testid={hidden ? undefined : "suggestion-hint"}
       className={cn(
-        "text-caption text-muted-foreground *:ms-2 *:inline-block *:whitespace-nowrap",
+        "text-caption text-muted-foreground *:ms-2 *:inline-block *:whitespace-nowrap phone:hidden",
         hidden && "invisible",
       )}
     >

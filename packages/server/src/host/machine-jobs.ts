@@ -74,6 +74,11 @@ export interface JobSpec<A> {
   readonly machine: HostId;
   readonly key?: string | undefined;
   readonly budgetMs: number;
+  /**
+   * A person asks it to look again: it joins only a job that does too, and otherwise waits for the
+   * one under way and then runs, as that one may be past what it is asked to look at.
+   */
+  readonly lookAgain?: boolean | undefined;
   readonly run: (report: JobReport) => Effect.Effect<A, HostFailed | HostUnavailable>;
 }
 
@@ -103,6 +108,7 @@ const active = (job: MachineJob) => job.state === "queued" || job.state === "run
 
 interface Entry {
   job: MachineJob;
+  readonly looksAgain: boolean;
   changed: Deferred.Deferred<void>;
   fiber?: Fiber.Fiber<void>;
   ended: Deferred.Deferred<void>;
@@ -197,7 +203,10 @@ export const makeMachineJobs = (): Effect.Effect<MachineJobs, never, Scope.Scope
         const at = yield* Clock.currentTimeMillis;
         prune(at);
         const same = [...entries.values()].filter(
-          ({ job }) => job.kind === spec.kind && job.machine === spec.machine,
+          ({ job, looksAgain }) =>
+            job.kind === spec.kind &&
+            job.machine === spec.machine &&
+            (spec.lookAgain !== true || looksAgain),
         );
         const joined =
           (spec.key === undefined ? undefined : same.find(({ job }) => job.key === spec.key)) ??
@@ -218,6 +227,7 @@ export const makeMachineJobs = (): Effect.Effect<MachineJobs, never, Scope.Scope
             budgetMs: spec.budgetMs,
             progress: { done: 0, total: 0 },
           },
+          looksAgain: spec.lookAgain === true,
           changed: Deferred.makeUnsafe<void>(),
           ended: Deferred.makeUnsafe<void>(),
         };

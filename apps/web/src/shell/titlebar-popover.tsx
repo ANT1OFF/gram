@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useTellOpened } from "@/lib/overlay-opened";
 import { cn } from "@/lib/utils";
 import { Expand } from "@/motion/expand";
 import { useMotionLevel } from "@/motion/level";
@@ -56,6 +57,7 @@ export function TitlebarPopover({
     setOpenState(next);
     onOpenChange?.(next);
   };
+  useTellOpened(open, () => setOpen(false));
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       {hint === undefined ? (

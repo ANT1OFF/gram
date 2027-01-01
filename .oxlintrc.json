@@ -103,23 +103,15 @@
   },
   "overrides": [
     {
-      "files": [
-        "packages/agents/src/**",
-        "packages/contracts/src/**",
-        "packages/git/src/**",
-        "packages/server/src/**",
-        "packages/shell/src/**",
-        "packages/themes/src/**",
-        "apps/desktop/src/**",
-        "apps/web/src/**"
-      ],
+      "files": ["packages/contracts/src/**"],
       "rules": {
-        "typescript/no-unsafe-type-assertion": "error"
+        "gram/no-contract-double-cast": "error"
       }
     },
     {
       "files": ["packages/*/src/**", "apps/*/src/**"],
       "rules": {
+        "typescript/no-unsafe-type-assertion": "error",
         "gram/no-raw-git": "error",
         "gram/no-comment": "error",
         // A default sort compares as text, so [9, 10] sorts as [10, 9]: give the comparison.
@@ -448,6 +440,7 @@
       "rules": {
         // Fixture loaders, fakes and the web app's mock backend build or read recordings as the
         // types they stand for.
+        "gram/no-contract-double-cast": "off",
         "typescript/no-unsafe-type-assertion": "off"
       }
     },
@@ -461,6 +454,7 @@
         "typescript/no-unsafe-call": "off",
         "typescript/no-unsafe-member-access": "off",
         "typescript/no-unsafe-return": "off",
+        "gram/no-contract-double-cast": "off",
         "typescript/no-unsafe-type-assertion": "off",
         // A test's expectations name tags as plain objects (`toMatchObject({ _tag: "Done" })`).
         "anti-slop/no-manual-tagged-construction": "off",

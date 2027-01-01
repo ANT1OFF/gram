@@ -4,6 +4,7 @@ import {
   gateAsks,
   gateLevel,
   isOutwardCommand,
+  mayGrantOutward,
   outwardActions,
   outwardKind,
   type OutwardKind,
@@ -311,4 +312,34 @@ describe("outwardActions", () => {
       expect(outwardActions(line)!.length > 0).toBe(outwardKind(line) !== undefined);
     }
   });
+});
+
+describe("mayGrantOutward", () => {
+  it.each([
+    "*",
+    "g*",
+    "git *",
+    "git push *",
+    "git -C *",
+    "git pu*",
+    "/usr/bin/git push",
+    "gh *",
+    "gh pr *",
+    "gh pr merge *",
+    "gh api *",
+    "bash *",
+    "env *",
+    "timeout *",
+    "FOO=1 *",
+    "eval *",
+  ])("holds %s to be able to", (pattern) => {
+    expect(mayGrantOutward(pattern)).toBe(true);
+  });
+
+  it.each(["npm test *", "ls", "git status *", "git commit *", "gh pr view *", "cat *"])(
+    "lets %s stand",
+    (pattern) => {
+      expect(mayGrantOutward(pattern)).toBe(false);
+    },
+  );
 });

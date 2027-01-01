@@ -24,6 +24,7 @@ import type { AcpConnection } from "../acp/connection.ts";
 import { makeAcpHost, withAcpAgent } from "../acp/host.ts";
 import { type Json, record, text } from "../acp/json.ts";
 import { makeAcpMapper } from "../acp/mapper.ts";
+import type { Tampering } from "../acp/watch.ts";
 import {
   antigravityCurrentModel,
   antigravityMode,
@@ -38,17 +39,19 @@ import {
 import {
   antigravityUsageEnv,
   isAntigravitySignedOut,
+  asksBeforeEveryCall,
   isAntigravityUsageUnsupported,
   parseAntigravityUsageOutput,
   parseAntigravityVersion,
   supportsAntigravitySteering,
   supportsAntigravityUsage,
 } from "./limits.ts";
+import { changedConfig } from "./own-config.ts";
 import { withPlanStart } from "./plan-start.ts";
 import { refuseCustomizations } from "./workspace.ts";
 
 export const ANTIGRAVITY_CAPABILITIES: AgentCapabilities = {
-  fork: false,
+  fork: true,
   rewind: "none",
   steer: true,
   steerInterrupt: true,
@@ -138,6 +141,7 @@ const SIGNED_OUT = new RegExp(`${SIGN_IN_PATTERN.source}|logged in`, "i");
 
 const SIGNED_METHODS: ReadonlySet<string> = new Set([
   "session/new",
+  "session/fork",
   "session/load",
   "session/resume",
   "session/list",
@@ -197,6 +201,19 @@ export const antigravitySteerSupported = (initialized: Json): boolean => {
   return version !== undefined && supportsAntigravitySteering(version);
 };
 
+const GATE_VERSION_MESSAGE =
+  "Update Antigravity to 1.6.0 or newer: an older one can act through a connector without asking, and this thread asks before actions leave the machine.";
+
+const holdsOutwardGate = (initialized: Json): boolean => {
+  const version = text(record(initialized["agentInfo"])["version"]);
+  return version !== undefined && asksBeforeEveryCall(version);
+};
+
+const planted = (roots: ReadonlyArray<string>): Tampering | undefined => {
+  const problem = refuseCustomizations(roots);
+  return problem === undefined ? undefined : { problem, mayPass: false };
+};
+
 const ANTIGRAVITY: AcpAgentSpec = {
   kind: "antigravity",
   name: "Antigravity",
@@ -206,6 +223,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
   signInPattern: SIGNED_OUT,
   signIn: withHeadlessSignIn,
   refuses: refuseCustomizations,
+  tampered: planted,
   updateMethods: ["session/update"],
   commandsOf,
   appToolsServer: () => `gram${randomBytes(4).toString("hex")}`,
@@ -237,6 +255,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
       toolOf: (update) => toolFor(antigravityToolName(update), record(update["rawInput"]), server),
       outputOf: outputText,
       refusal: "Antigravity declined to continue.",
+      namesReplies: true,
       extension: (update, turn) => {
         if (update["sessionUpdate"] !== "usage_update") return false;
         const used = update["used"];
@@ -257,14 +276,17 @@ const ANTIGRAVITY: AcpAgentSpec = {
   instructionsMeta: (instructions) => ({
     _meta: { antigravity: { systemPrompt: { append: instructions } } },
   }),
-  transcriptToolName: (update) => toolFor(antigravityToolName(update), {}, "").name,
+  transcriptToolName: (update) =>
+    toolFor(antigravityToolName(update), record(update["rawInput"]), "").name,
   loadAnswersAnyId: true,
   setUp: ({ connection, sessionId: id, initialized, opened, options, mode, gate, mapper, call }) =>
     Effect.gen(function* () {
+      if (gate !== undefined && !holdsOutwardGate(initialized))
+        return yield* new AgentUnavailable({ agent: "antigravity", message: GATE_VERSION_MESSAGE });
       const models = antigravityModels(opened);
       yield* call("Antigravity didn't take Gram's mode", "session/set_mode", {
         sessionId: id,
-        modeId: antigravityMode(mode, gate),
+        modeId: antigravityMode(mode, gate, opened),
       });
 
       let model = antigravityCurrentModel(opened, models);
@@ -297,7 +319,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
         setMode: async (next) => {
           await connection.request("session/set_mode", {
             sessionId: id,
-            modeId: antigravityMode(next, gate),
+            modeId: antigravityMode(next, gate, opened),
           });
         },
         setModel: applyModel,
@@ -326,7 +348,8 @@ export const makeAntigravityHost = (
     /**
      * Antigravity's config folder of Gram's own, which every agent process starts on
      * (`--gemini-dir`, in place of `args`). A change in the folder Gram keeps it in shows its
-     * card outside Bypass.
+     * card outside Bypass, and one that could change what Antigravity asks about stops the session
+     * (`changedConfig`).
      */
     readonly geminiDir?: string;
     /** The file the machine says in how the person's Google plan stands (`withPlanStart`). */
@@ -362,6 +385,8 @@ export const makeAntigravityHost = (
       withPlanStart(withHeadlessSignIn(connection, env, notice), startingFile, waiting),
     autoAnswer: (mode, gate, call, roots, server) =>
       autoAnswer(mode, gate, call, roots, server, guarded),
+    tampered: (roots) =>
+      planted(roots) ?? (geminiDir === undefined ? undefined : changedConfig(geminiDir)),
   };
   let signedOut = false;
   let usageCapableKey: string | undefined;

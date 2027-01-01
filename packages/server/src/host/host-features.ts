@@ -18,6 +18,8 @@ export const HOST_FEATURES: ReadonlyArray<HostFeature> = [
   "agent-opencode",
   "agent-codex",
   "agent-opencode-sessions",
+  "agent-opencode-gate",
+  "agent-antigravity-gate",
   "agent-grok",
   "agent-antigravity",
   "shared-folders",

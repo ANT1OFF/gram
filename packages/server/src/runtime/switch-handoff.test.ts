@@ -465,7 +465,11 @@ const stored = (
   id: string,
   role: "user" | "assistant",
   text: string,
-  meta: { readonly turnId?: string; readonly author?: "user" | "server" } = {},
+  meta: {
+    readonly turnId?: string;
+    readonly author?: "user" | "server";
+    readonly initiator?: "agent";
+  } = {},
   extra: ReadonlyArray<object> = [],
 ): GramUIMessage =>
   ({
@@ -542,6 +546,22 @@ describe("the orchestrator's exchanges with the user", () => {
       divider("div", 9),
     ];
     expect(userExchanges(messages, 9, 4).messages.map((message) => message.id)).toEqual(["u", "a"]);
+  });
+
+  it("keeps the replies, which are stored without their turn", () => {
+    const messages = [
+      stored("d", "user", "a worker finished", { turnId: "td", author: "server" }),
+      stored("da", "assistant", "noted", {}),
+      stored("u", "user", "what next?", { turnId: "tu", author: "user" }),
+      stored("a1", "assistant", "looking", {}),
+      stored("a2", "assistant", "the review", {}),
+      stored("w", "assistant", "a subagent reported", { initiator: "agent" }),
+      stored("w2", "assistant", "read its report", {}),
+      divider("div", 9),
+    ];
+    const kept = userExchanges(messages, 9, 4).messages;
+    expect(kept.map((message) => message.id)).toEqual(["u", "a1", "a2"]);
+    expect(exchangesText(messages.slice(2, 5))).toContain("the review");
   });
 
   it("starts after an earlier divider, and carries that switch's note", () => {

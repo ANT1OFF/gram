@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Select as SelectPrimitive } from "@base-ui/react/select";
+import { PopupTold } from "@/components/ui/popup-told";
 import { cn } from "@/lib/utils";
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react";
 
@@ -78,6 +79,7 @@ function SelectContent({
           )}
           {...props}
         >
+          <PopupTold />
           <SelectScrollUpButton />
           <SelectPrimitive.List className="p-1">{children}</SelectPrimitive.List>
           <SelectScrollDownButton />

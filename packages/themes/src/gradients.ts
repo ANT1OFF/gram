@@ -24,6 +24,15 @@ export interface Gradient {
   /** The mode it was drawn for: at full depth in that mode it is drawn exactly as made. */
   readonly mode: Mode;
   readonly layers: readonly GradientLayer[];
+  /** What it is drawn with in the other mode, for one whose colours change there and not only their lightness. */
+  readonly twin?: readonly GradientLayer[];
+  /** The colour the accent takes its hue from, when that is not the layers' most colourful stop. */
+  readonly accent?: string;
+  /**
+   * An arc drawn over the layers (`arcSvg`). The layers alone are the ground page text sits on, so
+   * the arc is faint there ({@link quietArc}) and at full strength only behind cards.
+   */
+  readonly arc?: boolean;
 }
 
 const linear = (angle: number, ...colors: string[]): GradientLayer => ({
@@ -285,6 +294,15 @@ export const GRADIENTS = [
       ),
     ],
   },
+  {
+    id: "ember-arc",
+    name: "Ember arc",
+    mode: "light",
+    accent: "#283f5c",
+    arc: true,
+    layers: [linear(180, "#e3d7c5", "#e0d3c0", "#ddcfbb")],
+    twin: [linear(180, "#0f151e", "#10161f", "#121a26")],
+  },
 ] as const satisfies readonly (Gradient & { readonly id: GradientId })[];
 
 /** A person's gradient as layers; its mode is the one its colours are nearest to. */
@@ -368,6 +386,8 @@ export function gradientAt(gradient: Gradient, mode: Mode, depth: number): Gradi
   const d = Math.min(1, Math.max(0, depth));
   const own = gradient.mode === mode;
   if (own && d >= 1) return gradient;
+  if (!own && gradient.twin)
+    return gradientAt({ ...gradient, mode, layers: gradient.twin, twin: gradient.layers }, mode, d);
   const ls = gradient.layers
     .flatMap((layer) => layer.stops)
     .filter(([, , alpha]) => alpha > 0.2)
@@ -541,10 +561,11 @@ export function withGradient(palette: Palette, shown: Gradient): Palette {
   const top = hexToOklch(shown.layers.at(-1)!.stops[0]![1]);
   const { c, h } = hexToOklch(vivid);
   const dark = palette.mode === "dark";
+  const lead = shown.accent === undefined ? { c, h } : hexToOklch(shown.accent);
   const accent = oklchToHex({
     l: dark ? 0.78 : 0.48,
-    c: Math.min(0.13, Math.max(0.06, c * 1.3)),
-    h,
+    c: Math.min(0.13, Math.max(0.06, lead.c * 1.3)),
+    h: lead.h,
   });
   const bg = mix(palette.seeds.bg, moreColourful(average), 0.45);
   const hued = (hex: string, chroma: number) => oklchToHex({ l: hexToOklch(hex).l, c: chroma, h });

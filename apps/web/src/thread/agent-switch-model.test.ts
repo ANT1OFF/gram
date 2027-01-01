@@ -141,14 +141,13 @@ describe("the chip's other-agent rows", () => {
 });
 
 describe("switchOffer", () => {
-  it("offers a fresh Antigravity orchestrator only at Full with a signed-in model listing", () => {
+  it("offers a fresh Antigravity orchestrator at every autonomy, with a signed-in model listing", () => {
     const s = orchestrator();
     for (const autonomy of ["publish", "supervised", undefined] as const)
-      expect(switchTargets(s.thread, [...ADMITTED, "antigravity"], autonomy)).not.toContain(
-        "antigravity",
-      );
+      expect(switchTargets(s.thread, orchestratorsAt(autonomy), autonomy)).toContain("antigravity");
     expect(switchTargets(s.thread, orchestratorsAt("full"), "full")).toEqual([
       "codex",
+      "opencode",
       "grok",
       "antigravity",
     ]);
@@ -446,14 +445,14 @@ describe("moving a started thread to an agent the launch checks don't look for",
     });
   });
 
-  it("never offers an orchestrator an agent its role doesn't admit, Antigravity included", () => {
+  it("never offers an orchestrator an agent its role doesn't admit, Grok Build included", () => {
     expect(switchTargets(orchestrator().thread, ADMITTED)).toEqual(["codex"]);
     expect(
       switchTargets(orchestrator({}, { model: { agent: "codex", model: "m" } }).thread, ADMITTED),
     ).toEqual(["claude"]);
-    const enabled = [...ADMITTED, "antigravity"] as const;
+    const enabled = [...ADMITTED, "grok"] as const;
     expect(switchTargets(orchestrator().thread, enabled)).toEqual(["codex"]);
-    expect(switchTargets(orchestrator().thread, enabled, "full")).toEqual(["codex", "antigravity"]);
+    expect(switchTargets(orchestrator().thread, enabled, "full")).toEqual(["codex", "grok"]);
   });
 
   it("names the agent a fresh session opened on in the divider", () => {

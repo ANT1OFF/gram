@@ -30,12 +30,14 @@ import {
 import { bringAttachments, type ObjectStoreShape } from "../embedding/object-store.ts";
 import type { ServerConfigShape } from "../config.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
+import type { AgentHosts } from "./agent-hosts.ts";
 import type { FeedWriter } from "./feed-writer.ts";
 
 export interface ResumeOptions {
   readonly resumeId?: string;
   readonly fork?: boolean;
   readonly resumeAt?: string;
+  readonly forkAtEnd?: boolean;
   readonly lastHeard?: ReadonlyArray<string>;
   readonly sessionId?: string;
   readonly codexHome?: NonNullable<Thread["codexHome"]>;
@@ -69,6 +71,8 @@ export const beforeHandoff = (
 
 export const BEFORE_HANDOFF =
   "that message is from before a session handoff or a new session, and the agent's current session doesn't hold it";
+
+const REWIND_UNSUPPORTED = "this thread's agent can't take its conversation back to a message";
 
 export const RESERVED_REWIND =
   "the thread is closing or its worktree is being cleaned up; rewind it after";
@@ -135,6 +139,11 @@ export const makeResumePlans = ({ store }: ResumePlansDeps) => {
           thread.id,
           (m) => !unsent.has(m.id) && !neverHeard(m),
         ))?.metadata?.agentMessageIds?.at(-1);
+      const sourceEnd =
+        anchor === undefined || source.threadId === undefined
+          ? undefined
+          : (yield* lastMessageWhere(store, source.threadId, (m) => !neverHeard(m)))?.metadata
+              ?.agentMessageIds;
       const options: ResumeOptions =
         anchor === undefined
           ? sameId
@@ -142,6 +151,7 @@ export const makeResumePlans = ({ store }: ResumePlansDeps) => {
               resumeId: source.agentSessionId,
               fork: true,
               resumeAt: anchor,
+              ...(sourceEnd?.at(-1) === anchor ? { forkAtEnd: true } : {}),
               ...(thread.agentSessionId === undefined ? {} : { sessionId: thread.agentSessionId }),
               ...(source.codexHome === undefined ? {} : { codexHome: source.codexHome }),
             };
@@ -192,6 +202,7 @@ export interface HistoryMethodsDeps {
   readonly store: ThreadStoreShape;
   readonly hub: EventHubShape;
   readonly runtimes: ReadonlyMap<ThreadId, Runtime>;
+  readonly hosts: AgentHosts["Service"];
   readonly config: ServerConfigShape;
   readonly getRuntime: GetRuntime;
   readonly stopSession: TurnLifecycle["stopSession"];
@@ -212,6 +223,7 @@ export const makeHistoryMethods = ({
   store,
   hub,
   runtimes,
+  hosts,
   config,
   getRuntime,
   stopSession,
@@ -252,6 +264,11 @@ export const makeHistoryMethods = ({
       if (anchor !== undefined && resumeAt === undefined) {
         return yield* invalid("the agent can't resume at that message");
       }
+      const rewinds = yield* hosts.get(thread.model.agent).pipe(
+        Effect.map(({ capabilities }) => capabilities.rewind !== "none"),
+        Effect.orElseSucceed(() => true),
+      );
+      if (resumeAt !== undefined && !rewinds) return yield* invalid(REWIND_UNSUPPORTED);
       if (resumeAt !== undefined && thread.agentSessionId === undefined) {
         return yield* invalid("the thread has no agent session to rewind");
       }

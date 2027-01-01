@@ -4,7 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import { makeMovedContinuation } from "../thread-profiles/continue-moved.ts";
 import { makeStopMarks, type MachineMarksByHost } from "./stop-marks.ts";
-import { resumeHost, resumeOwedMachines } from "./stop-resume.ts";
+import { resumeOwedMachines } from "./resume-owed.ts";
+import { resumeHost } from "./stop-resume.ts";
 import { MACHINE, THREADS, machine } from "./stop-resume-test-fixtures.ts";
 
 it("retains the cut across a restart during the acknowledgement of a closed lost turn", async () => {

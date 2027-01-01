@@ -1,6 +1,8 @@
 import {
   ACCENT_SEPARATOR,
+  arcPixels,
   composite,
+  contrastRatio,
   DEFAULT_GRADIENT_TEXTURE,
   derivePalette,
   ensureContrast,
@@ -155,13 +157,54 @@ export function effectiveSurfaces(
 ): SurfaceStyles {
   const own = parseSurfaceStyles(stored);
   const look = lookById(surfaceLook(stored));
-  if (!look || !palette) return barsAlike(own);
+  if (!look || !palette)
+    return shown?.arc && palette
+      ? solidEnoughOverTheArc(barsAlike(own), palette, shown, shown.arc.open)
+      : barsAlike(own);
   const made = look.make(lookGround(palette, shown));
   const floor = shown?.cardsFloor ?? 0;
   made.card = { ...made.card, opacity: Math.max(floor, made.card.opacity ?? 100) };
-  return barsAlike(
+  if (shown?.arc) {
+    made.sidebar = inThePalettesBarColourWhenTooSeeThrough(made.sidebar, floor);
+    made.topbar = inThePalettesBarColourWhenTooSeeThrough(made.topbar, floor);
+  }
+  const worn = barsAlike(
     Object.fromEntries(SURFACE_PARTS.map((part) => [part, { ...made[part], ...own[part] }])),
   );
+  return shown?.arc ? solidEnoughOverTheArc(worn, palette, shown, shown.arc.open) : worn;
+}
+
+function solidEnoughOverTheArc(
+  styles: SurfaceStyles,
+  palette: Palette,
+  shown: ShownGradient,
+  strength: number,
+): SurfaceStyles {
+  const ground = lookGround(palette, shown);
+  const pixels = arcPixels(shown.gradient, strength);
+  const leastFor = (part: SurfacePart, { color, opacity = 100 }: SurfaceStyle) => {
+    if (color === undefined) return Math.max(opacity, shown.cardsFloor);
+    for (let percent = opacity; percent < 100; percent += 1) {
+      const text = textOn(composite(color, percent / 100, ground[BEHIND[part]]), shown.palette);
+      const reads = (pixel: string) =>
+        contrastRatio(text.muted, composite(color, percent / 100, pixel)) >= 4.5;
+      if (pixels.every(reads)) return percent;
+    }
+    return 100;
+  };
+  return Object.fromEntries(
+    SURFACE_PARTS.flatMap((part) => {
+      const style = styles[part];
+      if (!style) return [];
+      const seeThrough = style.opacity !== undefined;
+      return [[part, seeThrough ? { ...style, opacity: leastFor(part, style) } : style]];
+    }),
+  );
+}
+
+function inThePalettesBarColourWhenTooSeeThrough(bar: SurfaceStyle, floor: number): SurfaceStyle {
+  if ((bar.opacity ?? 100) >= floor) return bar;
+  return bar.blur === undefined ? { opacity: floor } : { opacity: floor, blur: bar.blur };
 }
 
 const barsAlike = (styles: SurfaceStyles): SurfaceStyles =>

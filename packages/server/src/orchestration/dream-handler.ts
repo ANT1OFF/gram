@@ -28,6 +28,8 @@ import { EventHub, type EventHubShape } from "../events/event-hub.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { logDefects, type Handlers } from "../rpc/handlers/common.ts";
+import { personsRuntimes } from "../host/person-wants.ts";
+import { RemoteHosts } from "../host/remote-hosts.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { steerOrSend } from "../runtime/steer-or-send.ts";
 import { Dreams } from "./dreams.ts";
@@ -271,7 +273,10 @@ export const dreamHandlers = Effect.gen(function* () {
   const memory = yield* OrchestrationMemory;
   const store = yield* ThreadStore;
   const hub = yield* EventHub;
-  const runtimes = yield* ThreadRuntimes;
+  const runtimes = personsRuntimes(
+    yield* ThreadRuntimes,
+    Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts))?.stops,
+  );
   const { memoryQuestions } = yield* Orchestration;
   const deviceTurns = Option.getOrUndefined(yield* Effect.serviceOption(LentDeviceTurns));
   const answerQuestionAsUser = questionAnswerer({

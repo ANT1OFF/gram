@@ -40,7 +40,6 @@ import {
   gateNeeds,
   gateOfAutonomy,
   kindName,
-  narrowsConnectors,
   type RosterCatalogue,
   type RosterUnavailable,
   startModeFor,
@@ -52,9 +51,11 @@ const CATALOGUE_WAIT = "3 seconds";
 export const placedModelsOf = (machine: ListedMachine | undefined, agent: AgentKind) =>
   agent === "claude" ? machine?.models : agent === "copilot" ? undefined : machine?.[agent]?.models;
 
-/** The adapter's word on whether `kind`'s outward gate holds in `mode`; Claude's hook asks in every mode. */
+/** The adapter's word on whether `kind`'s outward gate holds in `mode`; Claude's hook, OpenCode's rules and Antigravity's own requests ask in every mode. */
 export const gateHoldsIn = (kind: AgentKind, mode: PermissionMode): boolean =>
-  kind === "codex" ? codexGateHoldsInMode(mode) : kind === "claude";
+  kind === "codex"
+    ? codexGateHoldsInMode(mode)
+    : kind === "claude" || kind === "opencode" || kind === "antigravity";
 
 /**
  * A model off the roster `named` resolves to (`otherWorkerModels`): the model to run, at Standard
@@ -148,7 +149,6 @@ export const makeRoster = Effect.fnUntraced(function* (deps: RosterDeps) {
             customModels: customModelsOf(settings, model.agent).map((each) => each.id),
             gated: gateOfAutonomy(autonomyOf(charter)) !== undefined,
             gateReady: yield* nativeGateReady(model.agent),
-            connectorsNarrowed: narrowsConnectors(charter),
           };
           const mode = startModeFor(
             model.agent,

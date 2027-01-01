@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
 import { ThreadStore } from "../persistence/thread-store.ts";
-import { PERSON_ONLY_REFUSAL } from "../runtime/server-approvals.ts";
+import { PERSON_ONLY_REFUSAL } from "../runtime/persons-answer.ts";
 import {
   makeWorld,
   openOrchestrator,

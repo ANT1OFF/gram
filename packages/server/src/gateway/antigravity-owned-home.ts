@@ -1,4 +1,10 @@
 import { join, resolve } from "node:path";
+import {
+  OWNED_HOOKS_FILE,
+  OWNED_SERVERS_FILE,
+  ownedHooksText,
+  ownedServersText,
+} from "@gram/agents/antigravity";
 import { AgentUnavailable } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { ResetFailure } from "./owned-walk.ts";
@@ -91,8 +97,12 @@ export const prepareOwnedAntigravityHome = (
               content: `${JSON.stringify(ownedAntigravitySettings(), null, 2)}\n`,
             },
             {
-              rel: "config/mcp_config.json",
-              content: `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`,
+              rel: OWNED_HOOKS_FILE,
+              content: ownedHooksText(),
+            },
+            {
+              rel: OWNED_SERVERS_FILE,
+              content: ownedServersText(),
             },
           ],
         },

@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { createContext, useContext, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useTellOpened } from "@/lib/overlay-opened";
 import { returnFocusTo, useOpener } from "@/lib/use-return-focus";
 import { cn } from "@/lib/utils";
 
@@ -162,8 +163,10 @@ export function Sheet({
   wide = false,
   bottom = false,
   short = false,
+  kept = false,
   testId,
   closeLabel = "Close",
+  initialFocus,
   returnFocus,
   className,
   children,
@@ -183,14 +186,18 @@ export function Sheet({
   bottom?: boolean;
   /** Only as tall as its content on a computer too, for a decision and no more. */
   short?: boolean;
+  /** Its body stays mounted while closed, so what was typed in it is there when it opens again. */
+  kept?: boolean;
   testId?: string;
   closeLabel?: string;
+  initialFocus?: Dialog.Popup.Props["initialFocus"];
   returnFocus?: () => HTMLElement | null | undefined;
   /** Extra classes on the body. */
   className?: string;
   children: ReactNode;
 }) {
   const opener = useOpener(open);
+  useTellOpened(open, onClose);
   return (
     <Dialog.Root
       open={open}
@@ -198,11 +205,12 @@ export function Sheet({
         if (!next) onClose();
       }}
     >
-      <Dialog.Portal>
+      <Dialog.Portal keepMounted={kept}>
         <OverlayBackdrop />
         <Dialog.Popup
           data-testid={testId}
           data-surface="overlay"
+          initialFocus={initialFocus}
           finalFocus={returnFocusTo(opener, returnFocus)}
           className={cn(
             SHEET_POPUP,
@@ -274,6 +282,7 @@ export function DialogShell({
   children: ReactNode;
 }) {
   const opener = useOpener(open);
+  useTellOpened(open, onClose);
   return (
     <Dialog.Root
       open={open}

@@ -1,4 +1,5 @@
 export * from "./accents.ts";
+export * from "./arc.ts";
 export * from "./color.ts";
 export * from "./charts.ts";
 export * from "./chart-templates.ts";

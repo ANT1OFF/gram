@@ -50,6 +50,7 @@ const EXPORTS = [
   "readableNames",
   "Meter",
   "OptionGroup",
+  "OverlayOpened",
   "Page",
   "Popover",
   "RadioGroup",

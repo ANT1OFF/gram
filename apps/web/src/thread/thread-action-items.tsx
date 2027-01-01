@@ -75,7 +75,7 @@ export function ThreadContextMenuItems({
       <ContextMenuItem onClick={actions.rename}>
         <Pencil aria-hidden className="size-icon-row" />
         Rename…
-        <kbd className="ml-auto pl-3 font-mono text-caption text-muted-foreground">
+        <kbd className="ml-auto pl-3 font-mono text-caption text-muted-foreground phone:hidden">
           {shortcutHint("thread.rename")}
         </kbd>
       </ContextMenuItem>
@@ -124,7 +124,9 @@ export function ThreadContextMenuItems({
       <ContextMenuItem className={DANGER} onClick={actions.close}>
         <X aria-hidden className="size-icon-row" />
         Close thread…
-        <kbd className="ml-auto pl-3 font-mono text-caption">{shortcutHint("thread.close")}</kbd>
+        <kbd className="ml-auto pl-3 font-mono text-caption phone:hidden">
+          {shortcutHint("thread.close")}
+        </kbd>
       </ContextMenuItem>
       {SEPARATOR}
       <MoreContextMenuItem scope={threadScope(thread)} />

@@ -6,6 +6,9 @@ import * as Schema from "effect/Schema";
  * that. On the wire these are plain strings, so a control plane reads a hello naming one it
  * doesn't know yet, and ignores it.
  *
+ * `agent-opencode-gate`: its OpenCode sessions ask before every act that leaves the machine, in every
+ * mode, only read in a side chat, and keep to a workspace's MCP servers.
+ * `agent-antigravity-gate`: its Antigravity sessions ask before every command and connector call.
  * `no-command-sessions`: it holds a session to `HostSessionOpen.commands`. `runs-no-commands`: it was
  * started with `GRAM_HOST_COMMANDS=none`, so it refuses every other session but a side chat, and
  * terminals, jobs, checks, worktrees and tunnels.
@@ -25,6 +28,8 @@ export const HostFeature = /* @__PURE__ */ Schema.Literals([
   "agent-opencode",
   "agent-codex",
   "agent-opencode-sessions",
+  "agent-opencode-gate",
+  "agent-antigravity-gate",
   "agent-grok",
   "agent-antigravity",
   "agent-copilot",

@@ -1,5 +1,5 @@
 /** The OpenCode release this adapter was written against and recorded with. */
-export const OPENCODE_CLI_VERSION = "2.3.0";
+export const OPENCODE_CLI_VERSION = "2.6.7";
 
 export interface OpenCodeTokens {
   readonly input: number;
@@ -46,6 +46,70 @@ export interface OpenCodePermission {
   readonly metadata?: Readonly<Record<string, unknown>>;
   readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string };
   readonly message?: string;
+}
+
+/** An "always" answer OpenCode keeps for a project, which lets matching actions run unasked. */
+export interface OpenCodeSavedPermission {
+  readonly id: string;
+  readonly action: string;
+  readonly resource: string;
+}
+
+export interface OpenCodeFormField {
+  readonly key: string;
+  readonly type: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly options: ReadonlyArray<{
+    readonly value: string;
+    readonly label: string;
+    readonly description?: string;
+  }>;
+}
+
+/** A form a session waits on (`form.created`); its `question` tool raises one of kind `question`. */
+export interface OpenCodeForm {
+  readonly id: string;
+  readonly sessionID: string;
+  readonly kind?: string;
+  /** The tool call that asked. */
+  readonly callId?: string;
+  readonly fields: ReadonlyArray<OpenCodeFormField>;
+}
+
+/** A form's answers by field key: a list for a `multiselect`, else a string. */
+export type OpenCodeFormAnswer = Readonly<Record<string, string | ReadonlyArray<string>>>;
+
+/** A file sent with a message: OpenCode reads `file://` itself and inlines images. */
+export interface OpenCodeFile {
+  readonly uri: string;
+  readonly name?: string;
+}
+
+/** One entry of a session's history, as `GET /api/session/{id}/message` lists it. */
+export interface OpenCodeMessage {
+  readonly id: string;
+  readonly type: string;
+}
+
+export interface OpenCodeCommand {
+  readonly name: string;
+  readonly description?: string;
+}
+
+export interface OpenCodeMcpStatus {
+  readonly name: string;
+  /** `connected`, `pending`, `disabled`, `failed` or `needs_auth`. */
+  readonly status: string;
+  readonly error?: string;
+}
+
+/** How full a session's context is (`GET /api/experimental/session/{id}/context/usage`). */
+export interface OpenCodeContext {
+  readonly tokens: number;
+  /** Unknown until the session's first model call, where OpenCode says 0. */
+  readonly limit?: number;
+  readonly compactsAt?: number;
 }
 
 /** How a permission is answered (`POST /api/session/{id}/permission/{request}/reply`). */
@@ -163,6 +227,57 @@ export const permissionOf = (value: unknown): OpenCodePermission | undefined => 
   };
 };
 
+const optional = (value: Readonly<Record<string, unknown>>, key: string) =>
+  typeof value[key] === "string" ? { [key]: value[key] } : {};
+
+export const formOf = (value: unknown): OpenCodeForm | undefined => {
+  if (!isRecord(value) || typeof value["id"] !== "string" || typeof value["sessionID"] !== "string")
+    return undefined;
+  const metadata = isRecord(value["metadata"]) ? value["metadata"] : {};
+  const tool = isRecord(metadata["tool"]) ? metadata["tool"] : {};
+  return {
+    id: value["id"],
+    sessionID: value["sessionID"],
+    ...(typeof metadata["kind"] === "string" ? { kind: metadata["kind"] } : {}),
+    ...(typeof tool["id"] === "string" ? { callId: tool["id"] } : {}),
+    fields: field.array(value, "fields").flatMap((each): Array<OpenCodeFormField> => {
+      if (!isRecord(each) || typeof each["key"] !== "string" || typeof each["type"] !== "string")
+        return [];
+      return [
+        {
+          key: each["key"],
+          type: each["type"],
+          ...optional(each, "title"),
+          ...optional(each, "description"),
+          options: field.array(each, "options").flatMap((option) =>
+            isRecord(option) && typeof option["value"] === "string"
+              ? [
+                  {
+                    value: option["value"],
+                    label: typeof option["label"] === "string" ? option["label"] : option["value"],
+                    ...optional(option, "description"),
+                  },
+                ]
+              : [],
+          ),
+        },
+      ];
+    }),
+  };
+};
+
+const DATA_IMAGE = /^data:(image\/[\w.+-]+);base64,(.+)$/s;
+
+/** The images a tool result holds inline. */
+export const contentImages = (
+  value: unknown,
+): ReadonlyArray<{ readonly mediaType: string; readonly data: string }> =>
+  (Array.isArray(value) ? value : []).flatMap((part: unknown) => {
+    const uri = isRecord(part) && part["type"] === "file" ? part["uri"] : undefined;
+    const match = typeof uri === "string" ? DATA_IMAGE.exec(uri) : null;
+    return match === null ? [] : [{ mediaType: match[1]!, data: match[2]! }];
+  });
+
 /** A tool result's text: its text parts joined, and each file part named. */
 export const contentText = (value: unknown): string => {
   if (!Array.isArray(value)) return "";
@@ -171,7 +286,7 @@ export const contentText = (value: unknown): string => {
       if (!isRecord(part)) return "";
       if (part["type"] === "text" && typeof part["text"] === "string") return part["text"];
       if (part["type"] === "file" && typeof part["uri"] === "string")
-        return `[${typeof part["name"] === "string" ? part["name"] : part["uri"]}]`;
+        return `[${typeof part["name"] === "string" ? part["name"] : part["uri"].startsWith("data:") ? "file" : part["uri"]}]`;
       return "";
     })
     .filter((text) => text !== "")

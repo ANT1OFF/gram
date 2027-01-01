@@ -1,7 +1,21 @@
 import { APP_TOOLS_SERVER_NAME } from "../app-tools.ts";
+import type { McpEndpoint } from "../host.ts";
 import { listsLeaveOut, type McpLists } from "../mcp-lists.ts";
 import type { ConfigReadResponse } from "./protocol/v2/ConfigReadResponse.ts";
 import type { McpServerStatus } from "./protocol/v2/McpServerStatus.ts";
+
+/**
+ * Gram's own MCP server as a `mcp_servers` table. Gram asks for its tools itself, so Codex waits a
+ * day for a call, as long as a person may take: its default of 300 seconds counts that wait. Gram's
+ * server ends a call that hangs without asking anybody.
+ */
+export const appToolsServer = (at: McpEndpoint) => ({
+  enabled: true,
+  url: at.url,
+  http_headers: { ...at.headers },
+  default_tools_approval_mode: "approve",
+  tool_timeout_sec: 86_400,
+});
 
 /** Each name as a thread-config table that switches it off. */
 export const switchedOff = (keys: ReadonlyArray<string>) =>

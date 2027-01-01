@@ -1790,6 +1790,7 @@ describe("startFreshOn", () => {
       expect(next.options.resumeId).toBeUndefined();
       const text = next.sent[0]!.text;
       expect(text).toContain("fresh Codex session");
+      expect(text).toContain("### Worktree");
       expect(text).toContain("one");
       expect(text.endsWith("two")).toBe(true);
     }).pipe(Effect.provide(RuntimeTestLayer)),

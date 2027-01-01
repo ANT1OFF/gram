@@ -17,6 +17,7 @@ export const openRequest = (
     resumeId: o.resumeId,
     fork: o.fork,
     resumeAt: o.resumeAt,
+    forkAtEnd: o.forkAtEnd,
     lastHeard: o.lastHeard,
     sessionId: o.sessionId,
     model: o.model,

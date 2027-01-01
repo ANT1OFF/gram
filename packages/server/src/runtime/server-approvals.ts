@@ -1,3 +1,4 @@
+import { whileAsking } from "../app-tools/call-limit.ts";
 import { AnswerProofRef } from "../embedding/answer-proof.ts";
 import type { EventSinkShape } from "../embedding/event-sink.ts";
 import { ActingPerson } from "../embedding/person.ts";
@@ -51,8 +52,6 @@ import { approvalResolution, respondFailure } from "./approval-resolution.ts";
 import { sameCard, told } from "./card-answers.ts";
 import { type CardsKept, type KeptCards, OnlyAsItIsNow } from "./kept-cards.ts";
 import { PERSON_ONLY_REFUSAL, PersonsAnswer } from "./persons-answer.ts";
-
-export { PERSON_ONLY_REFUSAL };
 
 /** Internal result provenance; client RequestAnswer schemas have no resolution field. */
 export type ServerApprovalAnswer = ApprovalAnswer & {
@@ -302,7 +301,7 @@ export const makeServerApprovals = ({
           yield* setStatus(rt, "needsApproval");
         }),
       ).pipe(
-        Effect.andThen(Deferred.await(answer)),
+        Effect.andThen(whileAsking(Deferred.await(answer))),
         Effect.onInterrupt(() =>
           locked(
             rt,

@@ -502,16 +502,20 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
           const why = yield* gateRefusal(latest, freshOn);
           if (why !== undefined) return yield* abandonHandoff(workspaceId, threadId, why);
         }
-        const replaced = yield* runtimes.freshSession(threadId, freshOn).pipe(
-          Effect.map((previous) => ({ previous })),
-          Effect.catchTag("InvalidState", (e) =>
-            Effect.logDebug("orchestration handoff waits for the thread to be free").pipe(
-              Effect.annotateLogs({ workspaceId, why: e.message }),
-              Effect.as(undefined),
+        const replaced = yield* runtimes
+          .freshSession(threadId, freshOn, {
+            clearWait: freshOn !== undefined && freshOn.agent !== thread.model.agent,
+          })
+          .pipe(
+            Effect.map((previous) => ({ previous })),
+            Effect.catchTag("InvalidState", (e) =>
+              Effect.logDebug("orchestration handoff waits for the thread to be free").pipe(
+                Effect.annotateLogs({ workspaceId, why: e.message }),
+                Effect.as(undefined),
+              ),
             ),
-          ),
-          Effect.catchTag("ThreadNotFound", () => Effect.succeed(undefined)),
-        );
+            Effect.catchTag("ThreadNotFound", () => Effect.succeed(undefined)),
+          );
         if (replaced === undefined) {
           return yield* FiberMap.run(
             handoffTimers,

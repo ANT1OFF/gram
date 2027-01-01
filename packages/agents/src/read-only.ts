@@ -10,9 +10,9 @@ export const READ_ONLY_REFUSAL =
 
 /** Why `agent` can't hold a read-only session (`OpenSessionOptions.readOnly`); absent when it can. */
 export const readOnlyRefusal = (agent: AgentKind): string | undefined =>
-  agent === "claude" || agent === "codex"
+  agent === "claude" || agent === "codex" || agent === "opencode"
     ? undefined
-    : "Side chats work with Claude Code and Codex for now.";
+    : "Side chats work with Claude Code, Codex and OpenCode for now.";
 
 /**
  * `o` as an agent opens it when it is read-only: confined, in a mode that asks for what it isn't

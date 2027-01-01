@@ -18,6 +18,7 @@ export const GRADIENT_IDS = [
   "fuji-morning",
   "persimmon-haze",
   "kyoto-dusk",
+  "ember-arc",
 ] as const;
 
 export type GradientId = (typeof GRADIENT_IDS)[number];

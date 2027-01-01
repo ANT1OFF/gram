@@ -40,8 +40,9 @@ export const MACHINES_STOP_PREPARE_PATH = "/machines/stop/prepare";
 export const MACHINES_STOP_CANCEL_PATH = "/machines/stop/cancel";
 /**
  * Resumes a machine's threads on the host that dialled in as it: `{ id, remote?, kept?,
- * fromBranch? }`, where `kept` is the `kept` of the stop's answer, given back, and `fromBranch` the
- * threads to make from their branch when the work their stop kept is gone from the remote.
+ * fromBranch?, lookAgain? }`, where `kept` is the `kept` of the stop's answer, given back,
+ * `fromBranch` the threads to make from their branch when the work their stop kept is gone from the
+ * remote, and `lookAgain`, true, asks the remote again for folders it had nothing of before.
  */
 export const MACHINES_STOP_RESUME_PATH = "/machines/stop/resume";
 /**
@@ -227,13 +228,14 @@ export const hostStopRoute = (
       const job = yield* Effect.interruptible(deps.jobs.watch(jobId, { seen, waitMs }));
       return job === undefined ? refuse("No such job here.", 404) : json({ job });
     }
-    const { id, force, keepCards, remote, key, cause } = body;
+    const { id, force, keepCards, remote, key, cause, lookAgain } = body;
     if (
       typeof id !== "string" ||
       (cause !== undefined && !isStopCause(cause)) ||
       deps.hosts.machines.get(id)?.confirmedAt === undefined ||
       (force !== undefined && typeof force !== "boolean") ||
       (keepCards !== undefined && typeof keepCards !== "boolean") ||
+      (lookAgain !== undefined && typeof lookAgain !== "boolean") ||
       (remote !== undefined && (typeof remote !== "string" || !isPushRemote(remote))) ||
       (key !== undefined && (typeof key !== "string" || key.length === 0 || key.length > KEY_MAX))
     )
@@ -264,7 +266,8 @@ export const hostStopRoute = (
         machine: hostId,
         key,
         budgetMs: RESUME_JOB_MS,
-        run: (follow) => resumeHost(deps, hostId, { remote, kept, follow, fromBranch }),
+        lookAgain,
+        run: (follow) => resumeHost(deps, hostId, { remote, kept, follow, fromBranch, lookAgain }),
       });
     const keptOfBody = () =>
       body["kept"] === undefined ? undefined : (keptBefore(body["kept"]) ?? null);

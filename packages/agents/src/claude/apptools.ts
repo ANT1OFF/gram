@@ -30,12 +30,7 @@ export const CORE_APP_TOOLS: ReadonlySet<string> = new Set([
   "resolve_wait",
 ]);
 
-/**
- * Tools only the main agent may call. Their effect belongs to the turn as the user sees it, and the
- * registry can't tell who called: a subagent's `wrap_up` would land on the main reply as the turn's
- * box, or ask the user a question the main agent never saw.
- */
-export const MAIN_AGENT_APP_TOOLS: ReadonlySet<string> = new Set(["wrap_up", "message_user"]);
+export { MAIN_AGENT_APP_TOOLS } from "../app-tools.ts";
 
 /** The name Claude sees, e.g. `mcp__gram__set_title`. */
 export const appToolName = (name: string): string => `mcp__${APP_TOOL_SERVER}__${name}`;

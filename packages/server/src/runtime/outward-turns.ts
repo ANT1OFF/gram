@@ -124,7 +124,15 @@ export const OUTWARD_STEPS_KEPT = 20;
 /** How long a record nothing touched is kept: past this its turn is long past telling of. */
 export const OUTWARD_KEEP_MS = 7 * DAY_MS;
 
-const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(["Task", "Agent", "Workflow", "codex_agent"]);
+const ANTIGRAVITY_SUBAGENT_TOOLS = ["invoke_subagent", "run_workflow", "swarm", "send_message"];
+
+const SUBAGENT_TOOLS: ReadonlySet<string> = new Set([
+  "Task",
+  "Agent",
+  "Workflow",
+  "codex_agent",
+  ...ANTIGRAVITY_SUBAGENT_TOOLS,
+]);
 
 /** Whether a tool call hands the turn's work to a subagent. */
 export const handsOff = (toolName: string): boolean => SUBAGENT_TOOLS.has(toolName);

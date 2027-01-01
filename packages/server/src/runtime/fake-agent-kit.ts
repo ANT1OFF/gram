@@ -1,5 +1,10 @@
 import { describeClaudeEntry, type OpenSessionOptions, SteerUnconfirmed } from "@gram/agents";
-import { type AgentCapabilities, type AgentModel, AppToolError } from "@gram/contracts";
+import {
+  type AgentCapabilities,
+  type AgentKind,
+  type AgentModel,
+  AppToolError,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type { McpCliShape } from "../connectors/mcp-cli.ts";
 
@@ -18,6 +23,10 @@ export const FAKE_CAPABILITIES: AgentCapabilities = {
   subagentStreams: false,
   stopTasks: true,
 };
+
+/** What a fake `kind` can do: all of `FAKE_CAPABILITIES`, but Antigravity can't rewind. */
+export const fakeCapabilities = (kind: AgentKind): AgentCapabilities =>
+  kind === "antigravity" ? { ...FAKE_CAPABILITIES, rewind: "none" } : FAKE_CAPABILITIES;
 
 export const FAKE_MODELS: ReadonlyArray<AgentModel> = [
   { id: "fake-opus", displayName: "Fake Opus (echo)", supportsEffort: false, isDefault: true },

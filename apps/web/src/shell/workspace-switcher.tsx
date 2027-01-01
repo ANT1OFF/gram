@@ -207,7 +207,9 @@ export function WorkspaceSwitcher({ className }: { className?: string }) {
                 </span>
               )}
               {shown && (
-                <kbd className="font-sans text-caption opacity-70">{formatKeys(shown)}</kbd>
+                <kbd className="font-sans text-caption opacity-70 phone:hidden">
+                  {formatKeys(shown)}
+                </kbd>
               )}
             </SwitcherItem>
           );

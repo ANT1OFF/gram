@@ -59,6 +59,14 @@ export const optionFor = (
   );
 };
 
+/** The answer to a permission request that takes `option`, or withdraws where there is none. */
+export const outcomeOf = (option: PermissionOption | undefined): Json => ({
+  outcome:
+    option === undefined
+      ? { outcome: "cancelled" }
+      : { outcome: "selected", optionId: option.optionId },
+});
+
 /** The input keys a coding agent names an edited path by. */
 export const EDIT_PATH_KEYS = [
   "file_path",

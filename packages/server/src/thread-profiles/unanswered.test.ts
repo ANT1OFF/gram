@@ -8,14 +8,19 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { NOBODY_ANSWERED, UNANSWERED_AFTER_MS, UnansweredCardsLive } from "./unanswered.ts";
+import {
+  FIRST_LEFT_MS,
+  NOBODY_ANSWERED,
+  UNANSWERED_AFTER_MS,
+  UnansweredCardsLive,
+} from "./unanswered.ts";
 
 const TestLayer = UnansweredCardsLive.pipe(Layer.provideMerge(RuntimeTestLayer));
 
 const ALONE: ThreadProfileBinding = { charter: "Check.", unattended: true };
 const LOOK_MS = 15_000;
 
-const approval = (id: string): AgentEvent => ({
+const approval = (id: string, outlives?: "anyone"): AgentEvent => ({
   type: "request",
   request: {
     kind: "approval",
@@ -24,6 +29,7 @@ const approval = (id: string): AgentEvent => ({
     displayName: "Bash",
     input: { command: "gh pr comment 1 --body ok" },
     suggestions: [],
+    ...(outlives === undefined ? {} : { outlives }),
   },
 });
 
@@ -56,7 +62,8 @@ describe("a card nobody answers", () => {
   it.effect("is declined after its time in a thread nobody follows, and the turn goes on", () =>
     Effect.gen(function* () {
       const { session, cards, thread } = yield* asking(ALONE, approval("r1"));
-      yield* TestClock.adjust(UNANSWERED_AFTER_MS - LOOK_MS);
+      // `asking` already let one look go by since the card was raised.
+      yield* TestClock.adjust(UNANSWERED_AFTER_MS - 2 * LOOK_MS);
       expect(yield* cards).toHaveLength(1);
       expect(session.responses).toEqual([]);
 
@@ -101,6 +108,52 @@ describe("a card nobody answers", () => {
       expect((yield* cards).map(({ id }) => id)).toEqual(["form", "r2"]);
       yield* TestClock.adjust(UNANSWERED_AFTER_MS);
       expect((yield* cards).map(({ id }) => id)).toEqual(["form"]);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("is declined on time though the machine stopped, and its agent goes on", () =>
+    Effect.gen(function* () {
+      const { cards, thread } = yield* asking(ALONE, approval("r1", "anyone"));
+      const runtimes = yield* ThreadRuntimes;
+      const store = yield* ThreadStore;
+      yield* TestClock.adjust(UNANSWERED_AFTER_MS / 2);
+      expect(yield* runtimes.restSession(thread.id, { keepingCards: true })).toBe("rested");
+      expect(yield* cards).toHaveLength(1);
+
+      yield* TestClock.adjust(UNANSWERED_AFTER_MS / 2 + LOOK_MS);
+      yield* waitFor("the answer", cards.pipe(Effect.map((left) => left.length === 0)));
+      yield* waitFor(
+        "the refusal in the thread",
+        store
+          .listMessages(thread.id)
+          .pipe(Effect.map((all) => JSON.stringify(all).includes(NOBODY_ANSWERED))),
+      );
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("is left a while by a server that just started, for an answer on its way", () =>
+    Effect.gen(function* () {
+      const { session, cards } = yield* asking(ALONE, approval("r1"));
+      yield* TestClock.adjust(UNANSWERED_AFTER_MS * 2);
+      yield* Layer.build(UnansweredCardsLive);
+      yield* TestClock.adjust(FIRST_LEFT_MS - LOOK_MS);
+      expect(yield* cards).toHaveLength(1);
+      expect(session.responses).toEqual([]);
+
+      yield* TestClock.adjust(LOOK_MS);
+      yield* waitFor("the answer", cards.pipe(Effect.map((left) => left.length === 0)));
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("has waited since it was raised, whenever this server first looks at it", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const { thread } = yield* asking({ charter: "Check." }, approval("r1"));
+      const [raised] = (yield* store.requestsRaisedAt(thread.id)).values();
+      const [card] = yield* store.listRequests(thread.id);
+      yield* TestClock.adjust(UNANSWERED_AFTER_MS);
+      yield* store.putRequest(thread.id, card!, (raised ?? 0) + UNANSWERED_AFTER_MS);
+      expect([...(yield* store.requestsRaisedAt(thread.id))]).toEqual([["r1", raised]]);
     }).pipe(Effect.provide(TestLayer)),
   );
 });

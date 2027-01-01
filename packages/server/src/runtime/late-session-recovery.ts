@@ -1,11 +1,38 @@
 import type { LateSessionReconnect } from "@gram/agents";
 import { sessionHostOf, type ThreadError, type ThreadId } from "@gram/contracts";
+import type { MachineComputeIncident } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { computeRecoveryNote, MACHINE_LOST_KEY, machineLostText } from "./machine-lost.ts";
+import {
+  type AfterMachineRestart,
+  continuationTextOf,
+  MACHINE_RESTART_KEY,
+} from "./machine-restart.ts";
 import { locked, makeQueueItemId, type Runtime } from "./runtime-state.ts";
+
+const AGENT_KILLED_KEY = "agent-killed";
+
+const agentKilledText = (why: string): string =>
+  `Note: ${why} Your last turn was interrupted. Check which edits, commands, ` +
+  "and external changes finished before you continue. Do not repeat the interrupted " +
+  "operation unchanged. If it was resource-intensive, reduce its scope or concurrency. " +
+  "If it cannot safely proceed, report what happened and ask for help.";
+
+/** The note a thread goes on with after its session ended: its agent was `killed`, or a restart. */
+export const exitNote = (
+  killed: string | undefined,
+  restart: AfterMachineRestart | undefined,
+  incident: MachineComputeIncident | undefined,
+): { readonly key: string; readonly text: string } | undefined => {
+  if (killed !== undefined) return { key: AGENT_KILLED_KEY, text: agentKilledText(killed) };
+  const text = restart?.kind === "continue" ? continuationTextOf(restart) : undefined;
+  return text === undefined
+    ? undefined
+    : { key: MACHINE_RESTART_KEY, text: text + computeRecoveryNote(incident) };
+};
 
 /** Prepend a notice to a reopened conversation without resending its original input. */
 export const queueContinuation = (rt: Runtime, key: string, text: string) => {

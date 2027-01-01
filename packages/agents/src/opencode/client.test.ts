@@ -45,7 +45,11 @@ describe("the OpenCode client", () => {
       ]),
     );
     const client = makeOpenCodeClient({ baseUrl: "http://127.0.0.1:9", password: "pw", fetch });
-    expect(await client.configuredServers("/w")).toEqual([{ name: "docs" }, { name: "moved" }]);
+    expect(await client.configuredServers("/w")).toEqual([
+      { name: "docs" },
+      { name: "moved" },
+      { name: "off", disabled: true },
+    ]);
     expect(new URL(sent[0]!.url).searchParams.get("location[directory]")).toBe("/w");
   });
 
@@ -93,7 +97,7 @@ describe("the OpenCode client", () => {
   it("puts a session's id and a reply's request id in the path, encoded", async () => {
     const { sent, fetch } = recording(() => new Response(""));
     const client = makeOpenCodeClient({ baseUrl: "http://h", password: "p", fetch });
-    await client.prompt("ses/1", "hi", "steer");
+    await client.prompt("ses/1", "hi", { delivery: "steer" });
     await client.reply("ses/1", "per 1", "reject", "not that");
     expect(sent.map((each) => [each.method, each.url, each.body])).toEqual([
       ["POST", "http://h/api/session/ses%2F1/prompt", { text: "hi", delivery: "steer" }],

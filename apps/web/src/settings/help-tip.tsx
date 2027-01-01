@@ -1,20 +1,23 @@
 import { Info } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /**
  * More about a setting than its one line of description says, behind a small ⓘ after its name: the
- * words show on hover or focus. The icon is a tab stop and the words describe it for a screen
+ * words show on hover, focus or a tap. The icon is a tab stop and the words describe it for a screen
  * reader. Without help, nothing shows.
  */
 export function HelpTip({ label, help }: { label: string; help: ReactNode }) {
   const id = useId();
+  const [open, setOpen] = useState(false);
   if (help === undefined || help === null || help === "" || help === false) return null;
   return (
     <>
-      <Tooltip>
+      <Tooltip open={open} onOpenChange={setOpen}>
         <TooltipTrigger
+          closeOnClick={false}
+          onClick={() => setOpen(true)}
           render={
             <span
               tabIndex={0}
@@ -23,7 +26,7 @@ export function HelpTip({ label, help }: { label: string; help: ReactNode }) {
               aria-describedby={id}
               data-help-for={label}
               data-testid="setting-help"
-              className="inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-full text-subtle outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="relative inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-full text-subtle outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 phone:before:absolute phone:before:-inset-3.5"
             />
           }
         >

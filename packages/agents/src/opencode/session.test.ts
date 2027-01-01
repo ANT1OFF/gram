@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   AgentUnavailable,
   type AgentEvent,
-  type GatewayProfile,
   type MessageId,
   type ProfileId,
   type ThreadId,
@@ -15,119 +14,23 @@ import * as Redacted from "effect/Redacted";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import type { OpenCodeClient } from "./client.ts";
-import type { OpenCodeEvent, OpenCodeModel } from "./protocol.ts";
-import { SERVER_SECRETS, type OpenCodeServer, type StartOpenCodeServer } from "./server.ts";
+import { rulesFor, sessionRules } from "./gate.ts";
+import { modelRefFor } from "./open.ts";
+import type { OpenCodeModel } from "./protocol.ts";
+import { SERVER_SECRETS } from "./server.ts";
 import {
   agentModels,
-  gateAllows,
   gatewayConfig,
   GATEWAY_KEY_ENV,
   isAnthropic,
   makeOpenCodeHost,
-  modelRefFor,
-  rulesFor,
-  sessionRules,
 } from "./session.ts";
+import { hostWith, PROFILE, standIn } from "./stand-in.ts";
 
 const THREAD = "thr_1" as ThreadId;
 
-/** A server stood in for `opencode serve`: it records calls and plays the events it is handed. */
-const standIn = () => {
-  const calls: Array<readonly [string, ...Array<unknown>]> = [];
-  const started: Array<StartOpenCodeServer> = [];
-  let emit: ((event: OpenCodeEvent) => void) | undefined;
-  const stopped: Array<number> = [];
-  const failPermissions = { on: false };
-  /** OpenCode's own config has `docs`; inline config over it can turn it off. */
-  const stubborn = { on: false };
-  const theirs = (inline: string | undefined) => {
-    const over = JSON.parse(inline ?? "{}") as { mcp?: { docs?: { enabled?: boolean } } };
-    return over.mcp?.docs?.enabled === false && !stubborn.on
-      ? []
-      : [{ name: "docs", url: "https://docs.example.test/mcp" }];
-  };
-  const client: OpenCodeClient = {
-    createSession: async (input) => {
-      calls.push(["createSession", input]);
-      return { id: "ses_1" };
-    },
-    getSession: async (id) => {
-      calls.push(["getSession", id]);
-      if (id === "ses_child") return { id, parentID: "ses_1" };
-      if (id === "ses_stranger") return { id, parentID: "ses_other" };
-      return id === "ses_old" ? { id } : undefined;
-    },
-    listSessions: async () => [{ id: "ses_1", title: "Fix it", updated: 7, directory: "/w" }],
-    children: async (id) => (id === "ses_1" ? [{ id: "ses_kid" }] : []),
-    configuredServers: async () => [],
-    prompt: async (...args) => void calls.push(["prompt", ...args]),
-    interrupt: async (...args) => void calls.push(["interrupt", ...args]),
-    setPermissions: async (...args) => {
-      calls.push(["setPermissions", ...args]);
-      if (failPermissions.on) throw new Error("PATCH refused");
-    },
-    setAgent: async (...args) => void calls.push(["setAgent", ...args]),
-    setModel: async (...args) => void calls.push(["setModel", ...args]),
-    permissions: async () => [],
-    reply: async (...args) => void calls.push(["reply", ...args]),
-    models: async () => [],
-    subscribe: (onEvent, signal) =>
-      new Promise((resolve) => {
-        emit = onEvent;
-        onEvent({ type: "server.connected", data: {} });
-        signal.addEventListener("abort", () => resolve());
-      }),
-  };
-  const start = async (input: StartOpenCodeServer): Promise<OpenCodeServer> => {
-    started.push(input);
-    const n = started.length;
-    return {
-      url: "http://127.0.0.1:1",
-      client: {
-        ...client,
-        configuredServers: async () => theirs(input.env["OPENCODE_CONFIG_CONTENT"]),
-      },
-      pid: 100 + n,
-      alive: () => !stopped.includes(n),
-      stop: async () => void stopped.push(n),
-    };
-  };
-  return {
-    calls,
-    started,
-    stopped,
-    start,
-    failPermissions,
-    stubborn,
-    emit: (event: OpenCodeEvent) => emit?.(event),
-  };
-};
-
-const PROFILE: GatewayProfile = {
-  id: "openrouter" as ProfileId,
-  name: "OpenRouter",
-  baseURL: "https://openrouter.ai/api/v1",
-  kind: "openrouter",
-  keyRef: "profile:openrouter",
-  models: [
-    { id: "openai/gpt-5", name: "GPT-5", contextWindow: 400_000 },
-    { id: "anthropic/claude-sonnet-4.5", name: "Claude Sonnet 4.5" },
-    { id: "~anthropic/claude-latest", name: "Claude latest" },
-    { id: "moonshotai/kimi-k2", name: "Kimi K2" },
-  ],
-};
-
-const hostWith = (stand: ReturnType<typeof standIn>) => {
-  let n = 0;
-  return makeOpenCodeHost({
-    binary: Effect.succeed("/bin/opencode"),
-    env: Effect.succeed({ PATH: "/bin" }),
-    credentials: () => Effect.succeed({ profile: PROFILE, key: Redacted.make("sk-or-test") }),
-    start: stand.start,
-    newMessageId: () => `m${++n}` as MessageId,
-  });
-};
+/** An ungated session's rules in `mode`. */
+const held = (mode: Parameters<typeof rulesFor>[0]) => sessionRules({ mode, gate: {}, asks: true });
 
 describe("the OpenCode host", () => {
   it.live("opens a session in build with the mode's rules, sends, and answers an approval", () =>
@@ -142,7 +45,7 @@ describe("the OpenCode host", () => {
       );
       expect(stand.calls[0]).toEqual([
         "createSession",
-        { directory: "/w", agent: "build", permissions: rulesFor("default") },
+        { directory: "/w", agent: "build", permissions: held("default") },
       ]);
 
       yield* session.send({ text: "make a file" });
@@ -155,7 +58,9 @@ describe("the OpenCode host", () => {
       yield* Effect.sleep("20 millis");
       expect(seen[0]).toMatchObject({ type: "identity", agentSessionId: "ses_1" });
       const request = seen.find((event) => event.type === "request");
-      expect(request).toMatchObject({ request: { id: "per_1", scopes: ["once", "always"] } });
+      expect(request).toMatchObject({
+        request: { id: "per_1", scopes: ["once", "session", "always"] },
+      });
 
       yield* session.respond("per_1" as never, {
         kind: "approval",
@@ -169,19 +74,19 @@ describe("the OpenCode host", () => {
         message: "no",
       });
       expect(stand.calls.slice(-2)).toEqual([
-        ["reply", "ses_1", "per_1", "once", undefined],
+        ["reply", "ses_1", "per_1", "once"],
         ["reply", "ses_1", "per_1", "reject", "no"],
       ]);
 
       yield* session.setMode("plan");
       // A subagent has its parent's rules from when it started, so it is given the new ones too.
       expect(stand.calls.slice(-3)).toEqual([
-        ["setPermissions", "ses_1", rulesFor("plan")],
-        ["setPermissions", "ses_kid", rulesFor("plan")],
+        ["setPermissions", "ses_1", held("plan")],
+        ["setPermissions", "ses_kid", held("plan")],
         ["setAgent", "ses_1", "plan"],
       ]);
       yield* session.steer({ text: "also this" });
-      expect(stand.calls.at(-1)).toEqual(["prompt", "ses_1", "also this", "steer"]);
+      expect(stand.calls.at(-1)).toEqual(["prompt", "ses_1", "also this", { delivery: "steer" }]);
       yield* Fiber.interrupt(reading);
     }).pipe(Effect.scoped),
   );
@@ -218,10 +123,10 @@ describe("the OpenCode host", () => {
       const inline = () =>
         (
           JSON.parse(stand.started.at(-1)!.env["OPENCODE_CONFIG_CONTENT"] ?? "{}") as {
-            mcp?: object;
+            mcp?: { servers: object };
           }
-        ).mcp;
-      const off = { type: "remote", url: "https://docs.example.test/mcp", enabled: false };
+        ).mcp?.servers;
+      const off = { type: "remote", url: "https://docs.example.test/mcp", disabled: true };
       yield* host.open({
         threadId: THREAD,
         cwd: "/w",
@@ -229,7 +134,7 @@ describe("the OpenCode host", () => {
         mcpAllowlist: [mcpServer.url],
       });
       expect(inline()).toEqual({
-        agent: { type: "remote", url: mcpServer.url, enabled: true },
+        agent: { type: "remote", url: mcpServer.url, codemode: false },
         docs: off,
       });
       yield* host.open({ threadId: THREAD, cwd: "/w", mcpDenylist: ["docs"] });
@@ -283,15 +188,17 @@ describe("the OpenCode host", () => {
         expect(stand.started).toHaveLength(3);
         expect(local!.env["OPENCODE_CONFIG_CONTENT"]).toContain("mcp.example.test/docs");
         expect(local!.env["GRAM_OPENCODE_MCP_AUTH"]).toBe("Bearer thread-only");
-        const config = JSON.parse(own!.env["OPENCODE_CONFIG_CONTENT"]!) as { mcp: unknown };
-        expect(config.mcp).toEqual({
-          docs: { type: "remote", url: "https://mcp.example.test/docs", enabled: true },
-          lint: { type: "local", command: ["lint-mcp", "--stdio"], enabled: true },
+        const config = JSON.parse(own!.env["OPENCODE_CONFIG_CONTENT"]!) as {
+          mcp: { servers: unknown };
+        };
+        expect(config.mcp.servers).toEqual({
+          docs: { type: "remote", url: "https://mcp.example.test/docs", codemode: false },
+          lint: { type: "local", command: ["lint-mcp", "--stdio"], codemode: false },
           gram: {
             type: "remote",
             url: mcp.url,
             headers: { authorization: "{env:GRAM_OPENCODE_MCP_AUTH}" },
-            enabled: true,
+            codemode: false,
           },
         });
         expect(own!.env["OPENCODE_CONFIG_CONTENT"]).not.toContain("thread-only");
@@ -312,8 +219,13 @@ describe("the OpenCode host", () => {
         resumeId: "ses_old",
         permissionMode: "auto",
       });
-      expect(stand.calls.map(([name]) => name)).toEqual(["getSession", "setPermissions"]);
-      expect(stand.calls[1]).toEqual(["setPermissions", "ses_old", rulesFor("auto")]);
+      expect(stand.calls.map(([name]) => name)).toEqual([
+        "getSession",
+        "setPermissions",
+        "setAgent",
+        "clearInstructions",
+      ]);
+      expect(stand.calls[1]).toEqual(["setPermissions", "ses_old", held("auto")]);
     }).pipe(Effect.scoped),
   );
 
@@ -332,28 +244,27 @@ describe("the OpenCode host", () => {
   );
 
   it.live(
-    "puts a new session's instructions before its first message only, and a resumed one's nowhere",
+    "gives every session its instructions, before the first message where OpenCode won't hold them",
     () =>
       Effect.gen(function* () {
         const stand = standIn();
         const host = yield* hostWith(stand);
-        const fresh = yield* host.open({
-          threadId: THREAD,
-          cwd: "/w",
-          instructions: "Rules for B.",
-        });
+        const instructions = "Rules for B.";
+        const resumed = { threadId: THREAD, cwd: "/w", resumeId: "ses_old", instructions };
+        yield* (yield* host.open(resumed)).send({ text: "again" });
+        expect(stand.calls.slice(-2)).toEqual([
+          ["setInstructions", "ses_old", "Rules for B."],
+          ["prompt", "ses_old", "again"],
+        ]);
+
+        stand.failing.add("setInstructions");
+        const fresh = yield* host.open({ threadId: THREAD, cwd: "/w", instructions });
         yield* fresh.send({ text: "first" });
         yield* fresh.steer({ text: "second" });
-        const resumed = yield* host.open({
-          threadId: "thr_2" as ThreadId,
-          cwd: "/w",
-          resumeId: "ses_old",
-          instructions: "Rules for B.",
-        });
-        yield* resumed.send({ text: "again" });
-        expect(stand.calls.filter(([name]) => name === "prompt")).toEqual([
+        yield* (yield* host.open(resumed)).send({ text: "again" });
+        expect(stand.calls.filter(([name]) => name === "prompt").slice(1)).toEqual([
           ["prompt", "ses_1", "Rules for B.\n\n---\n\nfirst"],
-          ["prompt", "ses_1", "second", "steer"],
+          ["prompt", "ses_1", "second", { delivery: "steer" }],
           ["prompt", "ses_old", "again"],
         ]);
       }).pipe(Effect.scoped),
@@ -407,15 +318,15 @@ describe("the OpenCode host", () => {
       expect(error).toMatchObject({ _tag: "ModeRefused", mode: "bypassPermissions" });
       // The rules it couldn't change are put back as the old mode's, and the agent with them.
       expect(stand.calls.slice(-2).map(([name, , rules]) => [name, rules])).toEqual([
-        ["setPermissions", rulesFor("bypassPermissions")],
-        ["setPermissions", rulesFor("default")],
+        ["setPermissions", held("bypassPermissions")],
+        ["setPermissions", held("default")],
       ]);
       yield* session.respond("per_1" as never, {
         kind: "approval",
         decision: "allow",
         scope: "session",
       });
-      expect(stand.calls.at(-1)).toEqual(["reply", "ses_1", "per_1", "once", undefined]);
+      expect(stand.calls.at(-1)).toEqual(["reply", "ses_1", "per_1", "once"]);
     }).pipe(Effect.scoped),
   );
 
@@ -491,7 +402,7 @@ describe("the OpenCode host", () => {
           decision: "allow",
           scope: "once",
         });
-        expect(stand.calls.at(-1)).toEqual(["reply", "ses_child", "per_child", "once", undefined]);
+        expect(stand.calls.at(-1)).toEqual(["reply", "ses_child", "per_child", "once"]);
       }).pipe(Effect.scoped),
   );
 
@@ -579,11 +490,6 @@ const model = (id: string, providerID: string, rest: Partial<OpenCodeModel> = {}
   ({ id, providerID, name: id, ...rest }) as OpenCodeModel;
 
 type Mode = Parameters<typeof rulesFor>[0];
-const gatedShell = (mode: Mode) =>
-  sessionRules(mode, "all").findLast((each) => each.action === "shell")?.effect;
-const asked = (command: string, mode: Mode = "bypassPermissions") =>
-  gateAllows(mode, "all", { action: "shell", resources: [command] });
-
 const effect = (mode: Mode, action: string) =>
   rulesFor(mode).findLast((each) => each.action === action || each.action === "*")?.effect ?? "ask";
 
@@ -609,17 +515,6 @@ describe("OpenCode's rules", () => {
     for (const mode of ["default", "auto", "acceptEdits", "dontAsk", "plan"] as const)
       expect(effect(mode, "subagent")).toBe("allow");
   });
-
-  it("asks about every command while a push gate is on, and lets through what it doesn't ask about", () => {
-    expect(gatedShell("bypassPermissions")).toBe("ask");
-    expect(gatedShell("dontAsk")).toBe("deny");
-    expect(asked("npm test")).toBe(true);
-    expect(asked("git push origin main")).toBe(false);
-    expect(asked("npm test", "default")).toBe(false);
-    expect(gateAllows("bypassPermissions", undefined, { action: "shell", resources: ["ls"] })).toBe(
-      false,
-    );
-  });
 });
 
 describe("OpenCode's models and config", () => {
@@ -641,6 +536,9 @@ describe("OpenCode's models and config", () => {
     const config = JSON.parse(
       gatewayConfig({ profile: PROFILE, key: Redacted.make("sk-or-test") }),
     );
+    // The efforts the model picker offers where the gateway doesn't say.
+    const effort = ["low", "medium", "high", "xhigh"];
+    const capabilities = { reasoning: { supported: true, effort } };
     expect(config).toEqual({
       model: "gram/openai/gpt-5",
       providers: {
@@ -650,8 +548,8 @@ describe("OpenCode's models and config", () => {
           package: "@opencode/ai/providers/openai-compatible",
           settings: { baseURL: "https://openrouter.ai/api/v1" },
           models: {
-            "openai/gpt-5": { name: "GPT-5", limit: { context: 400_000 } },
-            "moonshotai/kimi-k2": { name: "Kimi K2" },
+            "openai/gpt-5": { name: "GPT-5", capabilities, limit: { context: 400_000 } },
+            "moonshotai/kimi-k2": { name: "Kimi K2", capabilities },
           },
         },
       },
