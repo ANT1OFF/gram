@@ -1,5 +1,11 @@
 import { expect, it } from "@effect/vitest";
-import type { BackgroundTask, Thread, WorkerJob } from "@gram/contracts";
+import {
+  type ApprovalRequest,
+  type BackgroundTask,
+  RequestId,
+  type Thread,
+  type WorkerJob,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import {
@@ -12,6 +18,7 @@ import {
   withServer,
 } from "../orchestration/test-harness.ts";
 import { hasGit } from "../git/test-repo.ts";
+import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { IdleStopInboundLive } from "./idle-stop.ts";
 import { EmbedInbound, type EmbedHandler } from "./inbound.ts";
@@ -25,7 +32,16 @@ const job = (state: WorkerJob["state"]): WorkerJob => ({
   tail: "",
 });
 
-it.effect.skipIf(!hasGit)("counts the threads something still runs for after their turn", () =>
+const CARD: ApprovalRequest = {
+  kind: "approval",
+  id: RequestId.make("r-1"),
+  toolName: "Bash",
+  displayName: "Bash",
+  input: { command: "ls" },
+  suggestions: [],
+};
+
+it.effect.skipIf(!hasGit)("counts threads something still runs for, and cards nobody follows", () =>
   Effect.gen(function* () {
     const world = yield* makeWorld;
     yield* withServer(
@@ -50,7 +66,10 @@ it.effect.skipIf(!hasGit)("counts the threads something still runs for after the
         const asked = handlers.get("idle-stop")!({});
         const runtimes = yield* ThreadRuntimes;
         const holding = (state: WorkerJob["state"]) =>
-          runtimes.updateThread(worker.thread.id, (thread) => ({ ...thread, jobs: [job(state)] }));
+          runtimes.updateThread(worker.thread.id, (thread) => ({
+            ...thread,
+            jobs: [job(state)],
+          }));
 
         expect((yield* asked).body).toEqual({ compacting: 0, working: 0 });
         yield* holding("running");
@@ -78,6 +97,20 @@ it.effect.skipIf(!hasGit)("counts the threads something still runs for after the
         yield* watching([{ repo: "acme/shop", runId: 12, since: 1 }]);
         expect((yield* asked).body).toEqual({ compacting: 0, working: 1 });
         yield* watching([]);
+        expect((yield* asked).body).toEqual({ compacting: 0, working: 0 });
+
+        const store = yield* ThreadStore;
+        const followed = (unattended: boolean) =>
+          runtimes.updateThread(worker.thread.id, (thread) => ({
+            ...thread,
+            profile: { charter: "Check.", ...(unattended ? { unattended: true as const } : {}) },
+          }));
+        yield* store.putRequest(worker.thread.id, CARD, 1);
+        yield* followed(false);
+        expect((yield* asked).body).toEqual({ compacting: 0, working: 0 });
+        yield* followed(true);
+        expect((yield* asked).body).toEqual({ compacting: 0, working: 1 });
+        yield* store.removeRequest(worker.thread.id, CARD.id);
         expect((yield* asked).body).toEqual({ compacting: 0, working: 0 });
       }),
     );

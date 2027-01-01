@@ -40,7 +40,7 @@ export const machineMovedEnded = (machine: string): AgentEvent => ({
  */
 export const machineMoveTimedOutEnded = (machine: string, withinMs: number): AgentEvent => ({
   type: "ended",
-  reason: `${machine} was being replaced and didn't come back within ${Math.round(
+  reason: `${machine} was stopped or replaced and didn't come back within ${Math.round(
     withinMs / 60_000,
   )} minutes, so the agent stopped with it.`,
   lostMachine: machine,

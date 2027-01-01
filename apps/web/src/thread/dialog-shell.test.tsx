@@ -36,6 +36,21 @@ function Harness({ removeOpener = false }: { removeOpener?: boolean }) {
   );
 }
 
+const Kept = () => {
+  const [open, setOpen] = useState(false);
+  const note = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open
+      </button>
+      <Sheet kept open={open} title="Note" onClose={() => setOpen(false)} initialFocus={note}>
+        <input aria-label="Text" ref={note} />
+      </Sheet>
+    </>
+  );
+};
+
 describe("DialogShell", () => {
   it("gives focus back to what opened it", async () => {
     render(<Harness />);
@@ -193,6 +208,20 @@ describe("Sheet and Dialog together", () => {
     );
     const body = screen.getByText("Rows").parentElement!;
     expect(body.tabIndex).toBe(0);
+  });
+
+  it("keeps what was typed while closed when `kept`, and starts at `initialFocus`", async () => {
+    render(<Kept />);
+    const opener = screen.getByRole("button", { name: "Open" });
+    fireEvent.click(opener);
+    const field = await screen.findByRole<HTMLInputElement>("textbox", { name: "Text" });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    fireEvent.change(field, { target: { value: "Half a thought" } });
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    fireEvent.click(opener);
+    expect(await screen.findByRole("textbox", { name: "Text" })).toBe(field);
+    expect(field.value).toBe("Half a thought");
   });
 
   it("keeps a Dialog given `open` mounted while closed, so it can fade out", async () => {

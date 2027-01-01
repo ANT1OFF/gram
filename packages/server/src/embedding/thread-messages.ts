@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { mayReachThread, NOT_YOUR_MACHINE, ownersOf, RoutedFor } from "../host/ownership.ts";
 import { mayActOnThread, NOT_YOUR_WORKSPACE } from "../host/workspace-owner.ts";
+import { personsRuntimes } from "../host/person-wants.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import type { Actor } from "../http/fronted-identity.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -128,9 +129,10 @@ export const steerKept = (
 export const ThreadMessagesInboundLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const inbound = yield* EmbedInbound;
-    const runtimes = yield* ThreadRuntimes;
+    const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
+    const runtimes = personsRuntimes(yield* ThreadRuntimes, remoteHosts?.stops);
     const store = yield* ThreadStore;
-    const machines = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts))?.machines;
+    const machines = remoteHosts?.machines;
     const ownerOf = ownersOf(machines);
     const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
     const conversations = Option.getOrUndefined(yield* Effect.serviceOption(Conversations));

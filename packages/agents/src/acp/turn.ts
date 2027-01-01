@@ -25,6 +25,8 @@ export interface AcpTurnsConfig {
   /** What a message becomes before the agent is given it (`AcpHeld.said`). */
   readonly said?: ((input: UserInput) => Promise<UserInput>) | undefined;
   readonly ensureMode: () => Promise<void>;
+  /** Why the agent may no longer be given a prompt (`AcpAgentSpec.tampered`). */
+  readonly tampered: () => Promise<string | undefined>;
 }
 
 /**
@@ -220,6 +222,8 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
         const refused = spec.refuses?.(roots);
         if (refused !== undefined) return end(turn, mapper.ended(undefined, refused));
         await config.ensureMode();
+        const tampered = await config.tampered();
+        if (tampered !== undefined) return end(turn, mapper.ended(undefined, tampered));
         if (cancelled) return end(turn, mapper.ended("cancelled"));
         const prompt: Prompt = { reply: undefined };
         turn.active = prompt;
@@ -259,11 +263,15 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
         return undefined;
       });
     if (content !== undefined) {
-      if (!(await ahead)) {
+      const followed = await ahead;
+      const tampered = await config.tampered();
+      if (!followed) {
         settle({
           kind: "refused",
           error: new Error(`${name} didn't take an earlier message, so this one follows it`),
         });
+      } else if (tampered !== undefined) {
+        settle({ kind: "refused", error: new Error(tampered) });
       } else if (!steerable(turn)) {
         settle({ kind: "refused", error: notNow() });
       } else {

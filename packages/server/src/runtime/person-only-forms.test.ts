@@ -12,8 +12,7 @@ import { HttpServerRequest, HttpServerResponse } from "../platform/unstable.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { makeRespondHandlers } from "../rpc/handlers/respond.ts";
 import { FakeAgentControl, type FakeSession } from "./fake-agent.ts";
-import { PersonsAnswer } from "./persons-answer.ts";
-import { PERSON_ONLY_REFUSAL } from "./server-approvals.ts";
+import { PERSON_ONLY_REFUSAL, PersonsAnswer } from "./persons-answer.ts";
 import { RuntimeTestLayer, waitFor } from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
 

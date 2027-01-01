@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { AgentKind, ReasoningVariant, SpeedMode, type ModelRef } from "./domain.ts";
 
 /** These orchestrators need an explicit selection, pushes and merges set to Allow and no host decision hook. */
-export const FULL_ONLY_ORCHESTRATORS = ["antigravity", "grok"] as const;
+export const FULL_ONLY_ORCHESTRATORS = ["grok"] as const;
 export const fullOnlyOrchestrator = (agent: AgentKind | undefined): boolean =>
   FULL_ONLY_ORCHESTRATORS.some((kind) => kind === agent);
 

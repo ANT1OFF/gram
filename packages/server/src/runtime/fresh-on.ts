@@ -7,11 +7,13 @@ import {
   type ThreadNotFound,
 } from "@gram/contracts";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { AgentHosts } from "./agent-hosts.ts";
 import { AGENT_NAMES } from "./agent-names.ts";
 import { checkFreshTarget } from "./agent-switch.ts";
+import type { makeFactsOf } from "./thread-facts.ts";
 import { inBackground } from "./working-threads.ts";
 import { type GetRuntime, locked, type Runtime } from "./runtime-state.ts";
 import type { ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
@@ -23,7 +25,10 @@ export interface StartFreshOnDeps {
   readonly drainQueue: (rt: Runtime) => Effect.Effect<void>;
   readonly freshSession: ThreadRuntimesShape["freshSession"];
   readonly emitChunk: ThreadRuntimesShape["emitChunk"];
+  readonly factsOf: ReturnType<typeof makeFactsOf>;
 }
+
+const FACTS_WITHIN = Duration.seconds(10);
 
 /** `ThreadRuntimesShape.startFreshOn`; with `backup`, Gram's own move off a provider that stopped. */
 export const makeStartFreshOn = ({
@@ -33,6 +38,7 @@ export const makeStartFreshOn = ({
   drainQueue,
   freshSession,
   emitChunk,
+  factsOf,
 }: StartFreshOnDeps) => {
   const startFreshOn = (
     threadId: ThreadId,
@@ -95,8 +101,16 @@ export const makeStartFreshOn = ({
       }
       const clearWait = backup === undefined && model.agent !== thread.model.agent;
       const dropBackup = backup === undefined && !clearWait;
+      const facts =
+        model.agent === thread.model.agent
+          ? undefined
+          : yield* factsOf(thread).pipe(
+              Effect.timeout(FACTS_WITHIN),
+              Effect.orElseSucceed(() => undefined),
+            );
       const previous = yield* freshSession(threadId, model, {
         carryTurns: true,
+        ...(facts === undefined ? {} : { facts }),
         clearWait,
         dropBackup,
       });

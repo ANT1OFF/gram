@@ -70,6 +70,7 @@ describe("CodexHost.open", () => {
                   url: "http://127.0.0.1:4317/mcp",
                   http_headers: { authorization: "Bearer tok" },
                   default_tools_approval_mode: "approve",
+                  tool_timeout_sec: 86_400,
                 },
               },
               sandbox_workspace_write: { writable_roots: ["/shared"] },
@@ -1143,6 +1144,7 @@ describe("CodexSession connectors", () => {
               url: "http://127.0.0.1:4317/mcp",
               http_headers: { authorization: "Bearer tok" },
               default_tools_approval_mode: "approve",
+              tool_timeout_sec: 86_400,
             },
           },
         },
@@ -1486,6 +1488,7 @@ describe("CodexHost confined sessions", () => {
           url: appTools.url,
           http_headers: appTools.headers,
           default_tools_approval_mode: "approve",
+          tool_timeout_sec: 86_400,
         },
       });
       expect(yield* session.connectors!.status).toContainEqual(

@@ -1,6 +1,7 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { CheckIcon, ChevronRightIcon } from "lucide-react";
 
+import { PopupTold } from "@/components/ui/popup-told";
 import { MENU_DANGER, MENU_FITS, MENU_ITEM, MENU_LABEL, MENU_POPUP } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 
@@ -19,6 +20,7 @@ function MenuContent({
   side = "bottom",
   align = "end",
   sideOffset = 4,
+  children,
   ...props
 }: MenuPrimitive.Popup.Props & {
   side?: MenuPrimitive.Positioner.Props["side"];
@@ -38,7 +40,10 @@ function MenuContent({
           data-surface="overlay"
           className={cn(MENU_POPUP, MENU_FITS, className)}
           {...props}
-        />
+        >
+          <PopupTold />
+          {children}
+        </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
     </MenuPrimitive.Portal>
   );
@@ -129,7 +134,7 @@ function MenuSubTrigger({ className, children, ...props }: MenuPrimitive.Submenu
   );
 }
 
-function MenuSubContent({ className, ...props }: MenuPrimitive.Popup.Props) {
+function MenuSubContent({ className, children, ...props }: MenuPrimitive.Popup.Props) {
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner side="right" alignOffset={-4} className="isolate z-50 outline-none">
@@ -138,7 +143,10 @@ function MenuSubContent({ className, ...props }: MenuPrimitive.Popup.Props) {
           data-surface="overlay"
           className={cn(MENU_POPUP, MENU_FITS, className)}
           {...props}
-        />
+        >
+          <PopupTold />
+          {children}
+        </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
     </MenuPrimitive.Portal>
   );

@@ -4,8 +4,10 @@ import { cn } from "@/lib/utils";
 
 import { foldUnchanged, lineDiff, type DiffLine, type DiffSpan } from "./text-diff";
 
-const ROW = "grid grid-cols-[auto_auto_1.25rem_minmax(0,1fr)] whitespace-pre";
-const NUMBER = "min-w-10 pr-2 text-right text-muted-foreground tabular-nums select-none";
+const ROW =
+  "grid grid-cols-[auto_auto_1.25rem_minmax(0,1fr)] whitespace-pre phone:whitespace-pre-wrap phone:wrap-anywhere";
+const NUMBER =
+  "min-w-10 pr-2 phone:min-w-7 phone:pr-1 text-right text-muted-foreground tabular-nums select-none";
 
 /**
  * A line diff of two texts, unified: removed lines over the lines that replaced them, each with its
@@ -74,7 +76,7 @@ export function Diff({
 
   return (
     <div role="region" aria-label={label} className={frame} data-testid={testId} data-slot="diff">
-      <div className="min-w-max">
+      <div className="min-w-max phone:min-w-0">
         {rows.map((row) => {
           if (row.kind !== "fold") return <Line key={key(row)} line={row} />;
           if (!opened.has(row.from))
@@ -82,7 +84,7 @@ export function Diff({
               <button
                 key={`fold-${row.from}`}
                 type="button"
-                className="block w-full bg-surface-2 py-0.5 pl-24 text-left font-sans text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset"
+                className="block w-full bg-surface-2 py-0.5 pl-24 phone:min-h-11 phone:pl-4 text-left font-sans text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset"
                 onClick={() => setOpened(new Set(opened).add(row.from))}
               >
                 {row.count === 1 ? "Show 1 unchanged line" : `Show ${row.count} unchanged lines`}

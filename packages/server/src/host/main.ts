@@ -336,9 +336,11 @@ const hostService = (
                 feature !== "job-tails") ||
                 jobs !== undefined) &&
               (feature !== "agent-codex" || runsCodex) &&
-              (feature !== "agent-opencode-sessions" || runsOpenCode) &&
+              ((feature !== "agent-opencode-sessions" && feature !== "agent-opencode-gate") ||
+                runsOpenCode) &&
               (feature !== "agent-grok" || runsGrok) &&
-              (feature !== "agent-antigravity" || runsAntigravity),
+              ((feature !== "agent-antigravity" && feature !== "agent-antigravity-gate") ||
+                runsAntigravity),
           ),
           ...(hostId !== LOCAL_HOST_ID && hostSharedLazy() ? (["shared-lazy"] as const) : []),
         ],

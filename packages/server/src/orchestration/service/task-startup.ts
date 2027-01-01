@@ -94,7 +94,7 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
           : `The orchestrator's ${own.missing === undefined ? "default " : ""}model can't run here: ${missing}. It opens on ${workerModelLabel(model)} instead.`;
       if (fullOnlyOrchestrator(model.agent) && own.model === undefined)
         return yield* new InvalidState({
-          message: `Select ${kindName(model.agent)} explicitly for a workspace that allows pushes and merges, or choose Claude Code or Codex.`,
+          message: `Select ${kindName(model.agent)} explicitly for a workspace that allows pushes and merges, or choose Claude Code, Codex, OpenCode or Antigravity.`,
         });
       if (!admittedForRole(model.agent, "orchestrator"))
         return yield* new InvalidState({

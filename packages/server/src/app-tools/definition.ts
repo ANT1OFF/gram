@@ -130,6 +130,12 @@ export interface AppToolDefinition<S extends ToolInput = ToolInput, T = S["Type"
    */
   sharedCard?(threadId: ThreadId, target: T): Effect.Effect<SharedCard | undefined>;
   /**
+   * Told how the ask for a call ended: it was answered (by the mode too, where that asks nobody),
+   * or its card went with nobody's answer, as the agent gave up on the call, its turn ended or
+   * Gram withdrew it.
+   */
+  cardEnded?(threadId: ThreadId, target: T, how: "answered" | "unanswered"): Effect.Effect<void>;
+  /**
    * Every call raises a card for that call alone, in every mode, for every audience and at every
    * autonomy: `bypassPermissions`, an earlier answer and `delegatedAtFullAutonomy` don't lift it,
    * and `needsApproval` isn't read. For a call that publishes what only the user can vouch for,

@@ -37,7 +37,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { AgentHosts } from "./agent-hosts.ts";
 import {
-  FAKE_CAPABILITIES,
+  fakeCapabilities,
   FAKE_MODELS,
   type FakeMcpServers,
   rejectedSteer,
@@ -941,7 +941,7 @@ export const makeFakeAgentAdapter = (
           ),
         switchAttemptReleased: (id) =>
           Effect.sync(() => releasedSwitches.has(id) || neverStartedSwitches.has(id)),
-        capabilities: { ...FAKE_CAPABILITIES, steer: steerSupported },
+        capabilities: { ...fakeCapabilities(kind), steer: steerSupported },
         open,
         listModels: () =>
           modelDiscoveryFailure === undefined

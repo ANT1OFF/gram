@@ -12,6 +12,15 @@ import { HostDiskId } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { RESUME_STALL_MS } from "./budgets.ts";
+import {
+  FoundNothingByFolder,
+  holdsFor,
+  type LookedFor,
+  ofFolder,
+  ofThread,
+  withNothing,
+  withoutNothing,
+} from "./found-nothing.ts";
 import { cutHostText, STOP_HOLD_MS } from "./stop.ts";
 
 /** How long after a readied machine's hold its sessions are still waited for as a stopped one's. */
@@ -157,6 +166,8 @@ export const MachineMarks = Schema.Struct({
   /** The folders a person was told can't be saved, each with its cause, oldest first. */
   toldUnsaved: Schema.optionalKey(Schema.Array(Schema.String)),
   kept: Schema.optionalKey(Schema.Record(Schema.String, KeptRecordStored)),
+  /** Folders the remote was asked for and held nothing of (`foundNothing`), oldest first. */
+  nothing: Schema.optionalKey(FoundNothingByFolder),
   /** The disk its host last said it runs on, the start of the host that said it, and when. */
   disk: Schema.optionalKey(
     Schema.Struct({ id: HostDiskId, boot: Schema.optionalKey(HostDiskId), at: Schema.Number }),
@@ -227,6 +238,31 @@ export interface StopMarks {
   readonly keep: (id: HostId, threadId: ThreadId, cwd: string, record: KeptRecord) => void;
   /** What the last stop that kept anything of the folder said; kept when a stop is taken back. */
   readonly keptOf: (id: HostId, threadId: ThreadId, cwd: string) => KeptRecord | undefined;
+  /**
+   * The remote was reached and held nothing of the thread's folder `cwd`, which isn't on the disk:
+   * resumes needn't ask it again (`knownNothing`), this Gram's restarts and the machine's new disks
+   * included. Only for a folder no stop is known to have kept work of. Forgotten once work of it is
+   * kept (`keep`), the folder is back or there (`folderDone`, `askAgain`), a person writes to its
+   * thread (`lookAgain`), or `FOUND_NOTHING_FOR_MS` pass. Never said of a look that failed.
+   */
+  readonly foundNothing: (
+    id: HostId,
+    threadId: ThreadId,
+    cwd: string,
+    looked: LookedFor,
+    generation: number,
+  ) => void;
+  /** Whether `foundNothing` was said of the folder for this very question, and still counts. */
+  readonly knownNothing: (
+    id: HostId,
+    threadId: ThreadId,
+    cwd: string,
+    looked: LookedFor,
+  ) => boolean;
+  /** The folder `cwd` is or may be on the machine's disk, or is asked for: `foundNothing` is over. */
+  readonly askAgain: (id: HostId, cwd: string) => void;
+  /** The thread is wanted or saved: the next resume of any machine asks for its folders again. */
+  readonly lookAgain: (threadId: ThreadId) => void;
   /**
    * The machine was readied to stop now, these threads' sessions put to rest for it. `cut` are at
    * work with every folder saved (`cutOf`); `unsaved` are at work without, which takes back what an
@@ -389,7 +425,7 @@ export interface StopMarks {
   readonly isFolderConfirmed: (id: HostId, cwd: string) => boolean;
   /** A session of this thread waits for the machine's resume: its folders go first. */
   readonly awaiting: (id: HostId, threadId: ThreadId) => void;
-  /** The threads a session waits on the machine's resume for, as `awaiting` said. */
+  /** The threads a session waits on the machine's resume for, the one asked for last at the end. */
   readonly awaited: (id: HostId) => ReadonlySet<ThreadId>;
   /** The stop was taken back: nothing is remembered of it, but a resume owed stays owed. */
   readonly cancel: (id: HostId) => void;
@@ -512,6 +548,12 @@ export const makeStopMarks = (
     }
   };
 
+  const forgetNothing = (id: HostId, dropped: (key: string) => boolean) => {
+    const record = get(id);
+    const next = withoutNothing(record, dropped);
+    if (next !== record) note(id, next);
+  };
+
   const stopOf = (record: MachineMarks) => {
     const stop = record.stop;
     return stop === undefined || stop.left || now() - stop.at < holdMs ? stop : undefined;
@@ -618,7 +660,11 @@ export const makeStopMarks = (
       savedDiffs.set(id, diffs);
       const entries = Object.entries(get(id).kept ?? {}).filter(([each]) => each !== key);
       entries.push([key, bare]);
-      note(id, { ...get(id), kept: Object.fromEntries(entries.slice(-KEPT_FOLDERS_MAX)) });
+      note(id, {
+        ...get(id),
+        kept: Object.fromEntries(entries.slice(-KEPT_FOLDERS_MAX)),
+      });
+      stopMarks.lookAgain(threadId);
     },
     keptOf: (id, threadId, cwd) => {
       const key = folder(threadId, cwd);
@@ -626,6 +672,21 @@ export const makeStopMarks = (
       if (bare === undefined) return undefined;
       const saved = savedDiffs.get(id)?.get(key);
       return saved === undefined ? bare : { ...bare, saved };
+    },
+    foundNothing: (id, threadId, cwd, looked, generation) => {
+      const record = get(id);
+      const key = folder(threadId, cwd);
+      if (!current(id, generation) || record.kept?.[key] !== undefined) return;
+      note(id, { ...record, nothing: withNothing(record.nothing, key, looked, now()) });
+    },
+    knownNothing: (id, threadId, cwd, looked) => {
+      const record = get(id);
+      const key = folder(threadId, cwd);
+      return record.kept?.[key] === undefined && holdsFor(record.nothing?.[key], looked, now());
+    },
+    askAgain: (id, cwd) => forgetNothing(id, ofFolder(cwd)),
+    lookAgain: (threadId) => {
+      for (const id of records.keys()) forgetNothing(id, ofThread(threadId));
     },
     stopped: (id, threads, cut = [], unsaved = [], turns = {}) => {
       const record = get(id);
@@ -819,11 +880,12 @@ export const makeStopMarks = (
     },
     folderDone: (id, cwd, generation) => {
       if (!current(id, generation)) return;
-      const record = get(id);
+      const was = get(id);
+      const record = withoutNothing(was, ofFolder(cwd));
       const owedThere = record.owedFolders?.includes(cwd) === true;
       const owed = record.owed;
       const confirm = owed !== undefined && owed.confirmed?.includes(cwd) !== true;
-      if (!owedThere && !confirm) return;
+      if (!owedThere && !confirm && record === was) return;
       commit(id, {
         ...record,
         ...(owedThere
@@ -838,6 +900,7 @@ export const makeStopMarks = (
     isFolderConfirmed: (id, cwd) => get(id).owed?.confirmed?.includes(cwd) === true,
     awaiting: (id, threadId) => {
       const set = threadsAwaiting.get(id) ?? new Set<ThreadId>();
+      set.delete(threadId);
       set.add(threadId);
       threadsAwaiting.set(id, set);
     },

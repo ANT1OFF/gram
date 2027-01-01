@@ -36,7 +36,8 @@ env:
 
 # GitHub-hosted arm64 runners. Every native dependency (sherpa-onnx, node-pty, Electron, the
 # oxc/rolldown/lightningcss/tailwind bindings, native TypeScript) and Playwright's Chromium ship
-# linux-arm64 builds.
+# linux-arm64 builds. A cold frozen Bun install on the hosted runners beats downloading and
+# expanding the entire Bun cache first. Keep the smaller browser and packaging caches separate.
 #
 # On a pull request, `classify` picks the lanes its diff can affect (packages/git/src/ci-policy.ts):
 # prose alone runs only `docs`; other changes run `check static` and whichever of the Vitest, macOS
@@ -139,11 +140,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      # Cache downloads only, never source or build results.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: gram-bun-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '.bun-version', '.node-version') }}
       # The static check starts with bun install --frozen-lockfile.
       - run: node tools/check/run.mjs --only static
       - run: bun run build:bundles
@@ -174,11 +170,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      # Cache downloads only, never source or build results.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: gram-bun-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '.bun-version', '.node-version') }}
       - run: bun install --frozen-lockfile
       - run: node tools/check/run.mjs --only tests --shard "${{ matrix.shard }}/2"
 
@@ -209,16 +200,18 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      # Cache downloads only, never source or build results.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: gram-bun-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '.bun-version', '.node-version') }}
       - run: bun install --frozen-lockfile
+      # The installed Playwright version pins the browser revisions. Unrelated lockfile changes
+      # can reuse them. The install step still supplies any missing binaries or system packages.
+      - id: playwright
+        working-directory: apps/web
+        run: |
+          version=$(node -p "require('@playwright/test/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: gram-chromium-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          key: gram-chromium-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
       # --with-deps installs Chromium's system libraries even when the browser came from cache.
       - run: bun run playwright install --with-deps ${{ needs.classify.outputs.browser == 'focused' && '--only-shell' || '' }} chromium
         working-directory: apps/web
@@ -234,10 +227,10 @@ jobs:
         run: bun run --filter @gram/web e2e --shard="$SHARD/8" --workers=1
         env:
           GRAM_E2E_SERVER: preview
-      # The embeddable package's acceptance run, in one shard: the package is built as it ships and
+      # Use the shortest full shard for the extra build. The package is built as it ships and
       # mounted by a separate app that adds pages of its own (docs/EMBEDDED_WEB_APP.md).
       - name: Mount the embeddable package in another app
-        if: env.SHARD == '1' && needs.classify.outputs.browser != 'focused'
+        if: env.SHARD == '7' && needs.classify.outputs.browser != 'focused'
         run: bun run --filter @gram/web e2e:embed
       - name: Upload the Playwright report and traces
         if: failure()
@@ -402,11 +395,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      # Cache downloads only, never source or build results.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: gram-bun-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '.bun-version', '.node-version') }}
       - run: bun install --frozen-lockfile
       - run: node tools/check/run.mjs --only tests --shard "${{ matrix.shard }}/3"
 
@@ -429,11 +417,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      # Cache downloads only, never source or build results.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: gram-bun-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '.bun-version', '.node-version') }}
       - name: Identify packaging download versions
         id: packaging-cache
         run: node tools/packaging/cache.mjs --key
@@ -498,11 +481,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      # Cache downloads only, never source or build results.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: gram-bun-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '.bun-version', '.node-version') }}
       - name: Identify packaging download versions
         id: packaging-cache
         run: node tools/packaging/cache.mjs --key

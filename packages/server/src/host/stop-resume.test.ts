@@ -24,13 +24,12 @@ import {
   type RestoreRequest,
 } from "./stop.ts";
 import { cloneIdentityOf, cloneUrlOf } from "./repos.ts";
+import { BLOCKED_RETRY_MS, resumeOwedMachines } from "./resume-owed.ts";
 import {
   keepThreadWork,
   prepareStop,
   resumeHost,
   restoreFromBranch,
-  BLOCKED_RETRY_MS,
-  resumeOwedMachines,
   savedDiffOf,
   type StopResumeDeps,
 } from "./stop-resume.ts";

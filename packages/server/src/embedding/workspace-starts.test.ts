@@ -265,8 +265,8 @@ describe.skipIf(!hasGit)("a workspace a person signed in outside starts", GIT_HE
           const control = yield* FakeAgentControl;
           expect(control.sessions).toHaveLength(0);
 
-          const model = { agent: "opencode", model: "nothing/here" };
-          const refused = yield* call({ ...start, model });
+          const model = { agent: "grok", model: "grok-4" };
+          const refused = yield* call({ ...start, model, autonomy: "supervised" });
           expect(refused.status).toBe(409);
           expect(refused.body.error).not.toBe("");
           expect(yield* orchestration.listWorkspaces).toHaveLength(0);

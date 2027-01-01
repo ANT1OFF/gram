@@ -62,6 +62,31 @@ describe("a fork's first resume", () => {
       }),
   );
 
+  it.effect("says whether the source still ends where the fork was made", () =>
+    Effect.gen(function* () {
+      const copied = [reply("m1", "sdk-1"), launch("q1")];
+      const ended = (source: ReadonlyArray<GramUIMessage>) =>
+        Effect.gen(function* () {
+          const { store } = storeOf(copied, ["q1"]);
+          const both = {
+            ...store,
+            lastMessages: (threadId: ThreadId, count: number) =>
+              Effect.succeed((threadId === THREAD ? copied : source).slice(-count)),
+          } as unknown as ThreadStoreShape;
+          const from = { threadId: "source" as ThreadId, agentSessionId: "source-session" };
+          const options = yield* makeResumePlans({ store: both }).resumeOptions(
+            { ...fork, forkedFrom: from },
+            undefined,
+          );
+          return options.forkAtEnd;
+        });
+      expect(yield* ended([reply("m1", "sdk-1")])).toBe(true);
+      expect(yield* ended([reply("m1", "sdk-1"), reply("m2", "sdk-2")])).toBeUndefined();
+      expect(yield* ended([reply("m1", "sdk-1"), launch("asked")])).toBeUndefined();
+      expect(yield* ended([])).toBeUndefined();
+    }),
+  );
+
   it.effect("reads further back past more markers than one window holds", () =>
     Effect.gen(function* () {
       const history = [

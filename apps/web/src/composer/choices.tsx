@@ -416,7 +416,10 @@ function Section({
         {unavailable ? "Not available" : section.named}
       </span>
       {hint && (
-        <kbd aria-hidden className="shrink-0 font-mono text-caption text-muted-foreground">
+        <kbd
+          aria-hidden
+          className="shrink-0 font-mono text-caption text-muted-foreground phone:hidden"
+        >
           {hint}
         </kbd>
       )}

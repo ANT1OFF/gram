@@ -52,6 +52,11 @@ export interface AcpMapperOptions {
   /** The error a turn the agent declined ends with. */
   readonly refusal: string;
   /**
+   * Whether a finished reply carries an id to fork at. ACP gives none, so it is Gram's own, which
+   * says only which reply a fork was made at, never a place the agent can resume at.
+   */
+  readonly namesReplies?: boolean;
+  /**
    * An update ACP doesn't define, or one the agent reads its own way, during a turn; `true` when it
    * took it, so the mapper doesn't log it as dropped.
    */
@@ -420,6 +425,13 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
         );
       }
       endStep(t, out);
+      if (options.namesReplies === true)
+        out.push(
+          chunk(t, {
+            type: "message-metadata",
+            messageMetadata: { agentMessageIds: [t.messageId] },
+          }),
+        );
       out.push(chunk(t, { type: "finish" }));
       turn = undefined;
     }

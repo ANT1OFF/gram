@@ -615,3 +615,35 @@ export const outwardHedges = (command: string): OutwardHedges => {
   }
   return { dryRun, autoMerge };
 };
+
+const GIT_REACHES: ReadonlySet<string> = new Set(["push", "subtree", "config", "remote"]);
+
+/**
+ * Whether a saved approval for shell commands matching `pattern` (`git push *`, `bash *`) could let
+ * an outward command run unasked. It leans towards yes: a pattern whose program or subcommand is
+ * itself a wildcard, one that runs another command (`bash`, `env`, `timeout`), and any of `git` or
+ * `gh` that doesn't name a subcommand Gram knows to stay inside.
+ */
+export const mayGrantOutward = (pattern: string): boolean => {
+  const wild = pattern.search(/[*?]/);
+  const literal = wild === -1 ? pattern : pattern.slice(0, wild);
+  if (isOutwardCommand(literal)) return true;
+  const words = literal.split(/\s+/).filter((word) => word !== "");
+  if (wild !== -1 && !/\s$/.test(literal)) words.pop();
+  const [head, ...rest] = words;
+  if (head === undefined) return true;
+  const name = binaryName(head);
+  if (KEYWORDS.has(head) || ASSIGNMENT.test(head) || WRAPPERS.has(name) || SHELLS.has(name))
+    return true;
+  if (name === "eval") return true;
+  const [first, second] = rest;
+  if (name === "git") return first === undefined || first.startsWith("-") || GIT_REACHES.has(first);
+  if (name === "gh")
+    return (
+      first === undefined ||
+      second === undefined ||
+      first === "api" ||
+      rest.some((w) => w.startsWith("-"))
+    );
+  return false;
+};

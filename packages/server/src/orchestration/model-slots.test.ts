@@ -414,15 +414,18 @@ describe.skipIf(!hasGit)("with the recommended setup on", () => {
     ),
   );
 
-  it.each(["antigravity", "grok"] as const)(
-    "keeps a %s chat default out of new workspaces unless explicitly selected",
-    (agent) => {
-      const model = { agent, model: "test" } as const;
-      const agents = { ...DEFAULT_SETTINGS.agents, defaultModel: model };
-      expect(subscriptionTaskCharter(agents, "full")).not.toHaveProperty("orchestratorModel");
-      expect(subscriptionTaskCharter(agents, "full", model).orchestratorModel).toEqual(model);
-    },
-  );
+  it("keeps a Grok chat default out of new workspaces unless explicitly selected", () => {
+    const model = { agent: "grok", model: "test" } as const;
+    const agents = { ...DEFAULT_SETTINGS.agents, defaultModel: model };
+    expect(subscriptionTaskCharter(agents, "full")).not.toHaveProperty("orchestratorModel");
+    expect(subscriptionTaskCharter(agents, "full", model).orchestratorModel).toEqual(model);
+  });
+
+  it("lets an Antigravity chat default lead new workspaces", () => {
+    const model = { agent: "antigravity", model: "test" } as const;
+    const agents = { ...DEFAULT_SETTINGS.agents, defaultModel: model };
+    expect(subscriptionTaskCharter(agents, "full").orchestratorModel).toEqual(model);
+  });
 
   it("gives a new workspace a Lead orchestrator and one of each tier", () => {
     const agents = { ...DEFAULT_SETTINGS.agents, recommendedSetup: { enabled: true } };

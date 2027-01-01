@@ -89,8 +89,8 @@ export function PaletteEditor({ store = themeStore }: { store?: ThemeStore }) {
         {editable ? "." : " (built in: save your changes as a new palette)."}
       </p>
 
-      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]">
-        <div className="grid content-start gap-2 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]">
+        <div className="grid grid-cols-1 content-start gap-2 sm:grid-cols-2">
           {SEED_TOKEN_KEYS.map((key) => (
             <SeedField
               key={key}
@@ -194,7 +194,7 @@ export function PaletteEditor({ store = themeStore }: { store?: ThemeStore }) {
                   setName(event.target.value);
                   setShowProblem(false);
                 }}
-                className="h-8 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2 text-reading outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-danger"
+                className="h-8 min-w-0 flex-1 phone:h-11 rounded-md border border-border bg-transparent px-2 text-reading outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-danger"
               />
               <Button size="sm" variant="outline" type="submit">
                 Save as…
@@ -237,7 +237,7 @@ function SeedField({
         aria-label={`${label} swatch`}
         value={value}
         onChange={(event) => onChange(normalizeHex(event.target.value))}
-        className="size-7 shrink-0 cursor-pointer rounded-md border border-border bg-transparent p-0.5"
+        className="size-7 shrink-0 cursor-pointer phone:size-11 rounded-md border border-border bg-transparent p-0.5"
       />
       <label htmlFor={id} className="w-20 shrink-0 text-meta">
         {label}
@@ -251,7 +251,7 @@ function SeedField({
           setText(event.target.value);
           if (isHex(event.target.value)) onChange(normalizeHex(event.target.value));
         }}
-        className="h-7 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2 font-mono text-meta outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-danger"
+        className="h-7 min-w-0 flex-1 phone:h-11 rounded-md border border-border bg-transparent px-2 font-mono text-meta outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-danger"
       />
     </div>
   );

@@ -30,7 +30,7 @@ was applied that this version doesn't know. A profile that is refused leaves not
 | `role`         | `worker`, or `orchestrator` with the workspace's name          | `worker` when absent. `orchestrator` starts the orchestrator of a workspace made for it ([An orchestrator](#an-orchestrator)).                                                                  |
 | `workerModels` | A list of `{ agent, model, effort? }`, or absent               | For an orchestrator: what its workers may run on beside the profile's model.                                                                                                                    |
 | `replies`      | `sent`, or absent                                              | The agent sends what it tells the person with `message_user` ([below](#answers-that-are-sent)).                                                                                                 |
-| `unattended`   | `true`, or absent                                              | Nobody is there to answer its cards: one left open for 30 minutes is declined, and the agent is told to go on without it. A form only a person can fill in stays.                               |
+| `unattended`   | `true`, or absent                                              | Nobody is there to answer its cards: one left open for 10 minutes, a restart included, is declined, and the agent is told to go on without it. A form only a person can fill in stays.          |
 | `commands`     | `none`, or absent                                              | The thread's sessions run no commands ([No commands](#no-commands)).                                                                                                                            |
 | `sharedFolder` | `none`, or absent                                              | The thread has no part in its workspace's shared folder: its sessions aren't given it, and the `shared_*` tools say it has none. For a thread that reads what strangers wrote.                  |
 
@@ -391,6 +391,10 @@ Content-Type: application/json
   one the thread was started from, for a thread that ran no commands (`"commands": "none"`) and may
   now: only the charter and `commands` may differ. `continueWith` is what the thread is told as its
   turn is carried on, in place of Gram's words for a lost machine.
+- **A thread started on an older server.** A platform leaves out of a start what the server doesn't
+  know yet. Given again after the server is updated, the whole profile still counts as the one the
+  thread was started from when it only adds `replies`, `unattended`, `sharedFolder` or fallbacks on
+  another agent, and the thread keeps those from then on. Any other difference is refused.
 - **The answer.** `{ "threadId": "...", "hostId": "...", "moved": true }`. `moved` is false for a
   thread on that machine already. Refusals are as for a start: `409` with `{ "error": "..." }`,
   `400` for a body that isn't the shape, `404` with the hosted features off.

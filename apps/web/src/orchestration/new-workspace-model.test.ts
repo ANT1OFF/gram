@@ -38,7 +38,7 @@ describe("subscription workspace defaults", () => {
     },
   );
 
-  it.each(["antigravity", "grok"] as const)(
+  it.each(["grok"] as const)(
     "discovers Claude or Codex and never implicitly selects a %s chat default",
     (agent) => {
       const settings = {

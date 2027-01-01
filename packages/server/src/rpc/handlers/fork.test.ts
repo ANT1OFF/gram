@@ -236,6 +236,49 @@ describe.skipIf(!hasGit)("a cold fork's browser", () => {
 });
 
 describe.skipIf(!hasGit)("thread.fork", () => {
+  it.live(
+    "forks an Antigravity thread whose replies carry only Gram's own ids, and won't rewind it",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const runtimes = yield* ThreadRuntimes;
+        const handlers = yield* threadHandlers;
+        const { source, messages } = yield* coldSource(yield* tempRepo);
+        const { codexHome: _home, ...rest } = source;
+        const thread: Thread = {
+          ...rest,
+          id: randomUUID() as ThreadId,
+          model: { agent: "antigravity", model: "gemini-4-carbon" },
+        };
+        yield* store.insertThread(thread);
+        const own = messages.map((m) => message(`${m.id}-agy`, m.role as "user", "said", [m.id]));
+        for (const m of own) yield* store.upsertMessage(thread.id, m);
+
+        const firstReply = own[1]!.id as MessageId;
+        const refused = yield* handlers["thread.rewind"]({
+          threadId: thread.id,
+          toMessageId: firstReply,
+          files: false,
+        }).pipe(Effect.flip);
+        expect(refused).toMatchObject({ _tag: "InvalidState" });
+        expect(yield* store.listMessages(thread.id)).toHaveLength(4);
+
+        const earlier = yield* handlers["thread.fork"]({
+          threadId: thread.id,
+          fromMessageId: firstReply,
+        });
+        expect(yield* store.listMessages(earlier.id)).toHaveLength(2);
+
+        const whole = yield* handlers["thread.fork"]({ threadId: thread.id });
+        yield* runtimes.send(whole.id, { text: "on" });
+        expect((yield* forkSession(whole.id)).options).toMatchObject({
+          resumeId: "source-session",
+          fork: true,
+          forkAtEnd: true,
+        });
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.live("forks at the latest message into the source checkout and forks the session lazily", () =>
     Effect.gen(function* () {
       const store = yield* ThreadStore;

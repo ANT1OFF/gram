@@ -34,6 +34,7 @@ import {
 } from "./move-repositories.ts";
 import { NOT_PLACED_HERE, placesOn as sharedPlacesOn } from "./own-folder.ts";
 import { NAME_A_MACHINE, PROFILES_OFF, refuse, SUPPLIED_ID } from "./refusals.ts";
+import { asKeptBefore, startedFrom } from "./profile-match.ts";
 import type { ProfileRepositories } from "./repositories.ts";
 import { sameValue } from "./same-value.ts";
 
@@ -223,12 +224,13 @@ export const makeThreadMover = ({
             const decoded = decodeThreadProfile(value);
             if (!decoded.ok)
               return yield* refuse(`That profile can't be applied. ${decoded.problems.join(" ")}`);
-            const given = profileBindingOf(decoded.profile);
-            if (!sameValue(given, thread.profile)) {
-              if (options.replaceProfile !== true || !givesCommandsBack(thread.profile, given))
-                return yield* refuse("That isn't the profile the thread was started from.");
-              binding = given;
-            }
+            if (
+              !startedFrom(thread.profile, decoded.profile) &&
+              (options.replaceProfile !== true ||
+                !givesCommandsBack(thread.profile, asKeptBefore(thread.profile, decoded.profile)))
+            )
+              return yield* refuse("That isn't the profile the thread was started from.");
+            binding = profileBindingOf(decoded.profile);
             files = profileFilesOf(decoded.profile);
             const { workplace } = decoded.profile;
             if (workplace.kind === "repositories")

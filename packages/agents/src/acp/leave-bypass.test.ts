@@ -4,6 +4,7 @@ import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vitest";
 import { makeAntigravityHost } from "../antigravity/session.ts";
 import { makeGrokHost } from "../grok/session.ts";
+import { ownedGeminiDir } from "../testing/antigravity-agent.ts";
 import type { StartAcpAgent } from "./connection.ts";
 
 describe.each(["antigravity", "grok"] as const)("%s leaving Bypass", (agent) => {
@@ -46,7 +47,7 @@ describe.each(["antigravity", "grok"] as const)("%s leaving Bypass", (agent) => 
             newMessageId: () => MessageId.make("m"),
           };
           const host = yield* agent === "antigravity"
-            ? makeAntigravityHost({ ...config, geminiDir: "/data/antigravity-owned-home/.gemini" })
+            ? makeAntigravityHost({ ...config, geminiDir: ownedGeminiDir() })
             : makeGrokHost({ ...config, homeFolder: "/data/grok-owned-home" });
           const session = yield* host.open({
             threadId: ThreadId.make("t"),

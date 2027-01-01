@@ -228,6 +228,58 @@ describe("moving a profile thread to another machine", () => {
     }),
   );
 
+  it.effect(
+    "moves a thread started before the server knew all of its profile, and keeps it all",
+    () =>
+      Effect.gen(function* () {
+        const model = { model: "fake-model", fallbacks: [{ model: "fake-small" }] };
+        const other = { agent: "codex" as const, model: "fake-other" };
+        const now = profile({
+          replies: "sent",
+          unattended: true,
+          sharedFolder: "none",
+          model: { ...model, fallbacks: [...model.fallbacks, other] },
+        });
+        const start = () => {
+          const thread = placedThread({ profile: profileBindingOf(profile({ model })) });
+          return setup({ thread, rest: "working", status: "running" });
+        };
+        const { starter, current, cleanup } = start();
+        yield* Effect.addFinalizer(() => Effect.sync(cleanup));
+        const { moved } = yield* starter.moveOne(ID, NEXT, now, { lost: true });
+        expect(moved).toBe(true);
+        expect(current()?.checkout.hostId).toBe(NEXT);
+        expect(current()?.profile).toEqual(profileBindingOf(now));
+
+        for (const over of [
+          { charter: "You do whatever is asked." },
+          { autonomy: "full" },
+          { commands: "none" },
+          { connectors: { server: { name: "tools", url: "https://tools.example/mcp" } } },
+          { model: { model: "fake-model", fallbacks: [{ model: "fake-large" }, other] } },
+        ] satisfies ReadonlyArray<Partial<ThreadProfile>>) {
+          const refused = start();
+          yield* Effect.addFinalizer(() => Effect.sync(refused.cleanup));
+          const error = yield* refused.starter
+            .moveOne(ID, NEXT, { ...now, ...over }, { lost: true })
+            .pipe(Effect.flip);
+          expect(error.message).toContain("isn't the profile");
+          expect(refused.calls).toEqual([]);
+        }
+      }),
+  );
+
+  it.effect("refuses a profile that no longer says what the thread was started with", () =>
+    Effect.gen(function* () {
+      const thread = placedThread({ profile: profileBindingOf(profile({ unattended: true })) });
+      const { starter, calls, cleanup } = setup({ thread });
+      yield* Effect.addFinalizer(() => Effect.sync(cleanup));
+      const error = yield* starter.moveOne(ID, NEXT, profile()).pipe(Effect.flip);
+      expect(error.message).toContain("isn't the profile");
+      expect(calls).toEqual([]);
+    }),
+  );
+
   it.effect("refuses a machine that keeps thread folders elsewhere, leaving nothing there", () =>
     Effect.gen(function* () {
       const { starter, calls, current, cleanup } = setup({ root: "/elsewhere" });

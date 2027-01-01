@@ -83,6 +83,19 @@ const labelOf = (render: ButtonPrimitive.Props["render"], children: ReactNode): 
     ? render.props.children
     : children;
 
+const FINGER_AROUND =
+  "relative phone:after:absolute phone:after:top-1/2 phone:after:left-1/2 phone:after:h-full phone:after:min-h-11 phone:after:w-full phone:after:min-w-11 phone:after:-translate-x-1/2 phone:after:-translate-y-1/2";
+
+const forFingers = (
+  className: unknown,
+  { variant, size }: Pick<VariantProps<typeof buttonVariants>, "variant" | "size">,
+): string | undefined => {
+  const growsWithItsWords = typeof className === "string" && /(^|\s)h-auto(\s|$)/.test(className);
+  if (variant === "link" && growsWithItsWords) return `phone:h-auto phone:px-0 ${FINGER_AROUND}`;
+  if (size === "xs" || size === "icon-xs" || size === "icon-sm") return FINGER_AROUND;
+  return growsWithItsWords ? "phone:h-auto phone:min-h-11" : undefined;
+};
+
 function Button({
   className,
   variant = "default",
@@ -136,7 +149,11 @@ function Button({
     <ButtonPrimitive
       data-slot="button"
       data-pending={busy ? (slow ? "shown" : "") : undefined}
-      className={cn(buttonVariants({ variant, size, className }))}
+      className={cn(
+        buttonVariants({ variant, size }),
+        forFingers(className, { variant, size }),
+        className,
+      )}
       title={tip ? undefined : title}
       {...props}
       {...(labelled === undefined ? {} : { render: labelled })}

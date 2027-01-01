@@ -4,6 +4,7 @@ import { useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } fro
 import { ChoiceCheck } from "@/components/choice-check";
 import { Button } from "@/components/ui/button";
 import { useLayoutSync } from "@/lib/effects";
+import { lazyPart } from "@/lib/lazy-part";
 import { SEGMENT, SEGMENT_SLAB } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 import { SegmentSlab } from "@/motion/segment-slab";
@@ -18,7 +19,6 @@ import { OPTION_GROUP, SEGMENT_ROOMY, SettingRow } from "./fields";
 import { SettingDescription } from "./help-tip";
 import { GradientPaletteControl, LookRows } from "./look-section";
 import { paletteChoices, type PaletteChoice } from "./palette-choices";
-import { PaletteEditor } from "./palette-editor";
 import { SearchScope, useSettingSearch } from "./search-scope";
 import { GROUP_TITLE, SettingsGroup } from "./settings-group";
 import { useThemeAttributes, useThemePrefs } from "./use-theme-prefs";
@@ -75,6 +75,8 @@ export function ThemeRows() {
   );
 }
 
+const paletteEditor = lazyPart(() => import("./palette-editor"));
+
 const PALETTE_HINT = "Each has a light and a dark version; Mode picks which one shows.";
 const PALETTE_EDITOR_KEYWORDS = ["custom palette", "edit palette", "colour", "color", "seed"];
 
@@ -84,14 +86,15 @@ const PALETTE_EDITOR_KEYWORDS = ["custom palette", "edit palette", "colour", "co
  */
 export function PaletteSections({ children }: { children?: ReactNode }) {
   const [editing, setEditing] = useState(false);
+  const panel = paletteEditor.useModule(editing);
   const editor = useRef<HTMLDivElement>(null);
   const editColours = () => {
     editor.current?.scrollIntoView({ block: "nearest" });
     setEditing(true);
   };
   useLayoutSync(() => {
-    if (editing) editor.current?.scrollIntoView({ block: "nearest" });
-  }, [editing]);
+    if (editing && panel) editor.current?.scrollIntoView({ block: "nearest" });
+  }, [editing, panel]);
   const [gradientEditing, setGradientEditing] = useState(false);
   return (
     <>
@@ -105,7 +108,7 @@ export function PaletteSections({ children }: { children?: ReactNode }) {
       {editing && (
         <div ref={editor} className="flex flex-col gap-2">
           <SearchScope label="Edit colours" keywords={PALETTE_EDITOR_KEYWORDS}>
-            <PaletteEditor />
+            {panel ? <panel.PaletteEditor /> : <span role="status">Loading colours…</span>}
           </SearchScope>
           <Button
             size="sm"

@@ -1,16 +1,23 @@
 import {
   type AgentEvent,
   type ApprovalRequest,
+  type ApprovalScope,
   type GramUIMessageChunk,
   type MessageId,
   RequestId,
   type TokenUsage,
 } from "@gram/contracts";
 
+import * as Predicate from "effect/Predicate";
+
+import { connectorToolName, type OpenCodeConnectorTool } from "./gate.ts";
+import { questionOf } from "./questions.ts";
 import {
+  contentImages,
   contentText,
   errorOf,
   field,
+  formOf,
   permissionOf,
   tokensOf,
   type OpenCodeEvent,
@@ -121,7 +128,7 @@ const actionInput = (permission: OpenCodePermission): Readonly<Record<string, un
   const subject = permission.resources.join(" ");
   switch (permission.action) {
     case "shell":
-      return { command: subject };
+      return { command: permission.resources.join("\n") };
     case "webfetch":
       return { url: subject };
     case "websearch":
@@ -155,6 +162,15 @@ export interface OpenCodeMapperOptions {
   readonly newMessageId: () => MessageId;
   /** The OpenCode session this thread runs; events of any other are ignored. */
   readonly sessionId: string;
+  /** The MCP tool a tool name or action is, so it is shown by the name Gram knows it by. */
+  readonly connector?: (name: string) => OpenCodeConnectorTool | undefined;
+}
+
+/** What a request's card offers, which the session decides (`verdictOn`). */
+export interface OpenCodeCard {
+  /** A subagent's own request, which stays up when the thread's turn ends. */
+  readonly helper?: boolean;
+  readonly scopes?: ReadonlyArray<ApprovalScope>;
 }
 
 interface Turn {
@@ -166,8 +182,14 @@ interface Turn {
 }
 
 export interface OpenCodeMapper {
-  /** `helper`: a subagent's own request, which stays up when the thread's turn ends. */
-  map(event: OpenCodeEvent, helper?: boolean): ReadonlyArray<AgentEvent>;
+  map(event: OpenCodeEvent, card?: OpenCodeCard): ReadonlyArray<AgentEvent>;
+  /** The tool and input a permission request is about, as its card shows them. */
+  callOf(permission: OpenCodePermission): {
+    readonly toolName: string;
+    readonly input: Readonly<Record<string, unknown>>;
+  };
+  /** How large the model's context is, which each turn's usage is told against. */
+  window(limit: number | undefined, compactsAt: number | undefined): void;
   /** The session sent a message: a turn that starts without one is the agent's own. */
   prompted(): void;
   /** The turn the user stopped, closed as interrupted. */
@@ -189,6 +211,15 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
   const calls = new Map<string, { name: string; input: Readonly<Record<string, unknown>> }>();
   let costUsd = 0;
   let tokens: TokenUsage | undefined;
+  let contextTokens: number | undefined;
+  let contextWindow: { contextWindow?: number; compactsAt?: number } = {};
+
+  const mapped = (name: string, input: Readonly<Record<string, unknown>>) => {
+    const connector = options.connector?.(name);
+    return connector === undefined || connector.guessed === true
+      ? toolFor(name, input)
+      : { name: connectorToolName(connector), input };
+  };
 
   const chunk = (t: Turn, c: GramUIMessageChunk): AgentEvent => ({
     type: "chunk",
@@ -223,8 +254,15 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
   const startStep = (t: Turn, assistantMessageId: string | undefined, out: Array<AgentEvent>) => {
     if (t.stepOpen) return;
     t.stepOpen = true;
-    if (assistantMessageId !== undefined && !t.steps.includes(assistantMessageId))
+    if (assistantMessageId !== undefined && !t.steps.includes(assistantMessageId)) {
       t.steps.push(assistantMessageId);
+      out.push(
+        chunk(t, {
+          type: "message-metadata",
+          messageMetadata: { agentMessageIds: [assistantMessageId] },
+        }),
+      );
+    }
     out.push(chunk(t, { type: "start-step" }));
   };
 
@@ -267,14 +305,16 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
         calls.delete(id);
         rawNames.delete(id);
       }
-      if (t.steps.length > 0)
-        out.push(
-          chunk(t, { type: "message-metadata", messageMetadata: { agentMessageIds: t.steps } }),
-        );
       out.push(chunk(t, { type: "finish" }));
       turn = undefined;
     }
-    if (tokens !== undefined) out.push({ type: "usage", tokens, costUsd });
+    if (tokens !== undefined)
+      out.push({
+        type: "usage",
+        tokens,
+        costUsd,
+        ...(contextTokens === undefined ? {} : { contextTokens, ...contextWindow }),
+      });
     tokens = undefined;
     for (const id of asked) out.push({ type: "requestResolved", requestId: RequestId.make(id) });
     asked.clear();
@@ -283,27 +323,55 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
     prompted = false;
   };
 
-  const approval = (permission: OpenCodePermission): ApprovalRequest => {
+  const callOf = (permission: OpenCodePermission) => {
+    const connector = options.connector?.(permission.action);
+    if (connector !== undefined) {
+      const input = permission.metadata?.["input"];
+      return {
+        toolName: connectorToolName(connector),
+        input: Predicate.isObject(input)
+          ? (input as Readonly<Record<string, unknown>>)
+          : { resources: permission.resources },
+      };
+    }
     const call = permission.source === undefined ? undefined : calls.get(permission.source.id);
-    const toolName = call?.name ?? ACTION_TOOLS[permission.action] ?? permission.action;
+    if (call === undefined || call.name === "execute" || Object.keys(call.input).length === 0)
+      return {
+        toolName: ACTION_TOOLS[permission.action] ?? permission.action,
+        input: actionInput(permission),
+      };
+    return { toolName: call.name, input: call.input };
+  };
+
+  const approval = (
+    permission: OpenCodePermission,
+    scopes: ReadonlyArray<ApprovalScope>,
+  ): ApprovalRequest => {
+    const { toolName, input } = callOf(permission);
     return {
       kind: "approval",
       id: RequestId.make(permission.id),
       ...(permission.source === undefined ? {} : { toolUseId: permission.source.id }),
       toolName,
       displayName: toolName,
-      input:
-        call !== undefined && Object.keys(call.input).length > 0
-          ? call.input
-          : actionInput(permission),
+      input,
       ...(permission.message === undefined ? {} : { description: permission.message }),
       suggestions: [],
-      scopes: ["once", "always"],
+      scopes,
     };
   };
 
-  const map = (event: OpenCodeEvent, helper = false): ReadonlyArray<AgentEvent> => {
+  const settled = (id: string | undefined, helper: boolean, out: Array<AgentEvent>): void => {
+    if (id === undefined || !(asked.delete(id) || helperAsked.delete(id))) return;
+    out.push({ type: "requestResolved", requestId: RequestId.make(id) });
+    if (asked.size + helperAsked.size > 0) return;
+    if (turn !== undefined) out.push({ type: "status", status: "running" });
+    else if (helper) out.push({ type: "status", status: "idle" });
+  };
+
+  const map = (event: OpenCodeEvent, card: OpenCodeCard = {}): ReadonlyArray<AgentEvent> => {
     const { data } = event;
+    const helper = card.helper === true;
     const session = field.string(data, "sessionID");
     if (session !== undefined && session !== options.sessionId) return [];
     const out: Array<AgentEvent> = [];
@@ -379,7 +447,7 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
         if (id === undefined || name === undefined) break;
         const t = ensureTurn(out);
         startStep(t, field.string(data, "assistantMessageID"), out);
-        const toolName = toolFor(name, {}).name;
+        const toolName = mapped(name, {}).name;
         t.tools.set(id, { name: toolName, done: false });
         calls.set(id, { name: toolName, input: {} });
         rawNames.set(id, name);
@@ -391,7 +459,7 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
         if (id === undefined) break;
         const t = ensureTurn(out);
         const raw = rawNames.get(id) ?? field.string(data, "name") ?? "tool";
-        const tool = toolFor(raw, field.record(data, "input") ?? {});
+        const tool = mapped(raw, field.record(data, "input") ?? {});
         if (!t.tools.has(id)) {
           t.tools.set(id, { name: tool.name, done: false });
           out.push(
@@ -423,6 +491,8 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
         if (t === undefined || id === undefined || tool === undefined || tool.done) break;
         tool.done = true;
         const text = contentText(data["content"]);
+        for (const image of contentImages(data["content"]))
+          out.push({ type: "toolImage", messageId: t.messageId, toolCallId: id, ...image });
         if (event.type === "session.tool.success") {
           out.push(
             chunk(t, {
@@ -449,6 +519,8 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
       case "session.step.failed": {
         const t = turn;
         if (t !== undefined) endStep(t, out);
+        const step = tokensOf(data["tokens"]);
+        if (step !== undefined) contextTokens = step.input + step.cache.read + step.cache.write;
         if (event.type === "session.step.failed") {
           const error = errorOf(data["error"]);
           if (error !== undefined)
@@ -485,20 +557,34 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
         cards.add(permission.id);
         out.push({
           type: "request",
-          request: { ...approval(permission), ...(helper ? { helper: true } : {}) },
+          request: {
+            ...approval(permission, card.scopes ?? ["once"]),
+            ...(helper ? { helper: true } : {}),
+          },
         });
         out.push({ type: "status", status: "awaitingApproval" });
         break;
       }
-      case "permission.replied": {
-        const id = field.string(data, "requestID");
-        if (id === undefined || !(asked.delete(id) || helperAsked.delete(id))) break;
-        out.push({ type: "requestResolved", requestId: RequestId.make(id) });
-        if (asked.size + helperAsked.size > 0) break;
-        if (turn !== undefined) out.push({ type: "status", status: "running" });
-        else if (helper) out.push({ type: "status", status: "idle" });
+      case "permission.replied":
+        settled(field.string(data, "requestID"), helper, out);
+        break;
+      case "form.created": {
+        const form = formOf(data["form"]);
+        const request = form === undefined ? undefined : questionOf(form);
+        const cards = helper ? helperAsked : asked;
+        if (request === undefined || cards.has(request.id)) break;
+        cards.add(request.id);
+        out.push({
+          type: "request",
+          request: { ...request, ...(helper ? { helper: true as const } : {}) },
+        });
+        out.push({ type: "status", status: "awaitingInput" });
         break;
       }
+      case "form.replied":
+      case "form.cancelled":
+        settled(field.string(data, "id"), helper, out);
+        break;
       case "session.model.selected": {
         const model = field.record(data, "model");
         const id = model === undefined ? undefined : field.string(model, "id");
@@ -528,6 +614,13 @@ export const makeOpenCodeMapper = (options: OpenCodeMapperOptions): OpenCodeMapp
 
   return {
     map,
+    callOf,
+    window: (limit, compactsAt) => {
+      contextWindow = {
+        ...(limit === undefined ? {} : { contextWindow: limit }),
+        ...(compactsAt === undefined ? {} : { compactsAt }),
+      };
+    },
     prompted: () => {
       prompted = true;
     },

@@ -906,6 +906,8 @@ export interface ThreadRuntimesShape {
     model?: ModelRef,
     options?: {
       readonly carryTurns?: boolean;
+      /** With `carryTurns`, on another agent: `renderFacts`'s, and twice the turns go over. */
+      readonly facts?: string;
       readonly clearWait?: boolean;
       readonly dropBackup?: boolean;
     },
@@ -914,7 +916,8 @@ export interface ThreadRuntimesShape {
    * Starts a plain thread or worker fresh on `model`, in the same thread and checkout: for a model
    * its session can't carry over to (`switchAgent` refuses it: OpenCode, a gateway account,
    * another machine, Windows). Its session stops, a new one opens on `model` and reads the
-   * thread's recent turns ahead of its first input, and a divider marks it. `InvalidState` while it
+   * thread's recent turns ahead of its first input, on another agent with Gram's facts about the
+   * thread, and a divider marks it. `InvalidState` while it
    * can't (a turn, background work, a switch, an unlisted model), with why. The orchestrator's
    * goes through its handoff.
    */

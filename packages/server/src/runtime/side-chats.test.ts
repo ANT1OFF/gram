@@ -400,10 +400,10 @@ describe("a side chat", () => {
       const thread = yield* runtimes.create({
         projectRoot: "/work/repo",
         checkout: { kind: "main", path: "/work/repo" },
-        model: { agent: "opencode", model: "default" },
+        model: { agent: "grok", model: "default" },
         input: { text: "hi" },
       });
-      const why = "Side chats work with Claude Code and Codex for now.";
+      const why = "Side chats work with Claude Code, Codex and OpenCode for now.";
       expect((yield* stateOf(thread.id)).unavailable).toBe(why);
       const error = yield* Effect.flip(runtimes.sideChats.ask(thread.id, { text: "one" }));
       expect(error.message).toBe(why);

@@ -197,6 +197,7 @@ import {
   placedOnMachine,
 } from "./machine-routes.ts";
 import { releaseOfConfig } from "../host/releases.ts";
+import { personAnswers, personsRuntimes } from "../host/person-wants.ts";
 import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import { authTarget } from "./auth-target.ts";
 import {
@@ -306,7 +307,7 @@ export const AuthMiddleware = HttpRouter.middleware(
             questions: orchestration.memoryQuestions,
             store,
             hub,
-            runtimes,
+            runtimes: personsRuntimes(runtimes, remoteHosts?.stops),
             deviceTurns: Option.getOrUndefined(yield* Effect.serviceOption(LentDeviceTurns)),
           });
     const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
@@ -496,7 +497,7 @@ export const AuthMiddleware = HttpRouter.middleware(
             return secureResponse(
               yield* answerAsk(
                 {
-                  runtimes,
+                  runtimes: personsRuntimes(runtimes, remoteHosts?.stops),
                   store,
                   ...(eventSink === undefined
                     ? {}
@@ -536,8 +537,7 @@ export const AuthMiddleware = HttpRouter.middleware(
                               ),
                               Effect.orElseSucceed(() => undefined),
                             ),
-                          answer: (input, options) =>
-                            orchestration.answerQuestionAsUser(input, options),
+                          answer: personAnswers(orchestration, remoteHosts?.stops),
                           mayReach: (workspaceId, threadId) =>
                             Effect.gen(function* () {
                               const ownerOf = ownersOf(remoteHosts?.machines);

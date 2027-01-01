@@ -50,9 +50,9 @@ export const createSideChatsMock = (world: MockWorld): SideChatsApi => {
   };
   const refusal = (threadId: ThreadId): string | undefined => {
     const { agent } = world.summary(threadId).thread.model;
-    return agent === "claude" || agent === "codex"
+    return agent === "claude" || agent === "codex" || agent === "opencode"
       ? undefined
-      : "Side chats work with Claude Code and Codex for now.";
+      : "Side chats work with Claude Code, Codex and OpenCode for now.";
   };
   const stateOf = (threadId: ThreadId, side: Side): SideChatEvent => {
     const unavailable = refusal(threadId);

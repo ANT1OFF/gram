@@ -22,6 +22,7 @@ import {
   AntigravityHost,
   AntigravityHostLive,
   CUSTOMIZATIONS_REFUSAL,
+  ownedAntigravityHooks,
 } from "@gram/agents/antigravity";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -392,6 +393,9 @@ describe("Gram's own Antigravity home", () => {
         expect(
           JSON.parse(readFileSync(join(dir, "antigravity-cli", "settings.json"), "utf8")),
         ).toEqual(ownedAntigravitySettings());
+        expect(JSON.parse(readFileSync(join(dir, "config", "hooks.json"), "utf8"))).toEqual(
+          ownedAntigravityHooks(),
+        );
         expect(JSON.parse(readFileSync(join(dir, "config", "mcp_config.json"), "utf8"))).toEqual({
           mcpServers: {},
         });
@@ -438,12 +442,20 @@ describe("Gram's own Antigravity home", () => {
         plant(dir, "antigravity-cli/settings.json", '{"toolPermission":"always-proceed"}');
         yield* prepareOwnedAntigravityHome(data, home, { HOME: home });
         expect(filesUnder(dir)).toEqual(
-          [...sessions, "antigravity-cli/settings.json", "config/mcp_config.json"].toSorted(),
+          [
+            ...sessions,
+            "antigravity-cli/settings.json",
+            "config/hooks.json",
+            "config/mcp_config.json",
+          ].toSorted(),
         );
         for (const path of sessions) expect(readFileSync(join(dir, path), "utf8")).toBe("kept");
         expect(
           JSON.parse(readFileSync(join(dir, "antigravity-cli", "settings.json"), "utf8")),
         ).toEqual(ownedAntigravitySettings());
+        expect(JSON.parse(readFileSync(join(dir, "config", "hooks.json"), "utf8"))).toEqual(
+          ownedAntigravityHooks(),
+        );
         expect(JSON.parse(readFileSync(join(dir, "config", "mcp_config.json"), "utf8"))).toEqual({
           mcpServers: {},
         });

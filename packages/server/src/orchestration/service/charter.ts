@@ -298,7 +298,7 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
         const pending = (yield* kit.readOutbox(standing.workspace.id)).handoff?.freshOn;
         if (pending !== undefined && holdsNoGate(pending.agent))
           return yield* new InvalidState({
-            message: `Wait for the ${kindName(pending.agent)} handoff, then switch the orchestrator to Claude Code or Codex before lowering autonomy.`,
+            message: `Wait for the ${kindName(pending.agent)} handoff, then switch the orchestrator to Claude Code, Codex, OpenCode or Antigravity before lowering autonomy.`,
           });
         const holder = standing.workspace.orchestratorThreadId;
         const threads = yield* store.listThreads;
@@ -332,7 +332,7 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
           const remedy = inTheWay.some(
             ({ thread }) => thread.role === "orchestrator" && holdsNoGate(thread.model.agent),
           )
-            ? "Switch the orchestrator to Claude Code or Codex before lowering autonomy." +
+            ? "Switch the orchestrator to Claude Code, Codex, OpenCode or Antigravity before lowering autonomy." +
               (inTheWay.some(({ thread }) => thread.spawnedBy !== undefined)
                 ? " Switch the affected workers, detach them or let them finish."
                 : "")

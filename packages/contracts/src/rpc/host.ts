@@ -410,6 +410,8 @@ export const HostSessionOpen = Schema.Struct({
   resumeId: Schema.optionalKey(Schema.String),
   fork: Schema.optionalKey(Schema.Boolean),
   resumeAt: Schema.optionalKey(Schema.String),
+  /** `OpenSessionOptions.forkAtEnd`. A host built before it drops it. */
+  forkAtEnd: Schema.optionalKey(Schema.Boolean),
   /**
    * What the thread last heard from the session it resumes (`OpenSessionOptions.lastHeard`). A host
    * built before it drops it, and never says the session is behind.

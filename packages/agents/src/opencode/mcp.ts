@@ -14,7 +14,10 @@ export const APP_TOOLS_AUTH_ENV = "GRAM_OPENCODE_MCP_AUTH";
 
 /** What one thread's `opencode serve` is started with for MCP: its config and the values it names. */
 export interface OpenCodeMcp {
-  /** OpenCode's `mcp` config, by server name. */
+  /**
+   * OpenCode's `mcp.servers` config, by server name. Each has `codemode` off, so the model is given
+   * its tools by name rather than through OpenCode's `execute`.
+   */
   readonly servers: Readonly<Record<string, unknown>>;
   readonly env: Readonly<Record<string, string>>;
   /** Tells two configs apart without holding the bearer, for keying a thread's server. */
@@ -23,8 +26,8 @@ export interface OpenCodeMcp {
 
 const entryOf = (server: SessionMcpServer) =>
   server.type === "http"
-    ? { type: "remote", url: server.url, enabled: true }
-    : { type: "local", command: [server.command, ...server.args], enabled: true };
+    ? { type: "remote", url: server.url, codemode: false }
+    : { type: "local", command: [server.command, ...server.args], codemode: false };
 
 /**
  * The MCP servers an OpenCode session is given, in OpenCode's own config: Gram's app tools (their
@@ -54,13 +57,13 @@ export const openCodeMcpFor = (
         .map(({ name, url }) => [
           name,
           url === undefined
-            ? { type: "local", command: ["false"], enabled: false }
-            : { type: "remote", url, enabled: false },
+            ? { type: "local", command: ["false"], disabled: true }
+            : { type: "remote", url, disabled: true },
         ]),
     ),
     ...(o.mcpServer === undefined
       ? {}
-      : { [o.mcpServer.name]: { type: "remote", url: o.mcpServer.url, enabled: true } }),
+      : { [o.mcpServer.name]: { type: "remote", url: o.mcpServer.url, codemode: false } }),
     ...Object.fromEntries(shared.map((server) => [server.name, entryOf(server)])),
   };
   const env: Record<string, string> = {};
@@ -72,7 +75,7 @@ export const openCodeMcpFor = (
         headers[name] = `{env:${APP_TOOLS_AUTH_ENV}}`;
       } else headers[name] = value;
     }
-    servers[APP_TOOLS_SERVER_NAME] = { type: "remote", url: o.mcp.url, headers, enabled: true };
+    servers[APP_TOOLS_SERVER_NAME] = { type: "remote", url: o.mcp.url, headers, codemode: false };
   }
   if (Object.keys(servers).length === 0) return undefined;
   return {
@@ -89,5 +92,8 @@ export const openCodeMcpFor = (
 export const withMcp = (config: string | undefined, mcp: OpenCodeMcp | undefined) => {
   if (mcp === undefined) return config;
   const base: unknown = config === undefined ? {} : JSON.parse(config);
-  return JSON.stringify({ ...(Predicate.isObject(base) ? base : {}), mcp: mcp.servers });
+  return JSON.stringify({
+    ...(Predicate.isObject(base) ? base : {}),
+    mcp: { servers: mcp.servers },
+  });
 };

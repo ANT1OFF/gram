@@ -26,6 +26,7 @@ import { IncomingMessage, ServerResponse } from "node:http";
 import { bearerToken, MCP_PATH } from "../http/auth.ts";
 import { HOST_MCP_PATH } from "../host/machine-keys.ts";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "../platform/unstable.ts";
+import { CodexCallLimit, endedWhenHung } from "./call-limit.ts";
 import { McpTokens } from "./mcp-tokens.ts";
 import { AppToolRegistry } from "./registry.ts";
 import { withTupleItems } from "./tuple-items.ts";
@@ -157,6 +158,8 @@ export const McpRoute = Layer.unwrap(
     const store = Option.getOrUndefined(yield* Effect.serviceOption(ThreadStore));
     const tokens = yield* McpTokens;
     const registry = yield* AppToolRegistry;
+    const scope = yield* Effect.scope;
+    const codexLimit = yield* CodexCallLimit;
     const running = new Map<AbortSignal, Map<RequestId, AbortController>>();
     const handle = (request: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function* () {
@@ -168,15 +171,12 @@ export const McpRoute = Layer.unwrap(
         }
         const { threadId, signal: authorization } = identity;
         const audience = yield* registry.audienceOf(threadId);
+        const thread =
+          store === undefined
+            ? undefined
+            : yield* store.getThread(threadId).pipe(Effect.orElseSucceed(() => undefined));
         const localAntigravity =
-          store !== undefined &&
-          (yield* store.getThread(threadId).pipe(
-            Effect.map(
-              (thread) =>
-                thread.model.agent === "antigravity" && sessionHostOf(thread) === LOCAL_HOST_ID,
-            ),
-            Effect.orElseSucceed(() => false),
-          ));
+          thread?.model.agent === "antigravity" && sessionHostOf(thread) === LOCAL_HOST_ID;
         const disconnected = new AbortController();
         const incoming = NodeHttpServerRequest.toIncomingMessage(request);
         const response = NodeHttpServerRequest.toServerResponse(request);
@@ -188,7 +188,12 @@ export const McpRoute = Layer.unwrap(
         };
         response.once("close", onClose);
         const bound = yield* registry.boundFor(threadId);
-        const tools = () => bound.forTransport(threadId, audience, localAntigravity);
+        const tools = () => {
+          const all = bound.forTransport(threadId, audience, localAntigravity);
+          return thread?.model.agent === "codex"
+            ? all.map((tool) => endedWhenHung(tool, codexLimit, scope))
+            : all;
+        };
         const server = makeMcpServer(tools, {
           offerHold:
             audience !== "orchestrator" || !store

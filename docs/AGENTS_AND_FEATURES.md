@@ -459,10 +459,10 @@ at every armed merge in the repo, and fires `freezeLifted` wakes.
 
 ## Accounts, models and speed
 
-Claude Code and Codex run every role. [Grok Build](#grok-build) and
-[Antigravity](#antigravity) run chat threads and can orchestrate or work in a workspace at
-Allow for pushes and merges without a host decision hook. OpenCode runs chat threads and can work under
-the same conditions. Select one when starting a thread. Signed-out agents remain selectable and
+Claude Code and Codex run every role. [OpenCode](#opencode) and [Antigravity](#antigravity) run chat threads, orchestrators and
+workers at every setting for pushes and merges, but no memory updates. [Grok Build](#grok-build)
+runs chat threads and can orchestrate or work in a workspace at
+Allow for pushes and merges without a host decision hook. Select one when starting a thread. Signed-out agents remain selectable and
 explain login/retry. New defaults come from CLI discovery: Claude Code, then Codex, and only when
 neither lists a model, Antigravity, then Grok Build, each on the model its CLI starts on. An
 explicit saved model, effort, speed or gateway profile remains authoritative. **Retry models** and
@@ -587,12 +587,9 @@ same thread. Workspace memory, charter, ledger and running workers carry over.
 
 Grok Build cannot enforce the outward approval gate for all external connector calls.
 Gram refuses Grok orchestrators and workers under Ask first, Ask before merging or a host decision hook.
-Switch the orchestrator back to Claude Code or Codex before lowering autonomy.
+Switch the orchestrator to Claude Code, Codex, OpenCode or Antigravity before lowering autonomy.
 
-OpenCode workers are held to the same rule. Under a gate
-OpenCode asks before a shell command, but in Allow all a connector's call runs unasked. An OpenCode
-worker runs on your own OpenCode config, MCP servers included, so it starts in Allow all (OpenCode has
-no Auto) and isn't started in a workspace with a Connectors list, which can't narrow that config. A role's standing instructions reach it through its
+A role's standing instructions reach Grok Build through its
 system prompt (ACP's client system prompt where the CLI advertises it, else `_meta.rules`), and
 Gram's app tools, the thread's MCP server lists, its slash commands, attachments (images inline)
 and its past sessions all work as for the other agents. What the shared ACP harness shows besides
@@ -603,6 +600,27 @@ Codex and OpenCode are offered its models there (Claude Code isn't: xAI no longe
 Anthropic API), with the prices xAI lists, which OpenCode threads show as cost.
 
 Source: [Grok Build adapter](../packages/agents/src/grok/index.ts).
+
+### OpenCode
+
+OpenCode runs on your own config and sign-ins: its providers, MCP servers, plugins and rules reach a
+thread. A repository's own `opencode.json` doesn't. Gram needs OpenCode 2.
+
+- **Asking.** Gram sets each session's permission rules, so under the outward gate OpenCode asks
+  before every command and connector call, in every mode, and Gram answers what doesn't leave the
+  machine itself. OpenCode has no Auto, so an orchestrator or a worker on it starts in Allow all and
+  still asks where the workspace says so. "Always" is held by Gram for the session. An answer saved
+  in OpenCode itself that would skip the gate stops the session from opening, with the answer named.
+- **Connectors.** A workspace's Connectors list turns servers of your own config off for its sessions.
+- **Models and effort.** OpenCode's models, with the efforts each one lists.
+- **What you send.** Images and PDFs up to 10 MB and text files up to 100 KB go with the message.
+  Any other file is named by its path.
+- **Conversation.** Questions, slash commands, compacting, branching from a message, going back to
+  one, side chats, and stopping a subagent or a background command all work.
+- **Commands under a gate.** Where the workspace makes OpenCode ask, only `/compact` is offered: a command of
+  yours or the repository's can run a shell line that asks nobody, and can take a built-in's name.
+
+It runs no memory updates and can't hand over a session, so moving to or from it starts fresh.
 
 ## Antigravity
 
@@ -649,17 +667,36 @@ put in the thread's mode, never a default of Antigravity's own:
 
 Under the outward gate (a supervised orchestrator's push, PR and merge checks) Auto runs in
 `default` too, so every command asks, and Gram lets through what the gate doesn't stop; any call
-carrying a command line counts as a command, whatever kind Antigravity gives it. An approval card
-offers once, the only grant Antigravity offers over ACP.
+carrying a command line counts as a command, whatever kind Antigravity gives it. A call to a
+connector shows its card in every mode, Allow all included, and one from a subagent or a workflow
+script's agent does too. So does typing into a command that is still running, which Antigravity
+asks about only because of a hook Gram writes in its own config folder. A hook can also swap one
+call for another after its card is made, and Antigravity reads its hooks again at each prompt and
+for each subagent. So in every Antigravity thread Gram looks at that folder and at the work
+folder's customizations (below) before each prompt, before each answer to a request, and four
+times a second while it works. If its hooks changed, or hooks, plugins, sidecars, agents or MCP servers
+appeared, the request is refused and the session stops; the next message starts it on fresh ones. It is a guard, not
+a wall: a program that swaps a file and puts it back between two looks isn't seen. A subagent that asks for its
+own copy of the repository (`Workspace` `branch` or `share`) is refused with that reason, because
+that copy is made from the commit, where Gram doesn't look; Antigravity can start it again in the same folder
+(on Windows the refusal ends the turn). A workflow
+script you approve can still start one in such a copy. Reading a connector's
+resource asks nothing, as with Claude Code. That
+holds from Antigravity 1.6.0 (checked by running it); a thread under the gate won't open on an
+older one. On a sign-in without Antigravity's own auto mode, as on a bare Gemini API key, Auto runs
+in `default` and asks. An approval card offers once, the only grant Antigravity offers over ACP.
 
-A repository can carry Antigravity customizations of its own: `.agents/hooks.json`,
-`.agents/mcp_config.json` and `.agents/plugins/`. `agy acp` runs them with no trust prompt, in
+A repository can carry Antigravity customizations of its own: `hooks.json`, `mcp_config.json`,
+`plugins/`, `plugins.json`, `sidecars/`, `sidecars.json`, `agents.json`, and any `agents/*.md` or `agents/*/agent.md` whose
+front matter names `hooks`, `plugins`, `mcpServers` or `agents` (or that Gram can't read as plain
+`key:` lines), in `.agents`, or in `.agent`, `_agents`
+or `_agent`, which Antigravity reads just the same. `agy acp` runs them with no trust prompt, in
 every mode, whatever config folder it is given. So Gram won't open an Antigravity thread, or list
-its models or past sessions, where the folder, a parent up to its repository's root, or one of the
+its models or past sessions, where the folder, a parent up to the outermost repository's root, or one of the
 thread's extra folders holds one of them: the thread fails with that reason in the Inbox. Move
-them aside or use another agent for that folder. Gram looks again before every turn, and a file
-that appeared during the session (from a command, say) ends the turn unprompted with the same
-reason. Allow all lets commands and edits under `.agents` through. The startup and turn checks
+them aside or use another agent for that folder. Gram looks again before every turn and while
+Antigravity works, and a file that appeared during the session (from a command, say) ends it with
+the same reason. Allow all lets commands and edits under `.agents` through. The startup and turn checks
 still apply. Auto and stricter review modes keep the approval check for those commands and edits.
 
 When a desktop has no keyring sign-in and Gram falls back on the `GEMINI_API_KEY` in its
@@ -681,6 +718,9 @@ Choose **Gemini Helium** with `antigravity:gemini-helium` and set effort separat
 Gemini Carbon and Gemini Hydrogen keep `gemini-4-neon`, `gemini-4-carbon` and `gemini-4-hydrogen`.
 Saved Argon choices use Carbon and the former Argon team uses the Carbon team.
 
+A thread can be forked. Antigravity forks only a whole conversation, so a fork at an earlier reply,
+or of a thread that has gone on since, starts a new session that is told the turns it kept.
+
 Each turn reports its tokens, cached and thinking
 tokens and the context it fills; Antigravity reports no price and no plan quota over ACP, so the
 Usage page counts its tokens under its own name (Grok Build's and OpenCode's too) but shows no
@@ -688,21 +728,16 @@ limits or cost for it. Like Grok Build, it can't hand its session to another age
 thread moves to it or from it as a fresh session, under
 [switching a thread's agent](#switching-a-threads-agent)), and runs on no gateway profile.
 
-Antigravity can be a workspace's orchestrator or worker only with pushes and merges set to Allow. Its ACP Auto and Allow all let
-some external connector calls through without a card, so it can't enforce the outward gate that
-Ask first and Ask before merging need. Under those levels, or where a host's decision policy asks before
-actions leave the machine, the worker models list says it needs pushes and merges set to Allow and a spawn on it
-gets the default model; adopting a thread on it as a worker, or moving a worker onto it, is
-refused with the same reason. Gram also refuses to open a worker session on it at every point a session
-can open: a revival, a reopen, a restart, an adoption or a model switch. Autonomy can't be lowered from Full while such a worker is live or resting; an archived or
-completed one's turn is stopped, and its next open is refused. On the desktop and on joined machines
+Antigravity can be a workspace's orchestrator or worker at every setting for pushes and merges. Where
+the workspace or a host's decision policy asks before actions leave the machine, it needs Antigravity
+1.6.0 or newer, and a joined machine whose Gram knows how to hold it. On the desktop and on joined machines
 alike it runs on Gram's own config folder (above), drops environment variables that would point it
 at another config or hand down permission grants, and refuses a folder's `.agents` customizations. It takes no message mid-turn: one the orchestrator sends while it
 works waits for its next turn, and the orchestrator is told so. To move an orchestrator,
 choose **Start fresh in Antigravity** in Settings → Workspaces → Models or choose a Gemini
 model from the thread's model picker. The CLI must list a model on a signed-in session.
 Moving to or from Antigravity starts a new session with the workspace handoff.
-Switch the orchestrator to Claude Code or Codex before lowering autonomy. Digests that arrive
+Digests that arrive
 mid-turn wait for the next turn. Claude's idle compaction and automatic plan quota readings
 are unavailable on Antigravity. A role's standing instructions reach
 it through its system prompt: ACP's client system prompt (`append`) where the CLI advertises it,
@@ -892,6 +927,11 @@ after a restart onto an older Codex or on a joined machine with one, is moved to
 each reopen. On Codex 0.166.0 or newer, and under the gate on any version, every other mode names
 you as Codex's reviewer, whatever your Codex config says.
 
+**How long a Gram tool waits for you in Codex.** A Gram tool that asks you first waits up to a day
+for your answer, where Codex alone would give up after five minutes. A Gram tool that runs for five
+minutes without asking anybody is ended, and an answer starts those five minutes again. A joined
+machine needs a gram-host with this change for the longer wait.
+
 **What a Codex worker at Allow does differently.** Before Codex's Auto, such a worker ran in Allow all:
 `danger-full-access`, no sandbox. In Auto it runs in the `workspace-write` sandbox with the network
 off, and what the sandbox blocks becomes an escalation for the reviewer. Measured on Codex 0.167.0
@@ -932,9 +972,9 @@ A thread can also move to OpenCode, Grok Build or Antigravity, or from one of th
 agent, once that agent lists models here (the launch checks don't look for their CLIs, so their
 model list is how Gram knows they are installed). Those agents can't take over or hand over a
 session, so the move is a fresh session instead: **Start fresh in Antigravity…** opens a new
-session on it in the same thread, which reads the thread's recent turns (about 12k tokens, tool
-calls one line each, as a switch's) before your next message. There is no note from the old agent
-and no facts block. The thread keeps its mode, title, worktree, branch, plan, waits and wakes, and a
+session on it in the same thread, which reads Gram's facts about the thread and its recent turns
+(about 24k tokens, tool calls one line each, as a switch's) before your next message. There is no
+note from the old agent. The thread keeps its mode, title, worktree, branch, plan, waits and wakes, and a
 divider such as **Continued in Antigravity · Gemini Hydrogen · 14:02** marks the move; its hover
 names the agent and model before. A worker or orchestrator is offered only the agents admitted to
 its role, and the server refuses any other.
@@ -2266,7 +2306,9 @@ loosen the target on its own. The command and the files it reads are the reposit
 agent can edit: read the diff as well as the number.
 
 Setting a goal asks the user first, naming the command, unless the thread bypasses permissions.
-That approval covers the later runs of the same command. A thread in plan mode runs none. Each
+That approval covers the later runs of the same command. If the agent's call ends before the user
+answers, its card goes, the command doesn't run, and `measure_goal` says the goal still needs the
+user's yes. A thread in plan mode runs none. Each
 measurement stands in the transcript as a line with the number, the target and the try.
 
 ## Verify recipes
@@ -2519,7 +2561,7 @@ the thread removes both.
 The note falls back to asking the worker to check its worktree, git history and GitHub when Gram
 can't vouch for the turn: no record (lost, unreadable or from an older Gram), a session on another
 machine, a session that didn't log each outward command before running it (Codex outside Allow all
-under the gate, OpenCode), Antigravity or Grok Build, a turn that handed work to a subagent whose
+under the gate, Antigravity), Grok Build, a turn that handed work to a subagent whose
 calls its harness doesn't stream to Gram, or a session Gram left running in its host when it quit.
 
 Source: [the record](../packages/server/src/runtime/outward-turns.ts),

@@ -21,6 +21,7 @@ export { DeviceAskPlace, type DeviceAskPlaceProps } from "@/desktop/device-ask-p
 export { EmptyState, type EmptyAction, type EmptyIcon } from "@/components/empty-state";
 export { Hint } from "@/components/hint";
 export { namedMachines, readableNames } from "@/lib/machine-names";
+export { OverlayOpened } from "@/lib/overlay-opened";
 export {
   Identicon,
   type IdenticonMotion,

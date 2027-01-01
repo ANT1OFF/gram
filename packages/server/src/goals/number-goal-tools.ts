@@ -38,6 +38,7 @@ import { failureText, type Measured, measuredBy, readingText, standingOf } from 
 const SET = "set_number_goal";
 const MEASURE = "measure_goal";
 
+const CHANGE_LIMIT = 80;
 const CALL_WAITS = "40 seconds";
 const LONGEST = "1 hour";
 
@@ -57,7 +58,7 @@ const setInput = Schema.Struct({
   tries: Schema.optionalKey(fields.tries),
 });
 const measureInput = Schema.Struct({
-  change: Schema.NonEmptyString.check(Schema.isMaxLength(80)),
+  change: Schema.NonEmptyString.check(Schema.isMaxLength(CHANGE_LIMIT)),
 });
 
 const refuse = (tool: string, message: string) => new AppToolError({ tool, message });
@@ -86,9 +87,21 @@ export const makeNumberGoalTools = Effect.gen(function* () {
   const remote = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
   const machines = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
   const measuring = new Set<ThreadId>();
+  const unanswered = new Map<ThreadId, string>();
 
   const threadOf = (tool: string, id: ThreadId) =>
     store.getThread(id).pipe(Effect.mapError(() => refuse(tool, "Unknown thread.")));
+
+  const awaitsYes = (id: ThreadId) =>
+    Effect.gen(function* () {
+      const cards = yield* store.listRequests(id);
+      if (cards.some((card) => card.kind === "approval" && card.displayName === SET))
+        return `The goal isn't set yet: ${SET} still waits for the user's yes. Wait for that call's answer, and don't ask again.`;
+      const title = unanswered.get(id);
+      return title === undefined
+        ? undefined
+        : `"${title}" still needs the user's yes, so it isn't set. The call that asked them ended before they answered: its card is gone, and its command never ran. Call ${SET} again to ask again.`;
+    });
 
   const siteOf = (tool: string, thread: Thread): Effect.Effect<Site, AppToolError> =>
     Effect.gen(function* () {
@@ -203,7 +216,13 @@ export const makeNumberGoalTools = Effect.gen(function* () {
     change?: string,
   ) =>
     Effect.gen(function* () {
-      yield* authorize(tool, id, goal.command);
+      yield* authorize(tool, id, goal.command).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            if (tool === SET) unanswered.set(id, goal.title);
+          }),
+        ),
+      );
       if (measuring.has(id))
         return yield* refuse(tool, "A measurement is running. Gram brings you its number.");
       measuring.add(id);
@@ -325,8 +344,14 @@ export const makeNumberGoalTools = Effect.gen(function* () {
       Effect.succeed(
         `Work towards "${input.title}", ${goalTarget(input)}, in up to ${input.tries ?? GOAL_TRIES} tries. Gram runs this now and after each try in ${site.root}, without asking again: ${input.command}`,
       ),
+    cardEnded: (id, { input }, how) =>
+      Effect.sync(() => {
+        if (how === "unanswered") unanswered.set(id, input.title);
+        else unanswered.delete(id);
+      }),
     handle: (id, { input, site, held }) =>
       Effect.gen(function* () {
+        unanswered.delete(id);
         const goal: NumberGoal = {
           ...input,
           tries: input.tries ?? GOAL_TRIES,
@@ -342,7 +367,7 @@ export const makeNumberGoalTools = Effect.gen(function* () {
     descriptor: {
       name: MEASURE,
       class: "outwardGated",
-      description: `Have Gram measure the number of the goal set with \`${SET}\` again, after a change of yours. Each call uses one try, also when the command fails. \`change\` says in a few words what you changed.`,
+      description: `Have Gram measure the number of the goal set with \`${SET}\` again, after a change of yours. Each call uses one try, also when the command fails. \`change\` says what you changed, in at most ${CHANGE_LIMIT} characters.`,
     },
     audience: ["plain"],
     input: measureInput,
@@ -355,11 +380,11 @@ export const makeNumberGoalTools = Effect.gen(function* () {
             MEASURE,
             measuring.has(id)
               ? "The first measurement is running. Gram brings you its number."
-              : `This thread has no goal. Set one with ${SET}.`,
+              : ((yield* awaitsYes(id)) ?? `This thread has no goal. Set one with ${SET}.`),
           );
         const { measuring: _measuring, ...goal } = held;
         const { stand, next } = standingOf(goal);
-        if (stand !== "open") return yield* refuse(MEASURE, next);
+        if (stand !== "open") return yield* refuse(MEASURE, (yield* awaitsYes(id)) ?? next);
         const site = yield* siteOf(MEASURE, thread);
         return yield* measure(MEASURE, id, site, goal, goal, change);
       }),

@@ -1,7 +1,6 @@
 import type { OutwardGate } from "@gram/agents";
 import {
   AUTONOMY_LABEL,
-  FULL_ONLY_ORCHESTRATORS,
   type AgentKind,
   type Autonomy,
   type ModelRef,
@@ -29,20 +28,19 @@ export interface GateNeedsInput {
   readonly codexHome?: "user" | "owned" | "gateway" | undefined;
 }
 
-const HOLDS_NO_GATE: ReadonlyArray<AgentKind> = [...FULL_ONLY_ORCHESTRATORS, "opencode"];
+const HOLDS_NO_GATE: ReadonlyArray<AgentKind> = ["grok"];
 
 /**
  * Whether `agent`'s sessions can't hold an outward gate in any mode: its outward approval has
- * harness-wide gaps. In Antigravity's and Grok Build's Auto and Bypass some external connector
- * calls run without reaching Gram; under a gate OpenCode's session turns only its shell into an
- * ask (`sessionRules`), so in Bypass every other tool, a connector's included, runs unasked.
+ * harness-wide gaps. In Grok Build's Auto and Bypass some external connector calls run without
+ * reaching Gram.
  */
 export const holdsNoGate = (agent: AgentKind): boolean => HOLDS_NO_GATE.includes(agent);
 
 /**
  * What a gated thread lacks, shared by worker spawn, model changes and lowering autonomy.
- * The native Codex gate needs a prepared home. Antigravity, Grok Build and OpenCode have harness-wide gaps
- * in outward approval coverage (`holdsNoGate`), so changing the thread's mode cannot qualify either.
+ * The native Codex gate needs a prepared home. Grok Build has harness-wide gaps in
+ * outward approval coverage (`holdsNoGate`), so changing the thread's mode cannot qualify it.
  */
 export const gateNeeds = (input: GateNeedsInput): GateNeed | undefined => {
   if (input.gate === undefined) return undefined;
@@ -67,13 +65,13 @@ const noGateWhy = (agent: AgentKind) =>
  */
 export const needsFullReason = (agent: AgentKind, autonomy: Autonomy, hooked: boolean): string =>
   hooked
-    ? `${AGENT_NAMES[agent]} can't run as a worker on this server: its host's policy asks before actions leave the machine, whatever the workspace's autonomy. ${noGateWhy(agent)} Choose Claude Code or Codex.`
-    : `${AGENT_NAMES[agent]} workers need pushes and merges set to Allow, and this workspace's is ${AUTONOMY_LABEL[autonomy]}. ${noGateWhy(agent)} Set the workspace's pushes and merges to Allow, or choose Claude Code or Codex.`;
+    ? `${AGENT_NAMES[agent]} can't run as a worker on this server: its host's policy asks before actions leave the machine, whatever the workspace's autonomy. ${noGateWhy(agent)} Choose Claude Code, Codex, OpenCode or Antigravity.`
+    : `${AGENT_NAMES[agent]} workers need pushes and merges set to Allow, and this workspace's is ${AUTONOMY_LABEL[autonomy]}. ${noGateWhy(agent)} Set the workspace's pushes and merges to Allow, or choose Claude Code, Codex, OpenCode or Antigravity.`;
 
 /** `needsFullReason` as a worker models list says it: one line, ending in its fix. */
 export const needsFullLine = (agent: AgentKind, hooked: boolean): string =>
   hooked
-    ? `this server's host policy asks before actions leave the machine, which ${AGENT_NAMES[agent]} cannot enforce; choose Codex or Claude Code in Settings → Workspaces`
+    ? `this server's host policy asks before actions leave the machine, which ${AGENT_NAMES[agent]} cannot enforce; choose Claude Code, Codex, OpenCode or Antigravity in Settings → Workspaces`
     : `needs pushes and merges set to Allow: ${AGENT_NAMES[agent]} cannot enforce Gram's outward approval gate for external connectors; set this workspace's pushes and merges to Allow in Settings → Workspaces`;
 
 /**
@@ -96,8 +94,8 @@ export const gatedRoleRefusal = <M extends Pick<ModelRef, "agent">>(
   const who = orchestrator ? "a workspace's orchestrator" : "a worker";
   const why = noGateWhy(thread.model.agent);
   return hooked
-    ? `${name} can't run as ${who} on this server: its host's policy asks before actions leave the machine, whatever the workspace's autonomy. ${why} Switch this thread to Claude Code or Codex.`
-    : `${name} runs as ${who} only with pushes and merges set to Allow, and this thread would open under the outward approval gate. ${why} Set the workspace's pushes and merges to Allow, ${orchestrator ? "" : "detach this thread, "}or switch it to Claude Code or Codex.`;
+    ? `${name} can't run as ${who} on this server: its host's policy asks before actions leave the machine, whatever the workspace's autonomy. ${why} Switch this thread to Claude Code, Codex, OpenCode or Antigravity.`
+    : `${name} runs as ${who} only with pushes and merges set to Allow, and this thread would open under the outward approval gate. ${why} Set the workspace's pushes and merges to Allow, ${orchestrator ? "" : "detach this thread, "}or switch it to Claude Code, Codex, OpenCode or Antigravity.`;
 };
 
 /**

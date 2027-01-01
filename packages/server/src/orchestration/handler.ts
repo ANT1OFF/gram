@@ -22,6 +22,7 @@ import { Orchestration } from "./service.ts";
 import { clientInput } from "../runtime/user-input.ts";
 import { OnDemand } from "../embedding/on-demand.ts";
 import { SignedInWorkers } from "../embedding/signed-in-workers.ts";
+import { personAnswers, personsRuntimes } from "../host/person-wants.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
 import { packingAllowanceOf } from "./worker-placed.ts";
@@ -29,9 +30,9 @@ import { packingAllowanceOf } from "./worker-placed.ts";
 /** `workspace.*`, `orchestrator.*`, `thread.detach` and `thread.joinWorkspace`. */
 export const orchestrationHandlers = Effect.gen(function* () {
   const orchestration = yield* Orchestration;
-  const runtimes = yield* ThreadRuntimes;
   const config = yield* ServerConfig;
   const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
+  const runtimes = personsRuntimes(yield* ThreadRuntimes, remoteHosts?.stops);
   const machines = {
     store: yield* ThreadStore,
     onDemand: Option.getOrUndefined(yield* Effect.serviceOption(OnDemand)),
@@ -179,7 +180,7 @@ export const orchestrationHandlers = Effect.gen(function* () {
       }),
     "orchestrator.releaseHeldBrief": ({ workspaceId, id }) =>
       orchestration.releaseHeldBrief(workspaceId, id),
-    "workerQuestion.answer": (input) => orchestration.answerQuestionAsUser(input),
+    "workerQuestion.answer": (input) => personAnswers(orchestration, remoteHosts?.stops)(input),
     "workerQuestion.dismiss": (input) => orchestration.dismissQuestionAsUser(input),
     "orchestrator.finishedWorkers": ({ workspaceId }) => finished.list(workspaceId),
     "orchestrator.finishedWorkersPage": ({ workspaceId, after }) =>

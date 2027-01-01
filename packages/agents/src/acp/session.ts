@@ -14,7 +14,6 @@ import {
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
-import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { randomUUID } from "node:crypto";
@@ -28,7 +27,7 @@ import {
   FORMS_INITIALIZE_PARAMS,
   formsOffered,
   messageOf,
-  resumeFailure,
+  type resumeFailure,
   SESSION_INITIALIZE_PARAMS,
   type AcpAgentSpec,
   type AcpHeld,
@@ -40,9 +39,17 @@ import { promptOf } from "./content.ts";
 import { elicitationForm, FORM_LIMITS, type ElicitationForm } from "./elicitation.ts";
 import { type Json, record, text } from "./json.ts";
 import type { AcpMapper } from "./mapper.ts";
-import { offeredOptions, optionFor, type PermissionOption, withinScopes } from "./permissions.ts";
+import {
+  offeredOptions,
+  optionFor,
+  outcomeOf,
+  type PermissionOption,
+  withinScopes,
+} from "./permissions.ts";
+import { instructionsOf, openAgentSession } from "./open-agent-session.ts";
 import { mcpServersOf, scrubberFor, withoutServerConfig } from "./servers.ts";
 import { makeAcpTurns, type AcpTurns } from "./turn.ts";
+import { makeTamperWatch } from "./watch.ts";
 
 type Waiting =
   | {
@@ -113,23 +120,6 @@ export const launchAcp = (
       catch: (error) => acpFailure(spec, `${spec.name} didn't start`, error),
     });
   });
-
-/**
- * The thread's instructions as `session/new`, `session/resume` and `session/load` carry them: ACP's
- * client system prompt, appended to the agent's own, where the agent advertises it, else the
- * agent's own way (`AcpAgentSpec.instructionsMeta`).
- */
-export const instructionsOf = (
-  spec: Pick<AcpAgentSpec, "instructionsMeta">,
-  capabilities: Json,
-  instructions: string | undefined,
-): Json => {
-  const wanted = instructions?.trim();
-  if (wanted === undefined || wanted === "") return {};
-  return Predicate.isObject(record(capabilities["sessionCapabilities"])["systemPrompt"])
-    ? { systemPrompt: { mode: "append", content: [{ type: "text", text: wanted }] } }
-    : spec.instructionsMeta(wanted);
-};
 
 const MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
   default: "Ask",
@@ -281,8 +271,49 @@ export const openAcpSession = (
       });
     };
 
+    const tamperWatch = makeTamperWatch(
+      spec.tampered && (() => spec.tampered?.(roots)),
+      (problem) => {
+        offer({ type: "notice", level: "error", message: problem });
+        withdraw();
+        void connection.stop();
+      },
+    );
+
+    const answerRequest = (method: string, asked: Json): Promise<unknown> => {
+      if (method === "elicitation/create") return elicit(asked);
+      if (method !== "session/request_permission")
+        return Promise.reject(new AcpError(-32601, `${method} is not supported`));
+      const params = withinScopes(asked, spec.capabilities.approvalScopes);
+      const call = record(params["toolCall"]);
+      const offered = offeredOptions(params);
+      const own =
+        held?.refuses(call, approvalMode()) === true
+          ? "deny"
+          : held?.allows?.(call, approvalMode(), gate) === true
+            ? "allow"
+            : spec.autoAnswer(
+                approvalMode(),
+                gate,
+                call,
+                roots,
+                appToolsServer,
+                text(params["sessionId"]),
+              );
+      if (own !== undefined) {
+        return Promise.resolve(outcomeOf(optionFor(offered, own, "once")));
+      }
+      return new Promise((resolve) => {
+        const requestId = RequestId.make(randomUUID());
+        pending.set(requestId, { kind: "approval", options: offered, answer: resolve });
+        const helper = sessionId !== undefined && spec.askedByHelper?.(call, sessionId) === true;
+        if (mapper !== undefined) emit(mapper.permission(requestId, params, helper));
+      });
+    };
+
     const handlers: AcpHandlers = {
       notification: (method, params) => {
+        tamperWatch.glance();
         const widened = held?.heard(method, params);
         if (widened !== undefined && identity !== undefined) {
           stopHeld(widened);
@@ -308,39 +339,10 @@ export const openAcpSession = (
       request: (method, asked) => {
         if (method === "elicitation/create" || method === "session/request_permission")
           activeTurns?.noteActivity();
-        if (method === "elicitation/create") return elicit(asked);
-        if (method !== "session/request_permission")
-          return Promise.reject(new AcpError(-32601, `${method} is not supported`));
-        const params = withinScopes(asked, spec.capabilities.approvalScopes);
-        const call = record(params["toolCall"]);
-        const offered = offeredOptions(params);
-        const own =
-          held?.refuses(call, approvalMode()) === true
-            ? "deny"
-            : held?.allows?.(call, approvalMode(), gate) === true
-              ? "allow"
-              : spec.autoAnswer(
-                  approvalMode(),
-                  gate,
-                  call,
-                  roots,
-                  appToolsServer,
-                  text(params["sessionId"]),
-                );
-        if (own !== undefined) {
-          const option = optionFor(offered, own, "once");
-          return Promise.resolve(
-            option === undefined
-              ? { outcome: { outcome: "cancelled" } }
-              : { outcome: { outcome: "selected", optionId: option.optionId } },
-          );
-        }
-        return new Promise((resolve) => {
-          const requestId = RequestId.make(randomUUID());
-          pending.set(requestId, { kind: "approval", options: offered, answer: resolve });
-          const helper = sessionId !== undefined && spec.askedByHelper?.(call, sessionId) === true;
-          if (mapper !== undefined) emit(mapper.permission(requestId, params, helper));
-        });
+        return tamperWatch.guard(
+          () => answerRequest(method, asked),
+          WITHDRAWN[method === "elicitation/create" ? "form" : "approval"],
+        );
       },
     };
 
@@ -366,6 +368,7 @@ export const openAcpSession = (
       Effect.promise(async () => {
         takingForms = false;
         withdraw();
+        tamperWatch.rest();
         await connection.stop();
       }),
     );
@@ -398,25 +401,14 @@ export const openAcpSession = (
       ...spec.sessionParams(options),
       ...instructionsOf(spec, capabilities, options.instructions),
     };
-    let opened: Json;
-    if (options.resumeId !== undefined) {
-      const resumable = record(capabilities["sessionCapabilities"])["resume"] !== undefined;
-      opened = record(
-        yield* call(
-          `Couldn't resume the ${name} session`,
-          resumable ? "session/resume" : "session/load",
-          { ...base, sessionId: options.resumeId },
-          resumeFailure,
-        ),
-      );
-      sessionId = options.resumeId;
-    } else {
-      opened = record(yield* call(`Couldn't start a ${name} session`, "session/new", base));
-      sessionId = text(opened["sessionId"]);
-      if (sessionId === undefined)
-        return yield* Effect.fail(unavailable(`${name} didn't name its session.`));
-    }
-    const id = sessionId;
+    const { sessionId: id, opened } = yield* openAgentSession(
+      spec,
+      options,
+      capabilities,
+      base,
+      call,
+    );
+    sessionId = id;
     mapper = spec.mapper(id, config.newMessageId, appToolsServer, log);
     const current = mapper;
     const controls = yield* spec.setUp({
@@ -459,11 +451,17 @@ export const openAcpSession = (
         stopped = false;
         takingForms = !closed;
         formsThisTurn = 0;
+        tamperWatch.watch();
       },
-      onEnd: endForms,
+      onEnd: () => {
+        tamperWatch.rest();
+        endForms();
+      },
+      tampered: tamperWatch.problem,
       said: held?.said,
       ensureMode: async () => {
-        if (agentModeId !== spec.modeIdFor(mode, gate)) await withinCorrectionTime(putBack());
+        if (agentModeId !== spec.modeIdFor(mode, gate, opened))
+          await withinCorrectionTime(putBack());
       },
     });
     activeTurns = turns;
@@ -475,7 +473,7 @@ export const openAcpSession = (
       return next;
     };
     let switchingTo: PermissionMode | undefined;
-    let agentModeId: string | undefined = openingModeId ?? spec.modeIdFor(mode, gate);
+    let agentModeId: string | undefined = openingModeId ?? spec.modeIdFor(mode, gate, opened);
     let reports = 0;
     const corrections = budget(ACP_LIMITS.modeCorrections);
     const dropMode = dropLog(log);
@@ -504,7 +502,7 @@ export const openAcpSession = (
           timer = setTimeout(() => reject(new Error("it didn't answer in time")), correctionMs);
         });
         try {
-          await Promise.race([setAgentMode(spec.modeIdFor(mode, gate)), late]);
+          await Promise.race([setAgentMode(spec.modeIdFor(mode, gate, opened)), late]);
         } finally {
           clearTimeout(timer);
         }
@@ -526,7 +524,7 @@ export const openAcpSession = (
         do {
           again = false;
           await correct();
-        } while (again && agentModeId !== spec.modeIdFor(mode, gate));
+        } while (again && agentModeId !== spec.modeIdFor(mode, gate, opened));
       })();
       correcting = running.finally(() => {
         correcting = undefined;
@@ -539,8 +537,8 @@ export const openAcpSession = (
         return dropMode("current_mode_update", "it names no mode Gram can read");
       reports += 1;
       agentModeId = modeId;
-      if (modeId === spec.modeIdFor(mode, gate)) return;
-      if (switchingTo !== undefined && modeId === spec.modeIdFor(switchingTo, gate)) return;
+      if (modeId === spec.modeIdFor(mode, gate, opened)) return;
+      if (switchingTo !== undefined && modeId === spec.modeIdFor(switchingTo, gate, opened)) return;
       if (!corrections.take()) {
         if (stopped || !turns.running()) return;
         stopped = true;
@@ -682,7 +680,7 @@ export const openAcpSession = (
             new AnswerUndelivered({ message: `${name} offered no option for that answer.` }),
           );
         pending.delete(requestId);
-        waiting.answer({ outcome: { outcome: "selected", optionId: option.optionId } });
+        waiting.answer(outcomeOf(option));
         emit(current.resolved(requestId));
         const why = declineReason(answer);
         return why === undefined || !turns.running() || interject === undefined
@@ -702,15 +700,15 @@ export const openAcpSession = (
               try {
                 await controls.setMode(next, mode);
               } catch (error) {
-                if (agentModeId !== spec.modeIdFor(mode, gate)) void putBack();
+                if (agentModeId !== spec.modeIdFor(mode, gate, opened)) void putBack();
                 throw error;
               } finally {
                 switchingTo = undefined;
                 pendingModes.shift();
               }
               mode = next;
-              if (reports === before) agentModeId = spec.modeIdFor(next, gate);
-              else if (agentModeId !== spec.modeIdFor(next, gate)) void putBack();
+              if (reports === before) agentModeId = spec.modeIdFor(next, gate, opened);
+              else if (agentModeId !== spec.modeIdFor(next, gate, opened)) void putBack();
             });
           },
           catch: (error) =>

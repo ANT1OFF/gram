@@ -48,6 +48,13 @@ describe("threadData", () => {
     });
   });
 
+  it("sends the agent's own session once it has one", () => {
+    expect(threadData(thread({ agentSessionId: "session-1" }))).toMatchObject({
+      agentSessionId: "session-1",
+    });
+    expect(threadData(thread())).not.toHaveProperty("agentSessionId");
+  });
+
   it("names the machine a worker was put on, and none once it is back on its orchestrator's", () => {
     const spawnedBy = { threadId: "lead", feature: "docs" };
     expect(

@@ -1,23 +1,11 @@
+import type { BrowserViewEvent, BrowserViewPage } from "./rpc/browser-view.ts";
 import * as Predicate from "effect/Predicate";
 
 /** The agent's page as a watcher's Preview tab shows it: a `PreviewState` without a shell. */
-export interface ViewPage {
-  readonly url: string;
-  readonly title: string;
-  readonly loading: boolean;
-  readonly canGoBack: boolean;
-  readonly canGoForward: boolean;
-  /** Who drives the page: its agent, or a person who clicked or typed in it. */
-  readonly driver?: "agent" | "user" | undefined;
-  /** What the agent said its latest input does, and when it sent it. */
-  readonly action?: { readonly summary: string; readonly at: number } | undefined;
-  readonly recording?: boolean | undefined;
-}
+export type ViewPage = BrowserViewPage;
 
 /** Why a thread has no page to show: its browser is starting, or couldn't open one. */
-export type ViewStatus =
-  | { readonly kind: "starting" }
-  | { readonly kind: "failed"; readonly message: string };
+export type ViewStatus = NonNullable<Extract<BrowserViewEvent, { type: "page" }>["status"]>;
 
 /**
  * How long a person keeps the page after their last input: then it is the agent's again, so an
@@ -334,16 +322,46 @@ export function viewServerMessage(raw: unknown): ViewServerMessage | undefined {
   return { type: m.type, threadId, inputs };
 }
 
+const URL_MAX = 8_192;
+const TITLE_MAX = 300;
+
+const pageOf = (raw: unknown): ViewPage | null => {
+  if (!Predicate.isObject(raw)) return null;
+  if (typeof raw["url"] !== "string" || typeof raw["title"] !== "string") return null;
+  const action = Predicate.isObject(raw["action"]) ? raw["action"] : undefined;
+  return {
+    url: raw["url"].slice(0, URL_MAX),
+    title: raw["title"].slice(0, TITLE_MAX),
+    loading: raw["loading"] === true,
+    canGoBack: raw["canGoBack"] === true,
+    canGoForward: raw["canGoForward"] === true,
+    ...(raw["driver"] === "agent" || raw["driver"] === "user" ? { driver: raw["driver"] } : {}),
+    ...(typeof action?.["summary"] === "string" && typeof action["at"] === "number"
+      ? { action: { summary: action["summary"].slice(0, TITLE_MAX), at: action["at"] } }
+      : {}),
+    ...(raw["recording"] === true ? { recording: true } : {}),
+  };
+};
+
+const statusOf = (raw: unknown): ViewStatus | undefined => {
+  if (!Predicate.isObject(raw)) return undefined;
+  if (raw["kind"] === "starting") return { kind: "starting" };
+  return raw["kind"] === "failed" && typeof raw["message"] === "string"
+    ? { kind: "failed", message: raw["message"] }
+    : undefined;
+};
+
 /** A message from the host about a thread's view; `undefined` for anything else. */
 export function viewHostMessage(raw: unknown): ViewHostMessage | undefined {
   if (!Predicate.isObject(raw)) return undefined;
   const { type, threadId, jpeg, width, height } = raw;
   if (typeof threadId !== "string") return undefined;
   if (type === "pane.view.page") {
-    const page = raw["page"];
-    if (page !== null && typeof page !== "object") return undefined;
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the host's own page snapshot, which it builds as a ViewPage
-    return raw as unknown as ViewPageMessage;
+    const snapshot = raw["page"];
+    if (snapshot !== null && typeof snapshot !== "object") return undefined;
+    const page = pageOf(snapshot);
+    const status = page === null ? statusOf(raw["status"]) : undefined;
+    return { type, threadId, page, ...(status === undefined ? {} : { status }) };
   }
   if (type !== "pane.view.frame") return undefined;
   return short(jpeg, FRAME_MAX) && within(width, 1, FAR) && within(height, 1, FAR)

@@ -1,12 +1,14 @@
 import { basename, dirname } from "node:path";
 
+import * as Predicate from "effect/Predicate";
+import { MAIN_AGENT_APP_TOOLS } from "../app-tools.ts";
 import type { AgentModel, PermissionMode, ReasoningVariant, TokenUsage } from "@gram/contracts";
 
 import type { OutwardGate } from "../host.ts";
 import { count, type Json, record, records, text } from "../acp/json.ts";
 import { answerItself } from "../acp/permissions.ts";
 import type { CardTool } from "../acp/mapper.ts";
-import { CUSTOMIZATIONS_FOLDER } from "./workspace.ts";
+import { GUARDED_FOLDERS } from "./workspace.ts";
 
 const EFFORTS: ReadonlySet<string> = new Set(["none", "low", "medium", "high", "xhigh", "max"]);
 
@@ -37,10 +39,9 @@ export const antigravityModels = (opened: Json): ReadonlyArray<AgentModel> => {
     return [
       {
         id,
-        displayName: (text(option["name"]) ?? id).replace(
-          /^Gemini 4 (Neon|Carbon|Hydrogen)$/,
-          "Gemini $1",
-        ),
+        displayName: (text(option["name"]) ?? id)
+          .replace(/^Gemini 4 (Neon|Carbon|Hydrogen)$/, "Gemini $1")
+          .replace(/^gemini-helium$/, "Gemini Helium"),
         ...(description === undefined ? {} : { description }),
         supportsEffort: efforts.length > 0,
         ...(efforts.length > 0 ? { efforts } : {}),
@@ -97,19 +98,27 @@ export const antigravityCurrentModel = (
   return /^gemini-/i.test(split.base) ? split.base : raw;
 };
 
+const offersAuto = (opened: Json): boolean => {
+  const modes = records(configOption(opened, "mode")["options"]);
+  return modes.length === 0 || modes.some((each) => each["value"] === "auto");
+};
+
 /**
  * Antigravity's mode for a Gram mode. Plan and Allow edits are its own; Auto is its own auto mode,
  * whose classifier still asks about what it won't run. Bypass asks, and Gram answers every request
  * itself (`autoAnswer`), so leaving Bypass takes effect at once; `--dangerously-skip-permissions`
- * would hold for the process's life. Under an outward gate Auto asks too, so Gram sees each command.
+ * would hold for the process's life. Under an outward gate Auto asks too, so Gram sees each command,
+ * and so it does where Antigravity offers no auto mode (`opened`): on a bare Gemini API key it
+ * has none, and refuses a session put in it.
  */
 export const antigravityMode = (
   mode: PermissionMode,
   gate: OutwardGate | undefined,
+  opened: Json = {},
 ): "default" | "accept-edits" | "auto" | "plan" => {
   if (mode === "plan") return "plan";
   if (mode === "acceptEdits") return "accept-edits";
-  if (mode === "auto" && gate === undefined) return "auto";
+  if (mode === "auto" && gate === undefined && offersAuto(opened)) return "auto";
   return "default";
 };
 
@@ -131,13 +140,80 @@ export const commandLineOf = (call: Json): string | undefined => {
   return undefined;
 };
 
+interface McpCall {
+  readonly server: string;
+  readonly tool: string;
+  readonly input: Json;
+}
+
+const argumentsOf = (value: unknown): Json => {
+  if (Predicate.isObject(value)) return record(value);
+  return value === undefined || value === null ? {} : { Arguments: value };
+};
+
+const mcpCallOf = (name: string, input: Json, appToolsServer: string): McpCall | undefined => {
+  if (name === "call_mcp_tool") {
+    const server = text(input["ServerName"]);
+    const tool = text(input["ToolName"]);
+    if (server === undefined || tool === undefined) return undefined;
+    return { server, tool, input: argumentsOf(input["Arguments"]) };
+  }
+  const app = `mcp_${appToolsServer}_`;
+  if (!name.startsWith(app)) return undefined;
+  const { toolSummary: _summary, ...rest } = input;
+  return { server: appToolsServer, tool: name.slice(app.length), input: rest };
+};
+
+const isMcpName = (name: string | undefined): boolean =>
+  name === "call_mcp_tool" || name?.startsWith("mcp_") === true;
+
+const askedByHelper = (call: Json): boolean =>
+  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:/i.test(text(call["toolCallId"]) ?? "");
+
+const STARTS_HELPERS: ReadonlySet<string> = new Set(["invoke_subagent", "swarm"]);
+
+const inItsOwnCopy = (input: Json): boolean =>
+  Object.entries(input).some(
+    ([key, value]) =>
+      key.toLowerCase() === "workspace" && value !== "" && value != null && value !== "inherit",
+  );
+
+const HARMLESS_TASK_ACTIONS: ReadonlySet<unknown> = new Set(["list", "status", "kill"]);
+
+const taskAnswer = (
+  mode: PermissionMode,
+  gate: OutwardGate | undefined,
+  action: unknown,
+): "allow" | "deny" | undefined => {
+  if (HARMLESS_TASK_ACTIONS.has(action)) return "allow";
+  if (mode === "dontAsk") return "deny";
+  return gate === undefined && (mode === "bypassPermissions" || mode === "auto")
+    ? "allow"
+    : undefined;
+};
+
+const serverNameNeverGrams = (server: string): string => {
+  const plain = server.replace(/[^A-Za-z0-9_-]/g, "_");
+  return /^gram(?:__|_*$)/.test(plain) ? `x-${plain}` : plain;
+};
+
 /**
  * The answer Gram gives a permission request itself (`answerItself`). Gram's app tools are the calls
- * whose own `name` (never the title the model can shape) is for this session's own name of their
- * server (`mcp_<server>_<tool>`), which no other server can take; Antigravity's auto mode asks the
- * person about what its classifier won't run. A change under `.agents`, where Antigravity reads a
+ * whose own `name` and input (never the title the model can shape) are for this session's own name
+ * of their server, which no other server can take; those only the main agent may call are refused
+ * to a helper, whose calls carry its own conversation's id and a colon before theirs. Since 1.6.0 each MCP call is a `call_mcp_tool`
+ * naming its server and tool, which Antigravity matches exactly; before, a tool had a name of its
+ * own, `mcp_<server>_<tool>`, whose server is only certain for Gram's own. Antigravity's auto mode
+ * asks the person about what its classifier won't run. Under an outward gate a call to any other server
+ * shows its card in every mode, Bypass included. A change under `.agents` or `.agent`, where Antigravity reads a
  * workspace's hooks, MCP servers and plugins from, or under one of `configFolders` (Gram's own
- * config folder for it, by name), shows its card outside Bypass.
+ * config folder for it, by name), shows its card outside Bypass. `manage_task`, which Antigravity
+ * asks about only for the hook in Gram's config folder, can type into a command still running, so
+ * that shows its card wherever a command could and always under an outward gate: what is typed may be
+ * half a command. Starting a helper is let through, as the helper asks about its own calls: Antigravity
+ * asks for the same hook only so that Gram looks at the hooks the helper will read first. One on a copy
+ * of the repository (`Workspace` `branch` or `share`) is refused: the copy
+ * is made from the commit, whose hooks aren't in the work folder for Gram to see.
  */
 export const autoAnswer = (
   mode: PermissionMode,
@@ -146,14 +222,23 @@ export const autoAnswer = (
   roots: ReadonlyArray<string>,
   appToolsServer: string,
   configFolders: ReadonlyArray<string> = [],
-): "allow" | "deny" | undefined =>
-  answerItself(mode, gate, call, roots, {
-    appTool: text(call["name"])?.startsWith(`mcp_${appToolsServer}_`) === true,
-    command: commandLineOf(call),
+): "allow" | "deny" | undefined => {
+  const name = text(call["name"]);
+  const input = record(call["rawInput"]);
+  if (name !== undefined && STARTS_HELPERS.has(name)) return inItsOwnCopy(input) ? "deny" : "allow";
+  if (name === "manage_task") return taskAnswer(mode, gate, input["Action"]);
+  const mcp = mcpCallOf(name ?? "", input, appToolsServer);
+  const appTool = mcp?.server === appToolsServer;
+  if (appTool && MAIN_AGENT_APP_TOOLS.has(mcp.tool) && askedByHelper(call)) return "deny";
+  if (gate !== undefined && mode !== "dontAsk" && isMcpName(name) && !appTool) return undefined;
+  return answerItself(mode, gate, call, roots, {
+    appTool,
+    command: isMcpName(name) ? undefined : commandLineOf(call),
     editKeys: EDIT_KEYS,
     autoAsks: true,
-    guarded: [CUSTOMIZATIONS_FOLDER, ...configFolders],
+    guarded: [...GUARDED_FOLDERS, ...configFolders],
   });
+};
 
 /**
  * The name Gram's own Antigravity config folder (`--gemini-dir`, `<own folder>/.gemini`) is
@@ -162,8 +247,9 @@ export const autoAnswer = (
 export const configFolderName = (geminiDir: string): string => basename(dirname(geminiDir));
 
 /**
- * Antigravity's tools as Gram's cards know them: Claude Code's names and input keys. Gram's own app
- * tools, which Antigravity names `mcp_<server>_<tool>`, take the name every agent's cards give them.
+ * Antigravity's tools as Gram's cards know them: Claude Code's names and input keys. An MCP call
+ * takes the name every agent's cards give one, `mcp__<server>__<tool>`, Gram's own app tools as
+ * `gram`'s, which another server that calls itself `gram` never passes for.
  * A tool it doesn't name keeps Antigravity's own name and input.
  */
 export const toolFor = (name: string, input: Json, appToolsServer: string): CardTool => {
@@ -171,10 +257,10 @@ export const toolFor = (name: string, input: Json, appToolsServer: string): Card
     Object.fromEntries(
       entries.flatMap(([from, to]) => (input[from] === undefined ? [] : [[to, input[from]]])),
     );
-  const app = `mcp_${appToolsServer}_`;
-  if (name.startsWith(app)) {
-    const { toolSummary: _summary, ...rest } = input;
-    return { name: `mcp__gram__${name.slice(app.length)}`, input: rest };
+  const mcp = mcpCallOf(name, input, appToolsServer);
+  if (mcp !== undefined) {
+    const server = mcp.server === appToolsServer ? "gram" : serverNameNeverGrams(mcp.server);
+    return { name: `mcp__${server}__${mcp.tool}`, input: mcp.input };
   }
   switch (name) {
     case "run_command":

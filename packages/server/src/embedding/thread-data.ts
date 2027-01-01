@@ -38,6 +38,7 @@ export const threadData = (thread: Thread, status?: string): Record<string, unkn
   agent: thread.model.agent,
   mode: thread.mode,
   ...(thread.model.variant === undefined ? {} : { effort: thread.model.variant }),
+  ...(thread.agentSessionId === undefined ? {} : { agentSessionId: thread.agentSessionId }),
   ...(status === undefined ? {} : { status }),
   ...(thread.spawnedBy === undefined ? {} : { spawnedByThreadId: thread.spawnedBy.threadId }),
   ...(thread.spawnedBy?.placement === undefined

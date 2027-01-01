@@ -47,7 +47,9 @@ export const BrowserViewPage = Schema.Struct({
   loading: Schema.Boolean,
   canGoBack: Schema.Boolean,
   canGoForward: Schema.Boolean,
+  /** Who drives the page: its agent, or a person who clicked or typed in it. */
   driver: Schema.optionalKey(Schema.Literals(["agent", "user"])),
+  /** What the agent said its latest input does, and when it sent it. */
   action: Schema.optionalKey(Schema.Struct({ summary: Schema.String, at: Schema.Number })),
   recording: Schema.optionalKey(Schema.Boolean),
 });

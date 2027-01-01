@@ -143,7 +143,7 @@ export function DataTable<T>({
                         : "descending"
                   }
                   className={cn(
-                    "px-3 py-2 text-meta font-normal text-muted-foreground",
+                    "px-3 py-2 text-meta font-normal text-muted-foreground phone:py-0",
                     end(each),
                     phone(each),
                   )}
@@ -155,7 +155,7 @@ export function DataTable<T>({
                       type="button"
                       onClick={() => sortBy(each.id)}
                       className={cn(
-                        "inline-flex max-w-full items-center gap-1 rounded-(--radius-sm) outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                        "inline-flex max-w-full items-center gap-1 rounded-(--radius-sm) outline-none phone:min-h-11 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                         sorting !== undefined && "text-foreground",
                         each.align === "end" && "flex-row-reverse",
                       )}

@@ -142,6 +142,26 @@ beforeAll(() => {
   }
 });
 
+describe("no-contract-double-cast", () => {
+  const rule = "gram(no-contract-double-cast)";
+  const dir = "packages/contracts/src";
+  const casts = [
+    "export const read = (raw: object) => raw as unknown as Message;",
+    "export const read = (raw: object) => <Message>(<any>raw);",
+    "export const read = (raw: object) => (raw as never) as Message;",
+  ].map((source) => probeConfig(dir, source));
+  const checked = probeConfig(
+    dir,
+    "export const read = (raw: unknown) => typeof raw === 'string' ? { name: raw } as const : undefined;",
+  );
+  const fixture = probeConfig(dir, "export const fake = {} as unknown as Message;", ".test.ts");
+  it("rejects contract escapes in syntax-only lint and leaves checked values and test fixtures alone", () => {
+    for (const cast of casts) expect(cast()).toContain(rule);
+    expect(checked()).not.toContain(rule);
+    expect(fixture()).not.toContain(rule);
+  });
+});
+
 describe("no-bare-fork", () => {
   const names = ["fork", "forkChild", "forkDetach", "forkDaemon", "runFork", "runForkWith"];
   const directResults = probeRules(

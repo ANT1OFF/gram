@@ -33,7 +33,7 @@ export const makeHandoffAdmission = (kit: OrchestrationKit) => {
         });
       if (!admittedForRole(target.agent, "orchestrator"))
         return yield* new InvalidState({
-          message: "Choose Codex or Claude Code for the orchestrator.",
+          message: "Choose Claude Code, Codex, OpenCode or Antigravity for the orchestrator.",
         });
       yield* checkSwitchTarget(store, hosts, thread, target);
       const mode = thread.mode;
@@ -57,7 +57,7 @@ export const makeHandoffAdmission = (kit: OrchestrationKit) => {
         });
       if (!admittedForRole(model.agent, "orchestrator"))
         return yield* new InvalidState({
-          message: "Choose Codex or Claude Code for the orchestrator.",
+          message: "Choose Claude Code, Codex, OpenCode or Antigravity for the orchestrator.",
         });
       const gate = gateOfAutonomy(autonomyOf(state.charter));
       const why = yield* orchestratorGateRefusal(

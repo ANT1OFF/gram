@@ -52,6 +52,7 @@ export const TYPES = [
   "components/ui/tooltip",
   "desktop/device-ask-place",
   "lib/machine-names",
+  "lib/overlay-opened",
   "motion/shimmer",
   "settings/field-frame",
   "settings/fields",

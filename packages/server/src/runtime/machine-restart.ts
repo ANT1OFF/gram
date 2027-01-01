@@ -24,6 +24,15 @@ export const machineMovedText = (machine: string): string =>
   "stopped, so check the state of what you were doing before you carry on, then continue where " +
   "you left off.";
 
+/** The note a thread goes on with when only work it had left running after its turn was cut. */
+export const machineBackgroundText = (machine: string, moved?: true): string =>
+  `Note: ${machine}, the machine this session runs on, ` +
+  (moved === true ? "was replaced and came back with the same disk" : "restarted") +
+  " after your last turn. This is the same conversation, resumed there. Work you had left " +
+  "running in the background (shells, background tasks, subagents) stopped with it. If that work " +
+  "was not finished, look how far it got and start it again. If you had nothing left to do, say " +
+  "so in a line.";
+
 /** What a tool call the move cut off ends with: it was stopped, how it ended is unknown. */
 export const machineMovedToolText = (machine: string): string =>
   `Interrupted: ${machine} was replaced while this ran, so it stopped before it finished. Its result is unknown.`;
@@ -36,14 +45,19 @@ export const machineRestartToolText = (machine: string, moved?: true): string =>
 
 /**
  * What a session's end on a restarted machine leaves the thread to do:
- * - `continue`: open the same conversation there again and carry on the cut turn, or the queue;
+ * - `continue`: open the same conversation there again and carry on the cut turn, the background
+ *   work the restart stopped (`background`), or the queue;
  * - `rest`: nothing was going on, the user had stopped the turn, or the thread is archived, so it
  *   just rests;
  * - `fail`: the turn waited on the user, or the machine restarted too often, so it fails as any
  *   session that ended under a turn does, saying why.
  */
 export type AfterMachineRestart = (
-  | { readonly kind: "continue"; readonly continued: "turn" | "queue" }
+  | {
+      readonly kind: "continue";
+      readonly continued: "turn" | "queue";
+      readonly background?: true;
+    }
   | { readonly kind: "rest" }
   | { readonly kind: "fail"; readonly reason: string }
 ) & {
@@ -71,6 +85,8 @@ export interface RestartFacts {
   readonly moved?: boolean;
   /** A turn was open and the agent had its input: the restart cut it short. */
   readonly turnCut: boolean;
+  /** No turn was open, and the restart stopped work left running in the background. */
+  readonly backgroundCut?: boolean;
   /** A turn was open at all, its input taken or not. */
   readonly turnOpen: boolean;
   /** The user asked to stop that turn, or a pause to end it at its next tool boundary. */
@@ -103,6 +119,16 @@ export const continuationHold = (facts: {
       ? "budgetSpent"
       : undefined;
 
+/** The note a continued thread starts with; none when only what was queued goes on. */
+export const continuationTextOf = (
+  restart: Extract<AfterMachineRestart, { readonly kind: "continue" }>,
+): string | undefined => {
+  if (restart.background === true) return machineBackgroundText(restart.machine, restart.moved);
+  return restart.continued === "turn"
+    ? machineRestartText(restart.machine, restart.moved)
+    : undefined;
+};
+
 /** The decision, and the continuation times to keep for the next one. */
 export const afterMachineRestart = (
   facts: RestartFacts,
@@ -113,9 +139,11 @@ export const afterMachineRestart = (
     ...(facts.moved === true ? { moved: true as const } : {}),
   };
   const recent = recentContinuations(facts.recent, now);
+  const background = facts.backgroundCut === true && !(facts.waitingOnUser && facts.moved !== true);
   if (facts.archived) return { next: { kind: "rest", ...machine }, recent };
   if (facts.turnOpen && facts.stopAsked) return { next: { kind: "rest", ...machine }, recent };
-  if (!facts.turnOpen && !facts.queued) return { next: { kind: "rest", ...machine }, recent };
+  if (!facts.turnOpen && !facts.queued && !background)
+    return { next: { kind: "rest", ...machine }, recent };
   const hold = continuationHold({
     waitingOnUser: facts.waitingOnUser && facts.moved !== true,
     recent,
@@ -144,6 +172,7 @@ export const afterMachineRestart = (
       kind: "continue",
       ...machine,
       continued: facts.turnCut ? "turn" : "queue",
+      ...(background ? { background: true as const } : {}),
     },
     recent: [...recent, now],
   };

@@ -2,6 +2,7 @@ import type { AgentUnavailable, ThreadId } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { leftToItsPeople } from "../orchestration/service/cut-threads.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import {
   afterMachineRestart,
@@ -11,6 +12,7 @@ import {
 import type { ContinuationBudgetShape } from "./continuation-budget.ts";
 import type { KeptCards } from "./kept-cards.ts";
 import type { Runtime } from "./runtime-state.ts";
+import { inBackground } from "./working-threads.ts";
 
 const parked = (store: Pick<ThreadStoreShape, "getThread">, rt: Runtime) =>
   store.getThread(rt.threadId).pipe(
@@ -34,7 +36,10 @@ export const leftArchived = (store: Pick<ThreadStoreShape, "getThread">, rt: Run
 
 /** Automatic continuations after a session ends, under one per-thread budget. */
 export const makeSessionContinuations = (
-  store: Pick<ThreadStoreShape, "getThread" | "listRequests">,
+  store: Pick<
+    ThreadStoreShape,
+    "getOutbox" | "getThread" | "lastTurn" | "listRequests" | "listWorkspaces" | "wakeStopOf"
+  >,
   isShuttingDown: () => boolean,
   budget: ContinuationBudgetShape,
   holdCards: KeptCards["hold"],
@@ -47,6 +52,15 @@ export const makeSessionContinuations = (
         (yield* store.listRequests(rt.threadId)).length > 0
       );
     });
+
+  const backgroundCut = (rt: Runtime) =>
+    rt.turn === undefined && inBackground(rt)
+      ? store.getThread(rt.threadId).pipe(
+          Effect.flatMap((thread) => leftToItsPeople(store, thread)),
+          Effect.map((left) => !left),
+          Effect.orElseSucceed(() => false),
+        )
+      : Effect.succeed(false);
 
   const machineRestartPlan = (
     rt: Runtime,
@@ -73,6 +87,7 @@ export const makeSessionContinuations = (
         machine,
         moved,
         turnCut,
+        backgroundCut: yield* backgroundCut(rt),
         turnOpen: turn !== undefined,
         stopAsked:
           turn !== undefined && (rt.stopAsked === turn.id || rt.stopAtBoundary === turn.id),

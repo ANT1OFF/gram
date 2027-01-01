@@ -20,4 +20,5 @@ export const GRADIENT_PALETTES: readonly GradientPalette[] = [
   { id: "midnight", name: "Midnight", gradient: "midnight-harbor", look: "quiet" },
   { id: "indigo-hour", name: "Indigo hour", gradient: "indigo-dusk", look: "tuned" },
   { id: "lantern", name: "Lantern", gradient: "lantern-dusk", look: "soft-glass" },
+  { id: "ember", name: "Ember arc", gradient: "ember-arc", look: "soft-glass" },
 ];

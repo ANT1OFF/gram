@@ -360,7 +360,7 @@ describe.skipIf(!hasGit)("moving a workspace to another server", () => {
               const charter = {
                 ...bundle.workspace.charter,
                 autonomy,
-                orchestratorModel: { agent: "antigravity", model: "gemini-test" } as const,
+                orchestratorModel: { agent: "grok", model: "grok-test" } as const,
               };
               expect(
                 yield* refused(

@@ -1,4 +1,4 @@
-// Antigravity as a worker: admitted with pushes and merges set to Allow, said plainly where it isn't, and driven end
+// Antigravity as a worker: admitted at every setting for pushes and merges, and driven end
 // to end through Gram's own Antigravity adapter over a synthetic `agy acp` peer. No real CLI,
 // provider or sign-in is involved.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -65,7 +65,7 @@ const rosterAt = (world: Parameters<typeof openOrchestrator>[0], autonomy: "full
 
 describe.skipIf(!hasGit)("Antigravity worker admission", () => {
   it.effect(
-    "is available at Full, as Grok Build and OpenCode are, and says each needs Full elsewhere",
+    "is available at every autonomy, as OpenCode is, where Grok Build says it needs Full",
     () =>
       inServer((world) =>
         Effect.gen(function* () {
@@ -82,93 +82,93 @@ describe.skipIf(!hasGit)("Antigravity worker admission", () => {
             }));
             const listed = (yield* orchestration.listWorkers(full.thread.id, {})).workerModels;
             expect(listed[0]).not.toHaveProperty("unavailable");
-            expect(listed[1]?.unavailable).toMatch(
-              /^needs pushes and merges set to Allow: Antigravity cannot enforce/,
-            );
+            expect(listed[1]).not.toHaveProperty("unavailable");
             expect(listed[2]?.unavailable).toMatch(
               /^needs pushes and merges set to Allow: Grok Build cannot enforce/,
             );
-            expect(listed[3]?.unavailable).toMatch(
-              /^needs pushes and merges set to Allow: OpenCode cannot enforce/,
-            );
+            expect(listed[3]).not.toHaveProperty("unavailable");
             const spawned = (yield* orchestration.spawnWorker(full.thread.id, {
               project: "shop",
-              feature: `fallback-${autonomy}`,
-              title: "Fall back",
+              feature: `gated-${autonomy}`,
+              title: "Under the gate",
               brief: "Do the work.",
               model: "antigravity:fake-opus",
             })) as Spawned;
-            expect(spawned.warning).toMatch(
-              /antigravity:fake-opus is unavailable here \(needs pushes and merges set to Allow.*so this worker runs on/,
-            );
-            expect((yield* store.getThread(spawned.threadId)).model.agent).toBe("claude");
+            expect(spawned.warning).toBeUndefined();
+            expect((yield* store.getThread(spawned.threadId)).model.agent).toBe("antigravity");
           }
         }),
       ),
   );
 
-  it.effect("starts an OpenCode worker in Bypass, and none under a Connectors list", () =>
-    inServer((world) =>
+  it.effect(
+    "starts an OpenCode worker in Bypass, under a Connectors list too, which its session is held to",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const orchestration = yield* Orchestration;
+          const { thread, listed } = yield* rosterAt(world, "full");
+          expect(listed[3]).not.toHaveProperty("unavailable");
+          const ask = (feature: string) =>
+            orchestration
+              .spawnWorker(thread.id, {
+                project: "shop",
+                feature,
+                title: "On OpenCode",
+                brief: "Do the work.",
+                model: "opencode:fake-opus",
+              })
+              .pipe(Effect.map((spawned) => spawned as Spawned));
+          const free = yield* ask("opencode-free");
+          expect(yield* store.getThread(free.threadId)).toMatchObject({
+            model: { agent: "opencode" },
+            mode: "bypassPermissions",
+          });
+          yield* store.updateWorkspace(thread.workspaceId!, (state) => ({
+            ...state,
+            charter: { ...state.charter, connectors: { deny: ["docs"] } },
+          }));
+          const narrowed = (yield* orchestration.listWorkers(thread.id, {})).workerModels;
+          expect(narrowed[3]).not.toHaveProperty("unavailable");
+          expect(narrowed[2]).not.toHaveProperty("unavailable");
+          const held = yield* ask("opencode-held");
+          expect((yield* store.getThread(held.threadId)).model.agent).toBe("opencode");
+          yield* orchestration.checkModelChange(held.threadId, OPENCODE);
+        }),
+      ),
+  );
+
+  it.effect(
+    "starts an Antigravity worker under the decision hook at Full, and says why Grok Build can't",
+    () =>
       Effect.gen(function* () {
-        const store = yield* ThreadStore;
-        const orchestration = yield* Orchestration;
-        const { thread, listed } = yield* rosterAt(world, "full");
-        expect(listed[3]).not.toHaveProperty("unavailable");
-        const ask = (feature: string) =>
-          orchestration
-            .spawnWorker(thread.id, {
-              project: "shop",
-              feature,
-              title: "On OpenCode",
-              brief: "Do the work.",
-              model: "opencode:fake-opus",
-            })
-            .pipe(Effect.map((spawned) => spawned as Spawned));
-        const free = yield* ask("opencode-free");
-        expect(yield* store.getThread(free.threadId)).toMatchObject({
-          model: { agent: "opencode" },
-          mode: "bypassPermissions",
+        const world = yield* makeWorld;
+        const hook = Layer.succeed(DecisionHook)({
+          enabled: Effect.succeed(true),
+          decide: () => Effect.succeed({ id: "", decision: "allow" }),
         });
-        yield* store.updateWorkspace(thread.workspaceId!, (state) => ({
-          ...state,
-          charter: { ...state.charter, connectors: { deny: ["docs"] } },
-        }));
-        const narrowed = (yield* orchestration.listWorkers(thread.id, {})).workerModels;
-        expect(narrowed[3]).toHaveProperty("unavailable");
-        expect(narrowed[2]).not.toHaveProperty("unavailable");
-        const held = yield* ask("opencode-held");
-        expect((yield* store.getThread(held.threadId)).model.agent).toBe("claude");
-        const moved = yield* Effect.flip(orchestration.checkModelChange(held.threadId, OPENCODE));
-        expect(moved._tag).toBe("InvalidState");
+        yield* Effect.gen(function* () {
+          const orchestration = yield* Orchestration;
+          const store = yield* ThreadStore;
+          const { thread, listed } = yield* rosterAt(world, "full");
+          expect(listed[1]).not.toHaveProperty("unavailable");
+          expect(listed[2]?.unavailable).toMatch(
+            /host policy asks before actions leave the machine/,
+          );
+          const spawned = (yield* orchestration.spawnWorker(thread.id, {
+            project: "shop",
+            feature: "hooked",
+            title: "Under the hook",
+            brief: "Do the work.",
+            model: "antigravity:fake-opus",
+          })) as Spawned;
+          expect((yield* store.getThread(spawned.threadId)).model.agent).toBe("antigravity");
+        }).pipe(Effect.provide(serverLayer(world).pipe(Layer.provide(hook))));
       }),
-    ),
   );
 
-  it.effect("says why under the decision hook at Full, and spawns no Antigravity worker", () =>
-    Effect.gen(function* () {
-      const world = yield* makeWorld;
-      const hook = Layer.succeed(DecisionHook)({
-        enabled: Effect.succeed(true),
-        decide: () => Effect.succeed({ id: "", decision: "allow" }),
-      });
-      yield* Effect.gen(function* () {
-        const orchestration = yield* Orchestration;
-        const store = yield* ThreadStore;
-        const { thread, listed } = yield* rosterAt(world, "full");
-        expect(listed[1]?.unavailable).toMatch(/host policy asks before actions leave the machine/);
-        const spawned = (yield* orchestration.spawnWorker(thread.id, {
-          project: "shop",
-          feature: "hooked",
-          title: "Under the hook",
-          brief: "Do the work.",
-          model: "antigravity:fake-opus",
-        })) as Spawned;
-        expect((yield* store.getThread(spawned.threadId)).model.agent).toBe("claude");
-      }).pipe(Effect.provide(serverLayer(world).pipe(Layer.provide(hook))));
-    }),
-  );
-
-  it.effect("refuses adoption and a move onto Antigravity under the hook at Full, up front", () =>
+  it.effect("refuses adoption and a move onto Grok Build under the hook at Full, up front", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
       let on = false;
@@ -188,7 +188,7 @@ describe.skipIf(!hasGit)("Antigravity worker admission", () => {
           projectRoot: world.repo,
           checkout: { kind: "worktree", path, branch: "fix/plain", repoRoot: world.repo },
           title: "Plain",
-          model: ANTIGRAVITY,
+          model: GROK,
           input: { text: "hello" },
         });
         yield* completeTurn(yield* waitSent(plain.id, 1));
@@ -196,18 +196,17 @@ describe.skipIf(!hasGit)("Antigravity worker admission", () => {
         on = true;
         const refused = yield* Effect.flip(orchestration.joinWorkspace(plain.id, workspaceId, {}));
         expect(refused.message).toMatch(
-          /^Antigravity can't run as a worker on this server: its host's policy asks/,
+          /^Grok Build can't run as a worker on this server: its host's policy asks/,
         );
         expect((yield* store.getThread(plain.id)).spawnedBy).toBeUndefined();
         expect(yield* runtimes.status(plain.id)).toBe("idle");
-        const moved = yield* Effect.flip(
-          orchestration.checkModelChange(worker.thread.id, ANTIGRAVITY),
-        );
-        expect(moved.message).toMatch(/^Antigravity can't run as a worker on this server/);
+        const moved = yield* Effect.flip(orchestration.checkModelChange(worker.thread.id, GROK));
+        expect(moved.message).toMatch(/^Grok Build can't run as a worker on this server/);
         yield* orchestration.checkModelChange(worker.thread.id, {
           agent: "codex",
           model: "fake-opus",
         });
+        yield* orchestration.checkModelChange(worker.thread.id, ANTIGRAVITY);
       }).pipe(Effect.provide(serverLayer(world).pipe(Layer.provide(hook))));
     }),
   );

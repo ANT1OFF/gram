@@ -1,6 +1,6 @@
 import { ARCHIVED_FIRST } from "./archived-words.ts";
 import { isStoppedLaunch, recentTurnsOf } from "./recent-turns.ts";
-import { renderFreshOn } from "./switch-handoff.ts";
+import { HANDOFF_LIMIT_TURNS_TOKENS, renderFreshOn } from "./switch-handoff.ts";
 import {
   type AgentUnavailable,
   type ThreadId,
@@ -534,7 +534,7 @@ export const makeRestartMethods = ({
           if (rt.turn !== undefined || !free) {
             return yield* refuse("a fresh session has to wait until the agent is idle");
           }
-          if (thread.forkedFrom !== undefined) {
+          if (thread.forkedFrom !== undefined && options?.carryTurns !== true) {
             return yield* refuse("a fork reopens from its source, so it can't start afresh");
           }
           yield* setStatus(rt, "starting");
@@ -543,11 +543,20 @@ export const makeRestartMethods = ({
       );
       const seed =
         options?.carryTurns === true
-          ? yield* recentTurnsOf(store, rt).pipe(
+          ? yield* recentTurnsOf(
+              store,
+              rt,
+              options.facts === undefined ? undefined : HANDOFF_LIMIT_TURNS_TOKENS,
+            ).pipe(
               Effect.map((turns) =>
                 turns === undefined
                   ? undefined
-                  : renderFreshOn(before.model.agent, (model ?? before.model).agent, turns),
+                  : renderFreshOn(
+                      before.model.agent,
+                      (model ?? before.model).agent,
+                      turns,
+                      options.facts,
+                    ),
               ),
               Effect.orElseSucceed(() => undefined),
             )
@@ -558,10 +567,16 @@ export const makeRestartMethods = ({
         Effect.gen(function* () {
           if (rt.closing) return;
           const thread = yield* store.updateThread(threadId, (t) => {
-            const { agentSessionId, agentSessionUnused, codexHome, ...rest } = t;
+            const { agentSessionId, agentSessionUnused, codexHome, forkedFrom, ...own } = t;
             void agentSessionId;
             void agentSessionUnused;
             void codexHome;
+            const rest: Thread = {
+              ...own,
+              ...(forkedFrom?.threadId === undefined
+                ? {}
+                : { forkedFrom: { threadId: forkedFrom.threadId } }),
+            };
             if (model === undefined) return rest;
             if (options?.dropBackup && rest.limitWait?.backup && !rest.limitWait.cancelled) {
               const { backup: _, ...limitWait } = rest.limitWait;

@@ -1,20 +1,13 @@
 import { InvalidState, type ModelRef, type Thread } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { hookedRoleRefusal } from "../gate-needs.ts";
-import {
-  admittedForRole,
-  gateNeedsReason,
-  narrowsConnectors,
-  openCodeUnderConnectorSet,
-  outwardGateFor,
-} from "../rules.ts";
+import { admittedForRole, gateNeedsReason, outwardGateFor } from "../rules.ts";
 import type { OrchestrationKit } from "./kit.ts";
 
 /**
  * Whether a thread may hold its role (orchestrator, worker, memory update) on `model`: its kind must
  * be admitted for the role, the decision hook must not refuse it (`hookedRoleRefusal`), and under
- * its workspace's gate it must have what `needsUnderGate` asks. A worker also can't move to OpenCode
- * under a connector set that narrows (`openCodeUnderConnectorSet`). Asked by a model change, an
+ * its workspace's gate it must have what `needsUnderGate` asks. Asked by a model change, an
  * adoption's reopen and a closed thread's reopen, before any session opens.
  */
 export const makeRoleAdmission = (
@@ -50,14 +43,6 @@ export const makeRoleAdmission = (
         ? undefined
         : yield* hookedRoleRefusal({ ...thread, model }, hookOn);
       if (hooked !== undefined) return yield* new InvalidState({ message: hooked, threadId });
-      const unheld =
-        thread.spawnedBy === undefined
-          ? undefined
-          : openCodeUnderConnectorSet(
-              model.agent,
-              state !== undefined && narrowsConnectors(state.charter),
-            );
-      if (unheld !== undefined) return yield* new InvalidState({ message: `${unheld}.`, threadId });
       const gate = outwardGateFor({
         thread: { ...thread, model },
         workspace:

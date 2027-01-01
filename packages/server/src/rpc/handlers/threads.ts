@@ -60,6 +60,7 @@ import { makeThreadCreator, prepareWithOthers } from "../../runtime/create-in-ch
 import { CheckoutService } from "../../runtime/hooks.ts";
 import { WorkerHosts } from "../../host/worker-host.ts";
 import { RemoteHosts } from "../../host/remote-hosts.ts";
+import { personsRuntimes } from "../../host/person-wants.ts";
 import { restoreFromBranch, savedDiffOf } from "../../host/stop-resume.ts";
 import { storedDiffOf } from "../../host/thread-changes.ts";
 import { ObjectStore } from "../../embedding/object-store.ts";
@@ -100,14 +101,14 @@ export const heldForRemoval = (
 
 /** `thread.*`, `task.*` and `ui.showPanel`. */
 export const threadHandlers = Effect.gen(function* () {
-  const runtimes = yield* ThreadRuntimes;
+  const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
+  const runtimes = personsRuntimes(yield* ThreadRuntimes, remoteHosts?.stops);
   const store = yield* ThreadStore;
   const objects = yield* ObjectStore;
   const plans = yield* ThreadPlans;
   const hub = yield* EventHub;
   const checkouts = yield* CheckoutService;
   const hosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
-  const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
   const checkpoints = yield* Checkpoints;
   const config = yield* ServerConfig;
   const pr = yield* Effect.serviceOption(Pr);

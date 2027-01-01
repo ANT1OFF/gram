@@ -15,3 +15,10 @@ export const pendingCardsOf = (gate: object): Map<string, PendingCard> => {
   pendingCards.set(gate, made);
   return made;
 };
+
+/** What a call gets that joined its caller's own waiting card (`sharedCard`): it did nothing. */
+export const askedElsewhere = (tool: string, askedIn: ThreadId) => ({
+  askedElsewhere: askedIn,
+  done: false,
+  note: `The user is already being asked this same ${tool} call from this thread. That card is the one decision; this call did nothing, raised no card and needn't be repeated.`,
+});

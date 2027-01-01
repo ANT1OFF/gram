@@ -346,16 +346,16 @@ thread](EMBEDDING.md#a-persons-message-for-a-thread) and [a fresh orchestrator
 session](EMBEDDING.md#a-fresh-orchestrator-session-for-a-person). Leave one out and Gram's server
 takes it as before.
 
-**More agents for the roles.** With pushes and merges set to Allow Gram offers Grok Build and Antigravity
-as orchestrators and workers, and OpenCode as a worker. Neither `roleAgents` nor
-`GRAM_ROLE_AGENTS` is required. These agents cannot enforce the outward gate, so
-your decision hook blocks them in either role. Grok Build and Antigravity run in a config home of Gram's own wherever they run, so no allow rule of the
-person's clears their calls. OpenCode doesn't: wherever it runs it loads the account's own OpenCode
-config, with its providers, MCP servers and their sign-ins, plugins and rules; only a repository's
-`opencode.json` is kept out. So an OpenCode worker is refused in a workspace whose Connectors
-list leaves servers out, which that config would ignore, and it starts in Allow all, having no Auto.
-To keep these three off as workers, turn your decision hook on, or list no models for them where
-your machines' models are listed. Read once, at mount.
+**More agents for the roles.** OpenCode and Antigravity lead and work as Claude Code and Codex do,
+under your decision hook too. With pushes and merges set to Allow Gram also offers Grok Build as an
+orchestrator and a worker. Neither `roleAgents` nor `GRAM_ROLE_AGENTS` is required. Grok Build can't
+enforce the outward gate, so your decision hook blocks it in either role. Grok Build and Antigravity
+run in a config home of Gram's own wherever they run, so no allow rule of the person's clears their
+calls. OpenCode loads the account's own OpenCode config, with its providers, MCP servers and their
+sign-ins, plugins and rules; only a repository's `opencode.json` is kept out. Gram's permission
+rules for the session go over that config's, and a workspace's Connectors list turns the servers it
+leaves out off. It starts in Allow all, having no Auto, and still asks where the workspace says so.
+To keep one off as a worker, list no models for it where your machines' models are listed. Read once, at mount.
 
 **The compact sidebar.** Mounted on a server with hosted features on, the compact sidebar is a
 quiet strip of what the open one holds, in its order: your switcher, Needs you (a dot while
@@ -850,7 +850,7 @@ await mountGram({
   the palette's own.
 - `backdrop` is a background picture (`fjord`, `dunes`, `pines`, `coast`, `peaks`, `waves`), a
   gradient (`snow-country`, `lantern-dusk`, `harbor-dawn`, `tottori`, `deep-blue`, `ink-blue`,
-  `midnight-harbor`, `linen`, `sandstone`, `cream-gold`, `steel-night`, `indigo-dusk`, `fuji-morning`, `persimmon-haze`, `kyoto-dusk`) or `off`, and `surfaces` how opaque cards, the sidebar and the title bar are
+  `midnight-harbor`, `linen`, `sandstone`, `cream-gold`, `steel-night`, `indigo-dusk`, `fuji-morning`, `persimmon-haze`, `kyoto-dusk`, `ember-arc`) or `off`, and `surfaces` how opaque cards, the sidebar and the title bar are
   over it (`solid`, `frosted`, `clear`). Gram raises the wash over a picture and the surfaces'
   opacity as far as the palette's text needs to hold the contrast target over the scene. A
   gradient follows Mode: its lightness moves to that mode's end and its hues stay, as deep as the

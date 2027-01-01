@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vitest";
 
+import { GEMINI_DIR } from "../testing/antigravity-agent.ts";
 import { AcpError, type AcpConnection, type StartAcpAgent } from "../acp/connection.ts";
 import type { Json } from "../acp/json.ts";
 import { supportsAntigravitySteering } from "./limits.ts";
@@ -14,8 +15,6 @@ import {
   antigravitySteerSupported,
   makeAntigravityHost,
 } from "./session.ts";
-
-const GEMINI_DIR = "/data/antigravity-owned-home/.gemini";
 
 const initializedWith = (initialized: Json) => {
   const prompts: Array<{

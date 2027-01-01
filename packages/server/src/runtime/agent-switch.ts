@@ -24,7 +24,6 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
 import { randomUUID } from "node:crypto";
@@ -48,13 +47,13 @@ import {
   capNote,
   material,
   notePrompt,
-  renderFacts,
   renderHandoff,
   renderRecentTurns,
   turnsBudgetTokens,
   type HandoffLimit,
 } from "./switch-handoff.ts";
 import { AGENT_NAMES } from "./agent-names.ts";
+import { makeFactsOf } from "./thread-facts.ts";
 import { checkProfileAgent, checkProfileModel } from "./profile-checks.ts";
 import { admittedForRole } from "../orchestration/rules.ts";
 
@@ -476,31 +475,7 @@ export const makeAgentSwitch = ({
       return { messages: fromStoredMessages(window), earlierNote, sinceDivider: after >= 0 };
     });
 
-  const factsOf = (thread: Thread, opening: string | undefined) =>
-    Effect.gen(function* () {
-      const checkout = effectiveCheckout(thread);
-      const read = yield* Effect.exit(Effect.suspend(() => gitState(checkout.path)));
-      const git = Exit.isSuccess(read) && read.value.repo ? read.value : undefined;
-      const plan = (yield* store.getPlan(thread.id)).plan;
-      const waits = yield* store.listWaits(thread.id, "open");
-      const wakes = (yield* store.listThreadWakes).filter((wake) => wake.threadId === thread.id);
-      return renderFacts({
-        title: thread.title,
-        worker: thread.spawnedBy !== undefined,
-        opening,
-        plan,
-        waits,
-        checkout: {
-          path: checkout.path,
-          branch: git === undefined ? checkout.branch : git.branch,
-          ...(git === undefined ? {} : { head: git.head, changedFiles: git.changedFiles }),
-        },
-        boundPr: thread.boundPr,
-        extraPrs: thread.extraPrs ?? [],
-        runWatches: thread.runWatches ?? [],
-        wakes,
-      });
-    });
+  const factsOf = makeFactsOf({ store, gitState });
 
   const dividerOf = (threadId: ThreadId, attemptId: string) =>
     Effect.gen(function* () {

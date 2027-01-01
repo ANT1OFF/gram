@@ -37,9 +37,16 @@ export {
 } from "./session.ts";
 export { AntigravityHost, AntigravityHostLive, type AntigravityHostLiveConfig } from "./live.ts";
 export {
-  CUSTOMIZATIONS_FOLDER,
+  CUSTOMIZATIONS_FOLDERS,
   CUSTOMIZATIONS_REFUSAL,
   refuseCustomizations,
   workspaceCustomizations,
 } from "./workspace.ts";
+export {
+  OWNED_HOOKS_FILE,
+  OWNED_SERVERS_FILE,
+  ownedAntigravityHooks,
+  ownedHooksText,
+  ownedServersText,
+} from "./own-config.ts";
 export { antigravityMcpConfig, antigravityMcpConfigFile } from "./mcp-config.ts";

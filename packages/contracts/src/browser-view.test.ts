@@ -258,6 +258,30 @@ describe("viewServerMessage", () => {
 });
 
 describe("viewHostMessage", () => {
+  it("normalizes untrusted snapshots before they reach a watcher", () => {
+    const host = { type: "pane.view.page", threadId: "t" };
+    const page = { url: "/", title: "Page", driver: "agent", recording: true };
+    expect(
+      viewHostMessage({
+        ...host,
+        page: {
+          ...page,
+          loading: "no",
+          action: { summary: "click", at: "yesterday" },
+          extra: true,
+        },
+        status: { kind: "starting" },
+      }),
+    ).toEqual({
+      ...host,
+      page: { ...page, loading: false, canGoBack: false, canGoForward: false },
+    });
+    expect(viewHostMessage({ ...host, page: {}, status: { kind: "failed", message: 1 } })).toEqual({
+      ...host,
+      page: null,
+    });
+  });
+
   it("reads a page and a frame, and nothing else", () => {
     expect(viewHostMessage({ type: "pane.view.page", threadId: "t", page: null })).toBeDefined();
     expect(

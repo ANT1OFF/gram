@@ -156,7 +156,7 @@ function NewChoice({
       <Icon aria-hidden className="text-muted-foreground" />
       <span className="flex-1">{choice.label}</span>
       {hint !== "" && (
-        <kbd className="shrink-0 pl-3 font-sans text-caption text-muted-foreground tabular-nums">
+        <kbd className="shrink-0 pl-3 font-sans text-caption text-muted-foreground tabular-nums phone:hidden">
           {hint}
         </kbd>
       )}

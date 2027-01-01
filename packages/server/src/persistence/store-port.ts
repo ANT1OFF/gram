@@ -440,6 +440,8 @@ export interface ThreadStoreShape
   readonly loadThreads: Effect.Effect<LoadedThreads>;
   /** The cards open on each thread that has any, oldest first. */
   readonly openRequests: Effect.Effect<ReadonlyMap<ThreadId, ReadonlyArray<PendingRequest>>>;
+  /** When each open card of a thread was first raised, which a restart doesn't change. */
+  readonly requestsRaisedAt: (threadId: ThreadId) => Effect.Effect<ReadonlyMap<RequestId, number>>;
   /** Stored queues and waits for the snapshot. */
   readonly summaryItems: Effect.Effect<ReadonlyMap<string, SummaryItems>>;
   /**

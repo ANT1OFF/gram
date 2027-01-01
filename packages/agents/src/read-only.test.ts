@@ -37,7 +37,10 @@ describe("asReadOnly", () => {
   it("is only for the agents that can be held to it", () => {
     expect(readOnlyRefusal("claude")).toBeUndefined();
     expect(readOnlyRefusal("codex")).toBeUndefined();
-    expect(readOnlyRefusal("opencode")).toBe("Side chats work with Claude Code and Codex for now.");
+    expect(readOnlyRefusal("opencode")).toBeUndefined();
+    expect(readOnlyRefusal("grok")).toBe(
+      "Side chats work with Claude Code, Codex and OpenCode for now.",
+    );
   });
 });
 

@@ -88,7 +88,7 @@ describe("an edit that unarchives a thread", () => {
 });
 
 describe("a session's admission as it opens", () => {
-  const ANTIGRAVITY = { agent: "antigravity", model: "fake" } as const;
+  const GROK = { agent: "grok", model: "fake" } as const;
   const CLAUDE = { agent: "claude", model: "fake" } as const;
 
   it.effect(
@@ -109,10 +109,10 @@ describe("a session's admission as it opens", () => {
           Effect.map(Effect.exit(policy.stillAdmitted(ID, opened)), Exit.isSuccess);
         // A Claude worker under the gate is left to it.
         expect(yield* admitted(CLAUDE)).toBe(true);
-        // Its row says Claude, but the session that opened is Antigravity's.
-        expect(yield* admitted(ANTIGRAVITY)).toBe(false);
-        // Its row moved to Antigravity while a Claude session opened.
-        stored = thread({ parked: false, model: ANTIGRAVITY });
+        // Its row says Claude, but the session that opened is Grok Build's.
+        expect(yield* admitted(GROK)).toBe(false);
+        // Its row moved to Grok Build while a Claude session opened.
+        stored = thread({ parked: false, model: GROK });
         expect(yield* admitted(CLAUDE)).toBe(false);
       }),
   );

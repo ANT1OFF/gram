@@ -101,6 +101,7 @@ import { threadNotOpened, unavailable, unavailableNaming } from "./open-failure.
 import { isServerRequest, type CodexRpc } from "./rpc.ts";
 import { makeCodexHelper } from "./helper.ts";
 import {
+  appToolsServer,
   confinedConfig,
   OWNED_FEATURES,
   leftOutConfig,
@@ -813,16 +814,7 @@ export const makeCodexHost = (
             codexServerOf(entry, overrides.get(entry.name) !== false),
           ]),
         ),
-        ...(o.mcp === undefined
-          ? {}
-          : {
-              [APP_TOOLS_NAME]: {
-                enabled: true,
-                url: o.mcp.url,
-                http_headers: { ...o.mcp.headers },
-                default_tools_approval_mode: "approve",
-              },
-            }),
+        ...(o.mcp === undefined ? {} : { [APP_TOOLS_NAME]: appToolsServer(o.mcp) }),
       };
       const threadConfig: NonNullable<ThreadStartParams["config"]> = {
         ...(home === "owned"

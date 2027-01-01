@@ -462,6 +462,12 @@ describe("moving a thread's checkout", () => {
       });
       const forked = yield* runtimes.freshSession(fork.id).pipe(Effect.flip);
       expect(forked.message).toContain("fork");
+      // One that carries the turns over needs nothing of its source, so another agent can have it.
+      const moved = { ...fork.model, agent: "codex" as const };
+      expect(yield* runtimes.startFreshOn(fork.id, moved)).toMatchObject({
+        model: moved,
+        forkedFrom: { threadId: thread.id },
+      });
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 });

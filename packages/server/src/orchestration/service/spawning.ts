@@ -54,7 +54,6 @@ import {
   scopeOverlap,
   startModeFor,
   workerModelLabel,
-  narrowsConnectors,
   workerModelVerdict,
 } from "../rules.ts";
 import {
@@ -843,7 +842,6 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
             mode,
             gateHoldsInMode: gateHoldsIn(chosen.agent, mode),
             hooked: scratch === undefined && (yield* kit.hookOn),
-            connectorsNarrowed: narrowsConnectors(state.charter),
           });
           if (!verdict.ok) return yield* toolError(tool, refusal(verdict.code, verdict.reason));
           const exact = embeddingOn(settings);
