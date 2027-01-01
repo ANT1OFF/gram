@@ -274,7 +274,15 @@ test("a worker's row, its head and its PR tab name the same PR, its chip before 
   await expect(headChip).toHaveAccessibleName(/142/);
   const status = head.getByTestId("beside-status");
   await expect(status).not.toContainText("#142");
-  expect((await headChip.boundingBox())!.x).toBeLessThan((await status.boundingBox())!.x);
+  // The pane slides into place. Compare both positions in the same frame.
+  const [chipX, statusX] = await head.evaluate(
+    (line) =>
+      [
+        line.querySelector('[data-testid="overview-pr-chip"]')!.getBoundingClientRect().x,
+        line.querySelector('[data-testid="beside-status"]')!.getBoundingClientRect().x,
+      ] as const,
+  );
+  expect(chipX).toBeLessThan(statusX);
   // The chip opens the PR its tab names, here, the orchestrator staying in the main view.
   const url = page.url();
   await headChip.click();
@@ -318,7 +326,8 @@ test("Preview on a file a worker in the pane wrote opens it in a window, which o
     await page.screenshot({ path: "test-results/worker-file-quick-look.png" });
   }
 
-  // Esc closes it, and the worker stays open in the pane.
+  // The dialog takes focus on the next frame. Until then Esc belongs to the worker pane.
+  await expect(look.and(page.locator(":focus-within"))).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(look).toHaveCount(0);
   await expect(pane(page)).toHaveAttribute("data-thread-id", made.searchWorker);

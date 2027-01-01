@@ -58,6 +58,7 @@ jobs:
       kind: ${{ steps.classify.outputs.kind }}
       lanes: ${{ steps.classify.outputs.lanes }}
       browser: ${{ steps.classify.outputs.browser }}
+      projects: ${{ github.event_name == 'pull_request' && vars.GRAM_PR_PROJECTS != 'off' && steps.classify.outputs.projects || '' }}
     defaults:
       run:
         shell: bash
@@ -114,7 +115,7 @@ jobs:
       - run: bun run fmt:check
 
   # `bun run check:ci` split across runners: the static stages and bundle build in one job, and the
-  # Vitest suite in shards beside it, so together they run every stage once.
+  # Vitest suite in shards beside it, using the same project list across both platforms.
   check-static:
     needs: classify
     name: check static
@@ -171,7 +172,12 @@ jobs:
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
-      - run: node tools/check/run.mjs --only tests --shard "${{ matrix.shard }}/2"
+      - if: needs.classify.outputs.projects == ''
+        run: node tools/check/run.mjs --only tests --shard "${{ matrix.shard }}/2"
+      - if: needs.classify.outputs.projects != ''
+        env:
+          PROJECTS: ${{ needs.classify.outputs.projects }}
+        run: node tools/check/run.mjs --only tests --shard "${{ matrix.shard }}/2" --projects "$PROJECTS"
 
   # Ordinary source PRs run the critical checks in the first slot. Keep every job name stable
   # for the base merge policy. Full runs also mount the package in an independent app. The shards
@@ -424,7 +430,12 @@ jobs:
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
-      - run: node tools/check/run.mjs --only tests --shard "${{ matrix.shard }}/3"
+      - if: needs.classify.outputs.projects == ''
+        run: node tools/check/run.mjs --only tests --shard "${{ matrix.shard }}/3"
+      - if: needs.classify.outputs.projects != ''
+        env:
+          PROJECTS: ${{ needs.classify.outputs.projects }}
+        run: node tools/check/run.mjs --only tests --shard "${{ matrix.shard }}/3" --projects "$PROJECTS"
 
   macos-package:
     needs: [classify, check-static]

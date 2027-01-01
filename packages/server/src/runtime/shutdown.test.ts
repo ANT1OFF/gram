@@ -14,10 +14,14 @@ import {
   stopForShutdown,
   refusedEssentials,
   unattestedEssential,
-  UPDATE_ESSENTIALS,
+  type UPDATE_ESSENTIALS,
 } from "./shutdown.ts";
 import { Timers } from "../embedding/timers.ts";
 import { ThreadRuntimes, type ThreadRuntimesShape } from "./thread-runtimes.ts";
+
+// Pin the order at compile time. The test below exercises the shutdown effects.
+type Ordered<T extends readonly ["sessions", "agents", "database"]> = T;
+export type ShutdownOrder = Ordered<typeof UPDATE_ESSENTIALS>;
 
 // Only the shutdown service port is provided. No agent, database or provider process is started.
 const service = (shutdown: Effect.Effect<void>, remaining: () => number) =>
@@ -176,7 +180,6 @@ describe("update essentials", () => {
       sealed.push("database");
       return result instanceof Error ? Promise.reject(result) : Promise.resolve(result);
     };
-    expect(UPDATE_ESSENTIALS).toEqual(["sessions", "agents", "database"]);
     expect(
       await failedEssential({ sessions: false, agents: false, database: database(true) }),
     ).toBe("sessions");

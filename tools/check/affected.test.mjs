@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { affected, READS, workspaces } from "./affected.mjs";
+import { affected, prProjects, READS, workspaces } from "./affected.mjs";
 import { checkParts, fixtureFlag, testSeconds, TOOL_FIXTURES } from "./parts.mjs";
 import { SHARDS } from "./shards.mjs";
 
@@ -251,5 +251,49 @@ describe("product-only PRs", () => {
   ])("retains all fixtures when %s also changes", (path) => {
     const paths = [...ordinary, path];
     expect(fixtureFlag(paths, paths)).toBeUndefined();
+  });
+});
+
+const edit = (path, mode = "100644 100644", status = "M") =>
+  `:${mode} ${"1".repeat(40)} ${"2".repeat(40)} ${status}\0${path}\0`;
+
+describe("public PR project selection", () => {
+  const web = edit("apps/web/src/thread/item.tsx");
+  const server = edit("packages/server/src/runtime/message-queue.ts");
+  it("keeps all consumers, explicit readers and cross-workspace tool audits", () => {
+    expect(prProjects(web + edit("apps/web/e2e/tour.spec.ts"), graph)).toBe("tools,web");
+    expect(prProjects(web + server, graph)).toBe("desktop,server,tools,web");
+    expect(prProjects(edit("packages/shell/src/modules/agent-browser/control.ts"), graph)).toBe(
+      "desktop,server,shell,tools,web",
+    );
+  });
+
+  it("leaves the complete suite for uncertain inputs and sensitive changes", () => {
+    for (const other of [
+      "bun.lock",
+      "tools/check/affected.mjs",
+      ".github/workflows/check.yml",
+      "apps/desktop/package.json",
+      "apps/web/src/globals.d.ts",
+      "packages/server/src/runtime/session-policy.ts",
+      "packages/server/src/persistence/store.ts",
+      "packages/contracts/src/index.ts",
+      "packages/git/src/ci-policy.ts",
+      "apps/web/src/approval.test.ts",
+      "apps/web/src/theme.ts\nother",
+      "packages/server/src/index.ts\0",
+    ])
+      expect(prProjects(web + edit(other), graph), other).toBeUndefined();
+    for (const raw of [
+      "",
+      web.slice(0, -1),
+      web + "trailing",
+      web + "extra\0",
+      edit("docs/manual.md"),
+      edit("apps/web/src/a.ts", "100644 000000", "D"),
+      edit("apps/web/src/a.ts", "100644 120000", "T"),
+      edit("apps/web/src/a.ts", "100644 100644", "R100"),
+    ])
+      expect(prProjects(raw, graph), raw).toBeUndefined();
   });
 });

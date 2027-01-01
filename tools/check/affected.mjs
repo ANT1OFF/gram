@@ -142,3 +142,36 @@ export function affected(changed, graph) {
     projects: [...chosen.map((ws) => ws.project), ...(tools ? ["tools"] : [])],
   };
 }
+
+// The public PR jobs keep their fixed shard counts on both platforms. Only
+// regular source files can narrow the inventory. Always run the tool audits,
+// including the check for undeclared reads between workspaces.
+const product =
+  /^(?:apps\/(?:web|desktop)|packages\/(?:agents|server|shell|themes))\/src\/(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:tsx?|css)$/;
+const companion = /^(?:apps\/web\/e2e(?:-real)?\/[\w/-]+\.spec\.tsx?|docs\/[\w/-]+\.md)$/;
+const sensitive =
+  /(?:^|[./_-])(?:access|approv\w*|auth\w*|broker|capabilit\w*|consent|credential\w*|egress|gateway|grants?|identit\w*|login|mcp|migration\w*|oauth\w*|permission\w*|persistence|policy|roles?|sandbox\w*|scopes?|secrets?|security|session\w*|sign-in|signature\w*|tokens?|trust)(?:$|[./_-])/i;
+
+export function prProjects(raw, graph) {
+  const records = raw.split("\0");
+  if (records.pop() !== "" || !records.length || records.length % 2) return;
+  const paths = [];
+  for (let i = 0; i < records.length; i += 2) {
+    const path = records[i + 1];
+    if (
+      !/^:(?:100644 100644 [a-f0-9]{40} [a-f0-9]{40} M|000000 100644 0{40} [a-f0-9]{40} A)$/.test(
+        records[i],
+      ) ||
+      (!product.test(path) && !companion.test(path)) ||
+      sensitive.test(path) ||
+      path.endsWith(".d.ts")
+    )
+      return;
+    paths.push(path);
+  }
+  if (!paths.some((path) => product.test(path))) return;
+  const scope = affected(paths, graph);
+  if (scope.all || !scope.projects.length || scope.projects.length === graph.length) return;
+  if (scope.projects.some((name) => !/^[\w-]+$/.test(name))) return;
+  return [...scope.projects, "tools"].toSorted().join(",");
+}

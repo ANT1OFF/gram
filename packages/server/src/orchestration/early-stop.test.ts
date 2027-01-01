@@ -8,7 +8,7 @@ import { hasGit } from "../git/test-repo.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import {
   CONTINUE_MAX,
-  CONTINUE_SAME_MAX,
+  type CONTINUE_SAME_MAX,
   earlyStopStep,
   type EarlyStopNudge,
   openWorkOf,
@@ -88,9 +88,11 @@ describe("openWorkOf", () => {
   });
 });
 
+type Twice<T extends 2> = T;
+export type RepeatLimit = Twice<typeof CONTINUE_SAME_MAX>;
+
 describe("earlyStopStep", () => {
   it("sends on at most twice in a row while the work stays the same, then asks", () => {
-    expect(CONTINUE_SAME_MAX).toBe(2);
     expect(run([{ head: "a" }, { head: "a" }, { head: "a" }])).toEqual([
       "continue",
       "continue",

@@ -42,20 +42,18 @@ const withVoice = async (page: Page, on = true, voice: Record<string, unknown> =
   );
 };
 
-/** Records the first note of each tone played, in Hz: 659 for start, 880 for stop. */
+// Record both notes in Hz. Once the key hold is confirmed, a release can schedule the
+// stop tone immediately after the start tone, even in the same audio clock tick.
+const START_TONE = [659, 880];
+const STOP_TONE = [880, 659];
 const countTones = (page: Page) =>
   page.addInitScript(() => {
     const tones: number[] = [];
     Object.assign(window, { tones });
     const start = OscillatorNode.prototype.start;
-    let last = -Infinity;
     OscillatorNode.prototype.start = function (this: OscillatorNode, when?: number) {
-      // A tone's two notes are made in one call: a gap means the next tone. By the page's clock, not
-      // the context's, which stands still until the audio thread first runs.
-      const now = performance.now();
-      if (now - last > 30) tones.push(Math.round(this.frequency.value));
-      last = now;
-      return start.call(this, when);
+      start.call(this, when);
+      tones.push(Math.round(this.frequency.value));
     };
   });
 const tones = (page: Page) => page.evaluate(() => (window as unknown as { tones: number[] }).tones);
@@ -260,11 +258,11 @@ test("holding Right ⌥ talks from anywhere in the window, with a tone at each e
   await page.keyboard.down("AltRight");
   await expect(page.getByTestId("dictation-partial")).toContainText("Refactor the model");
   await expect(composer).toBeFocused();
-  await expect.poll(() => tones(page)).toEqual([659]);
+  await expect.poll(() => tones(page)).toEqual(START_TONE);
   await page.keyboard.up("AltRight");
   await expect(composer).toHaveValue(/^Draft Refactor the model/);
   await expect(page.getByRole("button", { name: "Start dictation" })).toBeVisible();
-  expect(await tones(page)).toEqual([659, 880]);
+  await expect.poll(() => tones(page)).toEqual([...START_TONE, ...STOP_TONE]);
 });
 
 test("a double tap of Right ⌥ keeps listening until the next press; Sounds off stays quiet", async ({
@@ -293,7 +291,7 @@ test("a double tap of Right ⌥ keeps listening until the next press; Sounds off
   await expect(section.getByTestId("dictation-sound-volume")).toHaveCount(0);
   await section.getByRole("switch", { name: "Sounds" }).click();
   await expect(section.getByTestId("dictation-sound-volume")).toBeVisible();
-  expect(await tones(page)).toEqual([659]);
+  await expect.poll(() => tones(page)).toEqual(START_TONE);
 });
 
 test("typing while dictating keeps what was heard and stops listening", async ({ page }) => {
