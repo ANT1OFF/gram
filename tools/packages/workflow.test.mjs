@@ -43,6 +43,39 @@ describe("packages.yml", () => {
     expect(job("pack")).toContain('publish.mjs --registry "$REGISTRY" --dry-run');
   });
 
+  it("builds and smoke checks both native pairs before a registry login", () => {
+    const image = job("image");
+    expect(image).toContain("runs-on: ${{ matrix.runner }}");
+    expect(image).toContain("arch: [amd64, arm64]");
+    expect(image).toMatch(/arch: amd64\s+runner: ubuntu-24\.04\n/);
+    expect(image).toMatch(/arch: arm64\s+runner: ubuntu-24\.04-arm\n/);
+    expect(image).not.toMatch(/matrix\.target|--cache-from|--cache-to|actions\/cache@/);
+    const [build, push] = image.split("- name: Push");
+    expect(build).not.toMatch(/github\.token|docker login/);
+    expect(build).toContain('docker build -f docker/Dockerfile --target "$1"');
+    expect(build).toContain("ghcr.io/${OWNER,,}/$2:$VERSION-$ARCH");
+    expect(build).toContain("build control-plane gram");
+    expect(build).toContain("build host gram-host");
+    expect(build).toContain(
+      'docker run --rm "ghcr.io/${OWNER,,}/gram-host:$VERSION-$ARCH" gram-host status | grep -F "Not joined"',
+    );
+    expect(push).not.toMatch(/docker (build|run)/);
+    expect(push).toContain("TOKEN: ${{ github.token }}");
+  });
+
+  it("keeps both retry budgets and joins only after both native workers succeed", () => {
+    const image = job("image");
+    expect(image).toContain("for attempt in 1 2 3");
+    expect(image).toContain('docker push "ghcr.io/${OWNER,,}/$1:$VERSION-$ARCH"');
+    expect(image).toContain("push_image gram || failed=1");
+    expect(image).toContain("push_image gram-host || failed=1");
+    expect(image).toMatch(/docker logout ghcr\.io\s+exit "\$failed"/);
+    const manifest = job("manifest");
+    expect(manifest).toContain("needs: [pack, image]");
+    expect(manifest).toContain("image: [gram, gram-host]");
+    expect(manifest).toContain('"$name:$VERSION-amd64" "$name:$VERSION-arm64"');
+  });
+
   it("grants nothing at the top and no write to the job that installs", () => {
     expect(text).toMatch(/\npermissions: \{\}\n/);
     expect(job("pack")).toMatch(/permissions:\n {6}contents: read\n {4}outputs:/);

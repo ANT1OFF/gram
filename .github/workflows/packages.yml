@@ -174,7 +174,7 @@ jobs:
           fi
 
   image:
-    name: ${{ matrix.target }} image (${{ matrix.arch }})
+    name: Build both images (${{ matrix.arch }})
     needs: pack
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -184,17 +184,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [control-plane, host]
         arch: [amd64, arm64]
         include:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
-          - target: control-plane
-            image: gram
-          - target: host
-            image: gram-host
     defaults:
       run:
         shell: bash
@@ -202,10 +197,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Share Docker's build and runtime stages only within this native runner.
+      # Finish both builds and the smoke check before giving Docker a token.
       - name: Build
         env:
-          TARGET: ${{ matrix.target }}
-          IMAGE: ${{ matrix.image }}
           ARCH: ${{ matrix.arch }}
           VERSION: ${{ needs.pack.outputs.version }}
           REPOSITORY: ${{ github.repository }}
@@ -213,26 +208,24 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          docker build -f docker/Dockerfile --target "$TARGET" \
-            --label "org.opencontainers.image.source=https://github.com/$REPOSITORY" \
-            --label "org.opencontainers.image.revision=$SHA" \
-            --label "org.opencontainers.image.version=$VERSION" \
-            --label "org.opencontainers.image.licenses=MIT" \
-            -t "ghcr.io/${OWNER,,}/$IMAGE:$VERSION-$ARCH" .
-      - name: Start the host image
-        if: matrix.target == 'host'
-        env:
-          IMAGE: ${{ matrix.image }}
-          ARCH: ${{ matrix.arch }}
-          VERSION: ${{ needs.pack.outputs.version }}
-          OWNER: ${{ github.repository_owner }}
-        run: |
-          set -euo pipefail
-          docker run --rm "ghcr.io/${OWNER,,}/$IMAGE:$VERSION-$ARCH" gram-host status | grep -F "Not joined"
+          build() {
+            docker build -f docker/Dockerfile --target "$1" \
+              --label "org.opencontainers.image.source=https://github.com/$REPOSITORY" \
+              --label "org.opencontainers.image.revision=$SHA" \
+              --label "org.opencontainers.image.version=$VERSION" \
+              --label "org.opencontainers.image.licenses=MIT" \
+              -t "ghcr.io/${OWNER,,}/$2:$VERSION-$ARCH" .
+          }
+          df -h .
+          failed=0
+          build control-plane gram || failed=1
+          build host gram-host
+          df -h .
+          docker run --rm "ghcr.io/${OWNER,,}/gram-host:$VERSION-$ARCH" gram-host status | grep -F "Not joined"
+          exit "$failed"
       - name: Push
         if: needs.pack.outputs.publishing == 'true'
         env:
-          IMAGE: ${{ matrix.image }}
           ARCH: ${{ matrix.arch }}
           VERSION: ${{ needs.pack.outputs.version }}
           OWNER: ${{ github.repository_owner }}
@@ -243,12 +236,18 @@ jobs:
           printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
           # GitHub's registry now and then refuses a layer it was just sent ("unknown blob"). A second
           # push sends only what is missing.
-          for attempt in 1 2 3; do
-            docker push "ghcr.io/${OWNER,,}/$IMAGE:$VERSION-$ARCH" && break
-            [ "$attempt" -lt 3 ] || exit 1
-            sleep $((attempt * 15))
-          done
+          push_image() {
+            for attempt in 1 2 3; do
+              docker push "ghcr.io/${OWNER,,}/$1:$VERSION-$ARCH" && return 0
+              [ "$attempt" -lt 3 ] || return 1
+              sleep $((attempt * 15))
+            done
+          }
+          failed=0
+          push_image gram || failed=1
+          push_image gram-host || failed=1
           docker logout ghcr.io
+          exit "$failed"
 
   manifest:
     name: ${{ matrix.image }} image tags
