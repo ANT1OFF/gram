@@ -1,5 +1,6 @@
 {
   "documentationPolicy": "gram-prose-v2",
+  "targetedHeavy": true,
   "workflows": [
     {
       "path": ".github/workflows/check.yml",

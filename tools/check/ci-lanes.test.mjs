@@ -73,6 +73,26 @@ describe("CI lanes", () => {
     expect(graph.filter((ws) => ws.uses.includes("apps/desktop"))).toEqual([]);
   });
 
+  it("keeps platform inputs out of server modules exempted from the macOS duplicate", () => {
+    const portable = sources.filter((path) =>
+      /^packages\/server\/src\/(?:github\/budget|helper\/(?:catch-up|feature-summary|material|stuck))(?:\.test)?\.ts$/.test(
+        path,
+      ),
+    );
+    expect(portable).toContain("packages/server/src/github/budget.ts");
+    for (const path of portable)
+      expect(readFileSync(join(root, path), "utf8"), path).not.toMatch(
+        /\b(?:node:|process\.|Deno\.|Bun\.|darwin|win32|require\(|import\()/,
+      );
+  });
+
+  it("keeps walkthroughs standalone so an edited spec cannot silently change another", () => {
+    const imports = sources
+      .filter((path) => path.startsWith("apps/web/e2e/"))
+      .filter((path) => specifiers(path).some((spec) => /\.spec(\.[cm]?[jt]sx?)?$/.test(spec)));
+    expect(imports).toEqual([]);
+  });
+
   it("keeps test files out of every source that isn't a test", () => {
     const named = sourcesWith("\\.test(\\.[a-z]+)?[\"'`]");
     expect(named).toContain("tools/check/ci-lanes.test.mjs");

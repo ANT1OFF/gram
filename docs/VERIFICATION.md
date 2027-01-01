@@ -356,7 +356,8 @@ paths to lanes, and [ci-lanes.test.mjs](../tools/check/ci-lanes.test.mjs) keeps 
 workspace graph. [.gram/merge-ci.json](../.gram/merge-ci.json) declares the jobs to Gram's merge
 gate. A selected job must succeed. Qualification checks that every unselected job was skipped.
 
-For regular source additions or edits in selected workspaces, the classifier compares the
+For regular source additions or edits in selected workspaces and standalone browser specs,
+the classifier compares the
 event merge to its first parent. Linux and macOS shards run the affected Vitest projects,
 including transitive workspace consumers, explicit readers and tool audits. Changes to
 dependencies, shared contracts, sensitive paths, CI, removed files or unknown inputs keep all
@@ -368,6 +369,19 @@ folder access, gateway opt-in and subscription credentials. Each case must pass 
 The other seven slots are skipped. The eight job names stay stable for the merge gate. Release
 qualification, manual runs and changes to the browser harness keep all eight shards and the
 embedded app check.
+
+On an ordinary PR, the base policy can also enable `targetedHeavy`. The classifier checks
+that the diff against the branch and the actual merge agree. For portable edits to one to six standalone
+walkthroughs the first job runs them alongside the five critical files and checks that each
+file was discovered. Editing a critical spec, a shared browser fixture or the harness keeps
+all shards. The complete browser inventory and embedded app still run daily.
+
+For portable application paths listed in `ci-policy.ts`, static bundle builds, Linux tests and
+the selected browser checks run on the PR. Installer checks wait for the daily run. Only the explicitly listed server budget and helper files can also omit duplicate macOS
+tests. Keep the platform-input audit in sync with that list.
+Desktop, native, sensitive, dependency and unknown changes retain their original lanes.
+Deletions or renames restore normal selection. The merge verifier independently evaluates
+the base policy. Set `GRAM_PR_HEAVY=off` to restore the previous PR lane selection.
 
 At 01:17 UTC daily, Application checks runs every lane on the default branch. This includes
 Linux and macOS Vitest without automatic file retries, bundle and package checks, all eight

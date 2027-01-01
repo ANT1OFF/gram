@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import CriticalEvidence from "./e2e-critical.mjs";
 
 const verify = (tests) => {
@@ -23,6 +23,15 @@ it("requires passing evidence for every critical browser file, with no skips or 
     })),
   );
   expect(verify(tests)).toBeUndefined();
+  vi.stubEnv("GRAM_EDITED_SPECS", "board|transcript");
+  try {
+    const board = { location: { file: "/e2e/board.spec.ts" } };
+    const transcript = { location: { file: "/e2e/transcript.spec.ts" } };
+    expect(verify([...tests, board])).toEqual({ status: "failed" });
+    expect(verify([...tests, board, transcript])).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+  }
   expect(verify([])).toEqual({ status: "failed" });
   for (const [index] of tests.entries())
     expect(verify(tests.toSpliced(index, 1))).toEqual({ status: "failed" });

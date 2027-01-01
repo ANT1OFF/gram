@@ -77,6 +77,7 @@ it("the Actions entrypoint uses actual base policy/diff and defaults main/manual
             CI_MERGE: merge ?? made ?? headSha,
             CI_HEAD_REF: "",
             CI_DRAFT: "",
+            GRAM_PR_HEAVY: "",
             ...pr,
             GITHUB_OUTPUT: output,
           },
@@ -154,6 +155,23 @@ it("the Actions entrypoint uses actual base policy/diff and defaults main/manual
     expect(classify("pull_request", parent, edit, { pr: release })).toBe(FULL);
     for (const event of ["push", "schedule", "workflow_dispatch"])
       expect(classify(event, parent, edit, { pr })).toBe(FULL);
+    git(["reset", "-q", "--hard", parent]);
+    mkdirSync(join(cwd, "apps/web/e2e"), { recursive: true });
+    mkdirSync(join(cwd, "packages/server/src/github"), { recursive: true });
+    writeFileSync(join(cwd, "apps/web/e2e/board.spec.ts"), "export {};\n");
+    writeFileSync(join(cwd, "packages/server/src/github/budget.ts"), "export {};\n");
+    git(["add", "apps", "packages"]);
+    git(["commit", "-qm", "application and walkthrough"]);
+    const mixed = git(["rev-parse", "HEAD"]);
+    expect(classify("pull_request", parent, mixed, { pr })).toBe(
+      laned(["static", "tests", "e2e"]) + "browser=focused\nspecs=board\n",
+    );
+    expect(classify("pull_request", parent, mixed, { pr: { ...pr, GRAM_PR_HEAVY: "off" } })).toBe(
+      FULL,
+    );
+    expect(classify("pull_request", parent, mixed, { pr: release })).toBe(FULL);
+    for (const event of ["push", "schedule", "workflow_dispatch"])
+      expect(classify(event, parent, mixed, { pr })).toBe(FULL);
     git(["reset", "-q", "--hard", head]);
     expect(classify("pull_request", unpolicied)).toBe(FULL);
     expect(classify("push")).toBe(FULL);

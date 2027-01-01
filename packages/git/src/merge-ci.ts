@@ -9,6 +9,7 @@ import { remoteGit } from "./remote-git.ts";
 
 const Names = Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(100));
 const Policy = Schema.Struct({
+  targetedHeavy: Schema.optionalKey(Schema.Boolean),
   documentationPolicy: Schema.optionalKey(Schema.Literal(DOCUMENTATION_POLICY)),
   workflows: Schema.Array(
     Schema.Struct({
@@ -171,10 +172,12 @@ const runJobs = (cwd: string, repo: string, run: Record<string, unknown>) =>
 
 type DeclaredPolicy = typeof Policy.Type;
 
-const laneDiff = (dir: string, base: string, head: string) =>
+const laneDiff = (dir: string, base: string, head: string, targeted: boolean) =>
   Effect.gen(function* () {
     const diff = git(dir, ciDiffArgs(base, head)).pipe(
-      Effect.map((out) => (out.status === 0 && !out.truncated ? ciPlan(out.stdout) : undefined)),
+      Effect.map((out) =>
+        out.status === 0 && !out.truncated ? ciPlan(out.stdout, targeted) : undefined,
+      ),
       Effect.catchDefect(() => Effect.succeed(undefined)),
       Effect.orElseSucceed(() => undefined),
     );
@@ -206,7 +209,12 @@ const verifyAgainst = (
     if (policy === undefined && badge.requiredChecks !== undefined) return "passing" as const;
     const { lanes, focused } =
       policy?.documentationPolicy === DOCUMENTATION_POLICY
-        ? yield* laneDiff(laneDir, badge.baseRefOid, badge.headRefOid)
+        ? yield* laneDiff(
+            laneDir,
+            badge.baseRefOid,
+            badge.headRefOid,
+            policy.targetedHeavy === true && !badge.headRef.startsWith("release-please--"),
+          )
         : { lanes: new Set(CI_LANES), focused: false };
     const docs = lanes === "docs";
     const latest = yield* latestRuns(cwd, repo, badge);

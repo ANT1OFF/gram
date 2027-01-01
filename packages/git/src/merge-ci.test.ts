@@ -457,6 +457,18 @@ describe("lanes at the independent merge gate", () => {
       expect(
         yield* verify(source, jobs.with(jobs.length - 1, job("e2e 8/8", "failure")), declared),
       ).toMatchObject({ success: "failing" });
+      const targeted = { ...declared, targetedHeavy: true };
+      const portable = "apps/web/src/thread/chip.tsx";
+      const lighter = jobs.with(ran.length, job("macos package", "skipped"));
+      expect(yield* verify(portable, lighter, targeted)).toMatchObject({ success: "passing" });
+      expect(yield* verify(portable, lighter, declared)).toMatchObject({ success: "failing" });
+      expect(yield* verify("apps/desktop/src/main/ipc.ts", lighter, targeted)).toMatchObject({
+        success: "failing",
+      });
+      expect(yield* verify(source, lighter, targeted)).toMatchObject({ success: "failing" });
+      expect(
+        yield* verify(portable, lighter.with(ran.length + 1, job("e2e 1/8", "skipped")), targeted),
+      ).toMatchObject({ success: "failing" });
       const complete = jobs.map(({ name }) => job(name));
       for (const changed of [
         ".github/workflows/check.yml",

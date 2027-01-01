@@ -261,6 +261,8 @@ describe("public PR project selection", () => {
   const web = edit("apps/web/src/thread/item.tsx");
   const server = edit("packages/server/src/runtime/message-queue.ts");
   it("keeps all consumers, explicit readers and cross-workspace tool audits", () => {
+    expect(prProjects(edit("apps/web/e2e/tour.spec.ts"), graph, true)).toBe("tools,web");
+    expect(prProjects(edit("apps/web/e2e/gateways.spec.ts"), graph)).toBeUndefined();
     expect(prProjects(web + edit("apps/web/e2e/tour.spec.ts"), graph)).toBe("tools,web");
     expect(prProjects(web + server, graph)).toBe("desktop,server,tools,web");
     expect(prProjects(edit("packages/shell/src/modules/agent-browser/control.ts"), graph)).toBe(
