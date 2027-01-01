@@ -233,13 +233,13 @@ test("Full workspace starts fresh on Grok Build and back without replacing worke
   const current = workspace.getByTestId("orchestrator-current");
   const grok = workspace.getByRole("button", { name: "Start fresh in Grok Build…" });
   await expect(current).toContainText("Claude Code");
+  await expect(
+    workspace.getByRole("button", { name: "Start fresh in Antigravity…" }),
+  ).toBeVisible();
   await expect(grok).toHaveCount(0);
   await page.evaluate(async ({ workspaceId, charter }) => {
     await window.gramMock!.setOrchestratorCharter(workspaceId, { ...charter, autonomy: "full" });
   }, before);
-  await expect(
-    workspace.getByRole("button", { name: "Start fresh in Antigravity…" }),
-  ).toBeVisible();
   await grok.click();
   const sheet = page.getByTestId("continue-in-dialog");
   await expect(sheet.getByTestId("continue-in-model")).toContainText("Grok 4.6");
