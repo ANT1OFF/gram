@@ -356,6 +356,13 @@ paths to lanes, and [ci-lanes.test.mjs](../tools/check/ci-lanes.test.mjs) keeps 
 workspace graph. [.gram/merge-ci.json](../.gram/merge-ci.json) declares the jobs to Gram's merge
 gate. A selected job must succeed. Qualification checks that every unselected job was skipped.
 
+For regular source additions or edits in selected workspaces, the classifier compares the
+event merge to its first parent. Linux and macOS shards run the affected Vitest projects,
+including transitive workspace consumers, explicit readers and tool audits. Changes to
+dependencies, shared contracts, sensitive paths, CI, removed files or unknown inputs keep all
+projects. Release, scheduled and manual runs always keep all projects. Set the repository
+variable `GRAM_PR_PROJECTS` to `off` to restore full project selection on every PR.
+
 For ordinary source PRs with a browser lane, the first browser job checks helper consent, approvals,
 folder access, gateway opt-in and subscription credentials. Each case must pass on its first attempt.
 The other seven slots are skipped. The eight job names stay stable for the merge gate. Release

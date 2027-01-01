@@ -158,6 +158,11 @@ describe("PendingRequest from recorded canUseTool payloads", () => {
 
 const model = (id: string) => ({ id, name: id });
 
+// Pin both values and reject extra fields. Runtime cases exercise availability and overrides.
+type Fallback = { model: "gpt-6-luna"; effort: "high" };
+type Match<T extends Fallback & Record<Exclude<keyof T, keyof Fallback>, never>> = T;
+export type DefaultFallback = Match<typeof DEFAULT_HELPER_FALLBACK>;
+
 describe("gateway helpers", () => {
   it("offers each agent only its maker's models on OpenRouter", () => {
     const openRouter = { kind: "openrouter" as const };
@@ -245,7 +250,6 @@ describe("gateway helpers", () => {
   it("falls back to Luna when listed, to the user's pick, or to nothing when they chose none", () => {
     const primary = model(DEFAULT_HELPER.model);
     const fallback = model(DEFAULT_HELPER_FALLBACK.model);
-    expect(DEFAULT_HELPER_FALLBACK).toEqual({ model: "gpt-6-luna", effort: "high" });
     expect(helperFallbackChoice({ models: [primary, fallback] })).toEqual(DEFAULT_HELPER_FALLBACK);
     expect(helperFallbackChoice({ models: [primary] })).toBeUndefined();
     // The fallback picked as the primary isn't also its own fallback.

@@ -132,6 +132,28 @@ it("the Actions entrypoint uses actual base policy/diff and defaults main/manual
     expect(classify("pull_request", enabled, feature, { pr: release })).toBe(FULL);
     expect(classify("push", enabled, feature, { pr })).toBe(FULL);
     expect(classify("workflow_dispatch", enabled, feature, { pr })).toBe(FULL);
+    // Supply a workspace graph on the base. Every selected job must use the
+    // same list, and a schedule, release or unverified checkout must never use it.
+    git(["reset", "-q", "--hard", enabled]);
+    for (const [dir, manifest] of [
+      ["apps/web", { name: "@gram/web" }],
+      ["apps/desktop", { name: "@gram/desktop", dependencies: { "@gram/server": "*" } }],
+      ["packages/server", { name: "@gram/server" }],
+    ] as const) {
+      mkdirSync(join(cwd, dir), { recursive: true });
+      writeFileSync(join(cwd, dir, "package.json"), JSON.stringify(manifest));
+    }
+    git(["add", "apps", "packages"]);
+    git(["commit", "-qm", "workspace dependencies"]);
+    const parent = git(["rev-parse", "HEAD"]);
+    const edit = source();
+    expect(classify("pull_request", parent, edit, { pr })).toBe(
+      FULL + "browser=focused\nprojects=desktop,server,tools\n",
+    );
+    expect(classify("pull_request", parent, edit, { pr, checkout: edit })).toBe(FULL);
+    expect(classify("pull_request", parent, edit, { pr: release })).toBe(FULL);
+    for (const event of ["push", "schedule", "workflow_dispatch"])
+      expect(classify(event, parent, edit, { pr })).toBe(FULL);
     git(["reset", "-q", "--hard", head]);
     expect(classify("pull_request", unpolicied)).toBe(FULL);
     expect(classify("push")).toBe(FULL);

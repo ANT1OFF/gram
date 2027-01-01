@@ -15,6 +15,7 @@ import {
 } from "@gram/contracts";
 import type { MachineComputeIncident } from "@gram/contracts/host";
 import { Proc, ProcLive, Worktrees, WorktreesLive } from "@gram/git";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -22,6 +23,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 import { followingSessions } from "../host/following-sessions.ts";
 import { attachmentsOnHost, fileReadsOn } from "../host/file-reads.ts";
 import { filesOn } from "../host/files.ts";
@@ -191,7 +193,7 @@ const fakeMachine = (computeIncident?: MachineComputeIncident) => {
     return Effect.gen(function* () {
       yield* Fiber.interrupt(ending.serving);
       ending.hostEnd.end();
-      yield* Effect.sleep("50 millis");
+      yield* TestClock.adjust("50 millis");
       yield* Scope.close(ending.dial, Exit.void);
       yield* Scope.close(ending.service, Exit.void);
     });
@@ -271,7 +273,9 @@ const eventually = <A, E, R>(label: string, check: Effect.Effect<A | undefined |
     for (let i = 0; i < 500; i++) {
       const value = yield* check;
       if (value !== undefined && value !== false) return value;
-      yield* Effect.sleep("20 millis");
+      // Give the real host stream and store one turn before advancing retries.
+      yield* TestClock.withLive(Effect.sleep("5 millis"));
+      yield* TestClock.adjust("20 millis");
     }
     return yield* Effect.die(new Error(`timed out waiting for ${label}`));
   });
@@ -331,7 +335,7 @@ const restart = (machine: ReturnType<typeof fakeMachine>, first: FakeSession) =>
       "the old session closed",
       Effect.sync(() => first.closed),
     );
-    yield* Effect.sleep("100 millis");
+    yield* TestClock.adjust("100 millis");
     yield* machine.start;
   });
 
@@ -351,12 +355,12 @@ const bashOf = (messages: ReadonlyArray<{ readonly parts: ReadonlyArray<unknown>
     .find((part) => part["toolCallId"] === "bash-1");
 
 describe("command activity on a worker host", () => {
-  it.live("retains a command's machine and finish time after the turn closes", () => {
+  it.effect("retains a command's machine and finish time after the turn closes", () => {
     const machine = fakeMachine();
     return Effect.gen(function* () {
       const { thread, first } = yield* midTurn(machine);
       const runtimes = yield* ThreadRuntimes;
-      const since = Date.now();
+      const since = yield* Clock.currentTimeMillis;
       const reply = REPLY("reply-1");
       yield* first.emit({
         type: "chunk",
@@ -385,13 +389,15 @@ describe("command activity on a worker host", () => {
       yield* statusIs(thread.id, "idle");
       expect(yield* runtimes.liveMessages(thread.id)).toEqual([]);
       expect(yield* runtimes.commandThreadsOn(MACHINE, since)).toEqual([thread.id]);
-      expect(yield* runtimes.commandThreadsOn(MACHINE, Date.now() + 1_000)).toEqual([]);
+      expect(
+        yield* runtimes.commandThreadsOn(MACHINE, (yield* Clock.currentTimeMillis) + 1_000),
+      ).toEqual([]);
     }).pipe(Effect.ensuring(machine.stop), Effect.scoped, Effect.provide(onMachine(machine)));
   });
 });
 
 describe("a joined machine whose host restarts mid-turn", () => {
-  it.live(
+  it.effect(
     "resumes the same Claude session and tells it the confirmed compute loss",
     () => {
       const machine = fakeMachine(OOM);
@@ -428,7 +434,7 @@ describe("a joined machine whose host restarts mid-turn", () => {
     30_000,
   );
 
-  it.live(
+  it.effect(
     "resumes and continues it after a host that stopped in order, its running shell cut off",
     () => {
       const machine = fakeMachine();
@@ -455,7 +461,7 @@ describe("a joined machine whose host restarts mid-turn", () => {
             .pipe(Effect.map((all) => bashOf(all)?.["state"] === "input-available")),
         );
         yield* machine.stopInOrder;
-        yield* Effect.sleep("100 millis");
+        yield* TestClock.adjust("100 millis");
         yield* machine.start;
 
         // Before this change the thread failed here with the host's InterruptError.
@@ -480,7 +486,7 @@ describe("a joined machine whose host restarts mid-turn", () => {
     30_000,
   );
 
-  it.live(
+  it.effect(
     "doesn't continue a turn waiting on the user's approval",
     () => {
       const machine = fakeMachine();
@@ -502,7 +508,7 @@ describe("a joined machine whose host restarts mid-turn", () => {
     30_000,
   );
 
-  it.live(
+  it.effect(
     "doesn't continue a turn the user stopped",
     () => {
       const machine = fakeMachine();
@@ -519,7 +525,7 @@ describe("a joined machine whose host restarts mid-turn", () => {
         );
         yield* restart(machine, first);
         yield* statusIs(thread.id, "cold");
-        yield* Effect.sleep("300 millis");
+        yield* TestClock.adjust("300 millis");
         expect(fake.sessions.filter((s) => s.options.threadId === thread.id)).toHaveLength(1);
         expect((yield* (yield* ThreadStore).getThread(thread.id)).lastError).toBeUndefined();
       }).pipe(Effect.ensuring(machine.stop), Effect.scoped, Effect.provide(onMachine(machine)));
@@ -527,7 +533,7 @@ describe("a joined machine whose host restarts mid-turn", () => {
     30_000,
   );
 
-  it.live(
+  it.effect(
     "continues at most three times an hour, then waits for the user",
     () => {
       const machine = fakeMachine();
@@ -559,7 +565,7 @@ describe("a joined machine whose host restarts mid-turn", () => {
     60_000,
   );
 
-  it.live(
+  it.effect(
     "keeps the confirmed compute cause when the machine doesn't come back in time",
     () => {
       const machine = fakeMachine(OOM);
@@ -581,7 +587,7 @@ describe("a joined machine whose host restarts mid-turn", () => {
     30_000,
   );
 
-  it.live.each([false, true])(
+  it.effect.each([false, true])(
     "continues a failed turn when the host comes back late on the same disk",
     (stillRunning) => {
       const machine = fakeMachine();
@@ -612,7 +618,7 @@ describe("a joined machine whose host restarts mid-turn", () => {
     30_000,
   );
 
-  it.live.each(["different disk", "user answer"] as const)(
+  it.effect.each(["different disk", "user answer"] as const)(
     "keeps a late reconnect on hold for %s",
     (reason) => {
       const machine = fakeMachine();
@@ -629,7 +635,7 @@ describe("a joined machine whose host restarts mid-turn", () => {
         yield* statusIs(thread.id, "error");
         if (reason === "different disk") yield* machine.newDisk;
         yield* machine.start;
-        yield* Effect.sleep("2.5 seconds");
+        yield* TestClock.adjust("2.5 seconds");
         const fake = yield* FakeAgentControl;
         expect(fake.sessions.filter((s) => s.options.threadId === thread.id)).toEqual([first]);
       }).pipe(
@@ -648,7 +654,7 @@ const archive = (threadId: ThreadId, parked: boolean) =>
   });
 
 describe("an archived thread on a joined machine", () => {
-  it.live(
+  it.effect(
     "rests when the machine restarts under its turn, however often, and fails nowhere",
     () => {
       const machine = fakeMachine();
@@ -657,7 +663,7 @@ describe("an archived thread on a joined machine", () => {
         yield* archive(thread.id, true);
         yield* restart(machine, first);
         yield* statusIs(thread.id, "cold");
-        yield* Effect.sleep("300 millis");
+        yield* TestClock.adjust("300 millis");
         const kept = yield* (yield* ThreadStore).getThread(thread.id);
         expect(kept.parked).toBe(true);
         expect(kept.lastError).toBeUndefined();
@@ -678,7 +684,7 @@ describe("an archived thread on a joined machine", () => {
     30_000,
   );
 
-  it.live(
+  it.effect(
     "isn't opened again for a note of Gram's its queue still holds",
     () => {
       const machine = fakeMachine();
@@ -697,7 +703,7 @@ describe("an archived thread on a joined machine", () => {
         expect(yield* held()).toEqual([note.text]);
         yield* restart(machine, first);
         yield* statusIs(thread.id, "cold");
-        yield* Effect.sleep("300 millis");
+        yield* TestClock.adjust("300 millis");
         expect(machine.opened).toEqual([thread.id]);
         expect((yield* store.getThread(thread.id)).lastError).toBeUndefined();
         expect(yield* held()).toEqual([note.text]);
@@ -728,7 +734,7 @@ const CLI_KILLED: AgentEvent = {
 };
 
 describe("a joined machine replaced mid-turn", () => {
-  it.live(
+  it.effect(
     "waits for it with a notice, not an error, wanting it, and carries the turn on once it is back",
     () => {
       const machine = fakeMachine();
@@ -745,7 +751,7 @@ describe("a joined machine replaced mid-turn", () => {
         const sessionId = (yield* store.getThread(thread.id)).agentSessionId;
         // The host's shutdown kills its agent first, and passes the agent's end on before it goes.
         yield* first.end(KILLED);
-        yield* Effect.sleep("300 millis");
+        yield* TestClock.adjust("300 millis");
         yield* machine.stopInOrder;
         // Before this change the thread failed here: "agent session ended: error: … code 143".
         const moving = yield* eventually(
@@ -790,7 +796,7 @@ describe("a joined machine replaced mid-turn", () => {
     30_000,
   );
 
-  it.live(
+  it.effect(
     "asks a thread at rest to go on when the move stopped what it had left running",
     () => {
       const machine = fakeMachine();
@@ -804,7 +810,7 @@ describe("a joined machine replaced mid-turn", () => {
         yield* first.completeTurn();
         yield* statusIs(thread.id, "idle");
         yield* first.end(KILLED);
-        yield* Effect.sleep("300 millis");
+        yield* TestClock.adjust("300 millis");
         yield* machine.stopInOrder;
         yield* eventually(
           "the move's notice",
@@ -828,7 +834,7 @@ describe("a joined machine replaced mid-turn", () => {
     30_000,
   );
 
-  it.live(
+  it.effect(
     "asks it so too when the machine only restarted, before a move was heard of",
     () => {
       const machine = fakeMachine();
@@ -853,7 +859,7 @@ describe("a joined machine replaced mid-turn", () => {
     30_000,
   );
 
-  it.live(
+  it.effect(
     "leaves a thread at rest that had nothing running",
     () => {
       const machine = fakeMachine();
@@ -863,11 +869,11 @@ describe("a joined machine replaced mid-turn", () => {
         yield* first.completeTurn();
         yield* statusIs(thread.id, "idle");
         yield* first.end(KILLED);
-        yield* Effect.sleep("300 millis");
+        yield* TestClock.adjust("300 millis");
         yield* machine.stopInOrder;
         yield* machine.start;
         yield* statusIs(thread.id, "cold");
-        yield* Effect.sleep("300 millis");
+        yield* TestClock.adjust("300 millis");
         expect(machine.opened).toEqual([thread.id]);
         expect(yield* store.listQueue(thread.id)).toEqual([]);
       }).pipe(
@@ -879,14 +885,14 @@ describe("a joined machine replaced mid-turn", () => {
     30_000,
   );
 
-  it.live(
+  it.effect(
     "fails as a lost machine, saying so, when it isn't back within the move's time",
     () => {
       const machine = fakeMachine();
       return Effect.gen(function* () {
         const { thread, first } = yield* midTurn(machine);
         yield* first.end(KILLED);
-        yield* Effect.sleep("300 millis");
+        yield* TestClock.adjust("300 millis");
         yield* machine.stopInOrder;
         yield* statusIs(thread.id, "error");
         const kept = yield* (yield* ThreadStore).getThread(thread.id);
@@ -906,7 +912,7 @@ describe("a joined machine replaced mid-turn", () => {
 });
 
 describe("an agent that ends on a joined machine", () => {
-  it.live(
+  it.effect(
     "carries on after a CLI kill while its host stays, then holds a repeat kill",
     () => {
       const machine = fakeMachine();
@@ -957,7 +963,7 @@ describe("an agent that ends on a joined machine", () => {
     30_000,
   );
 
-  it.live(
+  it.effect(
     "doesn't continue a CLI kill while the thread waits for the user",
     () => {
       const machine = fakeMachine();
@@ -979,7 +985,7 @@ describe("an agent that ends on a joined machine", () => {
     30_000,
   );
 
-  it.live(
+  it.effect(
     "carries on as after a restart when its host went with it",
     () => {
       const machine = fakeMachine();
@@ -988,9 +994,9 @@ describe("an agent that ends on a joined machine", () => {
         // A service restart that signals the whole process group: the agent dies first, and its
         // end reaches this side before the host's connection closes.
         yield* first.end(KILLED);
-        yield* Effect.sleep("300 millis");
+        yield* TestClock.adjust("300 millis");
         yield* machine.stopInOrder;
-        yield* Effect.sleep("100 millis");
+        yield* TestClock.adjust("100 millis");
         yield* machine.start;
         const second = yield* nthSession(thread.id, 2);
         yield* second.emit({ type: "status", status: "idle" });
@@ -1005,7 +1011,7 @@ describe("an agent that ends on a joined machine", () => {
     30_000,
   );
 
-  it.live(
+  it.effect(
     "fails as it did when its host stays",
     () => {
       const machine = fakeMachine();

@@ -1,6 +1,7 @@
 // No install or new dependency is needed for classification on pinned Node 26.
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { prProjects, workspaces } from "./check/affected.mjs";
 import { checkPrInputs } from "./check/pr-inputs.mjs";
 import {
   CI_LANES,
@@ -14,6 +15,7 @@ import {
 let selected = new Set(CI_LANES);
 let kind = "code";
 let focused = false;
+let projects;
 const { CI_EVENT, CI_BASE, CI_HEAD, CI_MERGE, CI_HEAD_REF, CI_DRAFT, GITHUB_OUTPUT } = process.env;
 const git = (args) =>
   execFileSync("git", ["--no-replace-objects", ...args], { encoding: "utf8" }).trim();
@@ -49,11 +51,26 @@ if (
         focused =
           plan.focused &&
           policy.workflows?.some((workflow) => focusedBrowser(CI_HEAD_REF, workflow)) === true;
+        // Compare the tree actually tested with its first parent. The head
+        // can lack unrelated commits that have landed on the base since.
+        if (CI_HEAD_REF && !CI_HEAD_REF.startsWith("release-please--") && selected.has("tests")) {
+          const diff = execFileSync("git", ciDiffArgs(CI_BASE, CI_MERGE), {
+            encoding: "utf8",
+            maxBuffer: 2 * 1024 * 1024,
+          });
+          try {
+            projects = prProjects(diff, workspaces(process.cwd()));
+          } catch {
+            console.warn("Workspace graph unavailable. Running every Vitest project.");
+          }
+        }
       }
     }
   } catch {
     // Missing objects/policy, command errors and output limits never authorize skipping tests.
     kind = "code";
+    focused = false;
+    projects = undefined;
     selected = new Set(CI_LANES);
   }
 }
@@ -70,3 +87,4 @@ const lanes = CI_LANES.filter((lane) => selected.has(lane));
 console.log(`CI qualification: ${kind}${kind === "docs" ? "" : ` (${lanes.join(", ")})`}`);
 if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `kind=${kind}\nlanes=${JSON.stringify(lanes)}\n`);
 if (focused && GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, "browser=focused\n");
+if (projects && GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `projects=${projects}\n`);
