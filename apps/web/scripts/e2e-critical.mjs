@@ -15,6 +15,13 @@ export default class CriticalEvidence {
 
   onEnd({ status }) {
     if (status !== "passed") return;
+    const edits = process.env.GRAM_EDITED_SPECS;
+    for (const name of edits ? edits.split("|") : []) {
+      if (!this.tests.some((test) => basename(test.location.file) === name + ".spec.ts")) {
+        console.error(`Missing edited browser spec ${name}`);
+        return { status: "failed" };
+      }
+    }
     for (const [file, count] of Object.entries(minimum)) {
       const tests = this.tests.filter((test) => basename(test.location.file) === file);
       if (

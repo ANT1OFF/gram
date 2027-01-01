@@ -152,7 +152,7 @@ const companion = /^(?:apps\/web\/e2e(?:-real)?\/[\w/-]+\.spec\.tsx?|docs\/[\w/-
 const sensitive =
   /(?:^|[./_-])(?:access|approv\w*|auth\w*|broker|capabilit\w*|consent|credential\w*|egress|gateway|grants?|identit\w*|login|mcp|migration\w*|oauth\w*|permission\w*|persistence|policy|roles?|sandbox\w*|scopes?|secrets?|security|session\w*|sign-in|signature\w*|tokens?|trust)(?:$|[./_-])/i;
 
-export function prProjects(raw, graph) {
+export function prProjects(raw, graph, focusedSpecs = false) {
   const records = raw.split("\0");
   if (records.pop() !== "" || !records.length || records.length % 2) return;
   const paths = [];
@@ -169,7 +169,13 @@ export function prProjects(raw, graph) {
       return;
     paths.push(path);
   }
-  if (!paths.some((path) => product.test(path))) return;
+  if (
+    !paths.some(
+      (path) =>
+        product.test(path) || (focusedSpecs && /^apps\/web\/e2e\/[\w-]+\.spec\.ts$/.test(path)),
+    )
+  )
+    return;
   const scope = affected(paths, graph);
   if (scope.all || !scope.projects.length || scope.projects.length === graph.length) return;
   if (scope.projects.some((name) => !/^[\w-]+$/.test(name))) return;

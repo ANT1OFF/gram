@@ -58,6 +58,7 @@ jobs:
       kind: ${{ steps.classify.outputs.kind }}
       lanes: ${{ steps.classify.outputs.lanes }}
       browser: ${{ steps.classify.outputs.browser }}
+      specs: ${{ steps.classify.outputs.specs }}
       projects: ${{ github.event_name == 'pull_request' && vars.GRAM_PR_PROJECTS != 'off' && steps.classify.outputs.projects || '' }}
     defaults:
       run:
@@ -83,6 +84,7 @@ jobs:
           CI_MERGE: ${{ github.sha }}
           CI_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           CI_DRAFT: ${{ github.event.pull_request.draft }}
+          GRAM_PR_HEAVY: ${{ vars.GRAM_PR_HEAVY }}
 
   docs:
     needs: classify
@@ -243,8 +245,9 @@ jobs:
         run: |
           bun run e2e --workers=1 --forbid-only --retries=0 \
             --reporter=dot,./scripts/e2e-critical.mjs,./scripts/e2e-timings.mjs \
-            'e2e/(ai-helpers|approval-states|folder-access|gateways|subscription-agents)\.spec\.ts$'
+            "e2e/(ai-helpers|approval-states|folder-access|gateways|subscription-agents${GRAM_EDITED_SPECS:+|$GRAM_EDITED_SPECS})\.spec\.ts$"
         env:
+          GRAM_EDITED_SPECS: ${{ needs.classify.outputs.specs }}
           GRAM_E2E_SERVER: preview
       # Scope downloads to this run. A missed or invalid transfer falls back
       # to the worker's usual local build. No browser job waits on a peer.

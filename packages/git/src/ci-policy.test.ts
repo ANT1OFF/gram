@@ -301,3 +301,88 @@ it("requires the base to opt in to exactly the expected browser jobs", () => {
   ])
     expect(focusedBrowser("feat/web", { ...workflow, ...change })).toBe(false);
 });
+
+const planned = (input: string) => ciPlan(input, true);
+
+describe("targeted heavy checks", () => {
+  const view = raw("apps/web/src/thread/chip.tsx");
+  const message = raw("packages/server/src/github/budget.ts");
+  const browser = raw("apps/web/e2e/transcript.spec.ts");
+  it("keeps static, Linux tests and critical browser evidence for portable application code", () => {
+    for (const input of [view, message, view + message + raw("docs/example.md")]) {
+      expect(planned(input)).toEqual({
+        lanes: new Set(["static", "tests", "e2e"]),
+        focused: true,
+      });
+    }
+    expect(planned(raw("packages/server/src/jobs/process.ts")).lanes).toEqual(
+      new Set(["static", "tests", "macos", "e2e"]),
+    );
+  });
+  it("keeps platform, sensitive, shared and non-regular inputs on the original lanes", () => {
+    for (const path of [
+      "packages/server/src/jobs/native-module.ts",
+      "packages/server/src/runtime/session-arrival.ts",
+      "packages/server/src/runtime/grants.ts",
+      "packages/server/src/fs/files.ts",
+      "packages/server/src/runtime/../jobs/not-safe.ts",
+      "packages/server/src/runtime/ambient.d.ts",
+      "packages/server/src/main.ts",
+      "packages/contracts/src/rpc/schema.ts",
+      "packages/git/src/ci-policy.ts",
+      "packages/agents/src/codex/cli.ts",
+      "apps/desktop/src/main/ipc.ts",
+      "apps/web/src/main.tsx",
+      "apps/web/src/companion/companion-hosted.ts",
+      "apps/web/src/thread/approval.tsx",
+      ".github/workflows/check.yml",
+      "bun.lock",
+      "unknown/module.ts",
+    ]) {
+      const input = message + raw(path);
+      expect(planned(input).lanes, path).toEqual(ciPlan(input).lanes);
+    }
+    for (const record of [
+      raw("apps/web/src/thread/view.ts", "M", "100644", "100755"),
+      raw("apps/web/src/thread/view.ts", "D", "100644", "000000"),
+      raw(
+        "apps/web/src/thread/view.ts",
+        "R100",
+        "100644",
+        "100644",
+        "apps/web/src/thread/panel.ts",
+      ),
+      "broken",
+    ])
+      expect(planned(message + record)).toEqual(ciPlan(message + record));
+  });
+  it("names every edited walkthrough and never narrows a critical spec or harness edit", () => {
+    expect(planned(view + browser + raw("apps/web/e2e/board.spec.ts"))).toEqual({
+      lanes: new Set(["static", "tests", "e2e"]),
+      focused: true,
+      specs: ["board", "transcript"],
+    });
+    for (const other of [
+      ...["ai-helpers", "approval-states", "folder-access", "gateways", "subscription-agents"].map(
+        (name) => raw("apps/web/e2e/" + name + ".spec.ts"),
+      ),
+      raw("apps/web/src/thread/approval.tsx"),
+      raw("packages/server/src/jobs/adoption.ts"),
+      raw("packages/server/src/runtime/session-arrival.ts"),
+      raw("apps/desktop/src/main/ipc.ts"),
+      raw("apps/web/e2e/global-setup.ts"),
+      raw("apps/web/e2e/fixture.ts"),
+      raw("apps/web/e2e/nested/board.spec.ts"),
+      raw("apps/web/e2e/foo|bar.spec.ts"),
+      raw("apps/web/e2e/board.spec.ts", "D", "100644", "000000"),
+      raw("apps/web/scripts/e2e-critical.mjs"),
+      raw("apps/web/playwright.config.ts"),
+      raw("packages/git/src/ci-policy.ts"),
+      raw("bun.lock"),
+      Array.from({ length: 6 }, (_, i) => raw("apps/web/e2e/" + i + ".spec.ts")).join(""),
+    ]) {
+      expect(planned(browser + other).focused, other).toBe(false);
+      expect(planned(browser + other).specs).toBeUndefined();
+    }
+  });
+});

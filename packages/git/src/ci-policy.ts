@@ -52,14 +52,31 @@ const pathLanes = (path: string): "docs" | ReadonlyArray<CiLane> => {
   return ["static", "tests", ...(MACOS_SENSITIVE.test(path) ? (["macos"] as const) : []), ...extra];
 };
 
+const editedSpec = /^apps\/web\/e2e\/([\w-]+)\.spec\.ts$/;
+const requiredSpec = /^(ai-helpers|approval-states|folder-access|gateways|subscription-agents)$/;
+const webFeature =
+  /^apps\/web\/src\/(?:api|companion|components|composer|editor|history|inbox|keyboard|lib|motion|new-thread|orchestration|palette|panels|reviews|settings|side-chat|sidebar|stores|styles|theme|thread|threads|usage|views|welcome|whats-new)\//;
+const serverFeature =
+  /^packages\/server\/src\/(?:events|github|goals|helper|jobs|orchestration|plans|routines|runtime|thread-profiles|usage|waits|wakes)\//;
+const portableContract =
+  /^packages\/contracts\/src\/(?:deferred-output|errors|sent-replies|thread-profile|ui-message|worker-job)(?:\.test)?\.ts$/;
+const nativeOrSensitive =
+  /(?:^|[./_-])(?:access|approv\w*|auth\w*|broker|capabilit\w*|consent|credential\w*|device|electron|gateways?|grants?|hosted|identit\w*|ipc|launch\w*|login|macos|main|mcp|migration\w*|native|oauth\w*|packag(?:e|ing)|permission\w*|persistence|policy|preload|pty|sandbox\w*|scopes?|secrets?|security|session\w*|shell|sign-in|signature\w*|smoke|startup|terminal|tokens?|trust\w*|updates?)(?:$|[./_-])/i;
+const portableServer =
+  /^packages\/server\/src\/(?:github\/budget|helper\/(?:catch-up|feature-summary|material|stuck))(?:\.test)?\.ts$/;
+
 /**
  * Complete `git diff --raw -z --no-abbrev` between the actual base and head, not a merge base:
  * `docs` when every path is prose, else the lanes the paths can affect. Both rename paths and modes
  * matter; malformed, empty or unknown input always selects every lane.
  */
-export function ciPlan(raw: string): {
+export function ciPlan(
+  raw: string,
+  targeted = false,
+): {
   lanes: "docs" | ReadonlySet<CiLane>;
   focused: boolean;
+  specs?: string[];
 } {
   const all = { lanes: new Set(CI_LANES), focused: false };
   if (raw === "" || !raw.endsWith("\0")) return all;
@@ -67,19 +84,35 @@ export function ciPlan(raw: string): {
   const lanes = new Set<CiLane>();
   let docs = true;
   let focused = true;
+  let applicationOnly = true;
+  let portable = true;
+  const specs = new Set<string>();
   const add = (path: string | undefined) => {
     if (path === undefined || path === "") return false;
     const selected = pathLanes(path);
     if (selected === "docs") return true;
     docs = false;
+    const spec = editedSpec.exec(path)?.[1];
+    const walkthrough = spec !== undefined && !requiredSpec.test(spec);
+    if (walkthrough) specs.add(spec);
+    const source =
+      ordinaryPath(path) &&
+      /\.(?:tsx?|css)$/.test(path) &&
+      !path.endsWith(".d.ts") &&
+      (webFeature.test(path) || serverFeature.test(path) || portableContract.test(path)) &&
+      !nativeOrSensitive.test(path);
+    const isolated = /^apps\/web\/(?:e2e-real\/[\w-]+\.spec|pr-shots\/[\w-]+)\.ts$/.test(path);
+    if (!source && !walkthrough && !isolated) applicationOnly = false;
+    if (serverFeature.test(path) && !portableServer.test(path)) portable = false;
     if (
       !ordinaryPath(path) ||
       !/^(apps\/(desktop|web)|packages\/(agents|contracts|git|server|shell|themes))\/src\//.test(
         path,
       ) ||
       /^packages\/git\/src\/(ci-|merge-ci)/.test(path)
-    )
+    ) {
       focused = false;
+    }
     for (const lane of selected) lanes.add(lane);
     return true;
   };
@@ -99,10 +132,17 @@ export function ciPlan(raw: string): {
           : before !== "100644" || after !== "100644")
     )
       return all;
+    if (status !== "M" && status !== "A") targeted = false;
     if (!add(fields[i++])) return all;
     if (status?.startsWith("R")) {
       if (Number(status.slice(1)) > 100 || !add(fields[i++])) return all;
     }
+  }
+  if (targeted && applicationOnly) {
+    lanes.delete("package");
+    if (portable) lanes.delete("macos");
+    if (portable && specs.size > 0 && specs.size <= 6)
+      return { lanes, focused: true, specs: [...specs].toSorted() };
   }
   return { lanes: docs ? "docs" : lanes, focused: focused && lanes.has("e2e") };
 }

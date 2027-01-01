@@ -16,6 +16,7 @@ let selected = new Set(CI_LANES);
 let kind = "code";
 let focused = false;
 let projects;
+let specs;
 const { CI_EVENT, CI_BASE, CI_HEAD, CI_MERGE, CI_HEAD_REF, CI_DRAFT, GITHUB_OUTPUT } = process.env;
 const git = (args) =>
   execFileSync("git", ["--no-replace-objects", ...args], { encoding: "utf8" }).trim();
@@ -37,11 +38,19 @@ if (
       }),
     );
     if (policy.documentationPolicy === DOCUMENTATION_POLICY) {
-      const plan = ciPlan(
-        execFileSync("git", ciDiffArgs(CI_BASE, CI_HEAD), {
+      const diff = (ref) =>
+        execFileSync("git", ciDiffArgs(CI_BASE, ref), {
           encoding: "utf8",
           maxBuffer: 2 * 1024 * 1024,
-        }),
+        });
+      const original = diff(CI_HEAD);
+      const ordinary = CI_HEAD_REF && !CI_HEAD_REF.startsWith("release-please--");
+      const merged = ordinary ? diff(CI_MERGE) : undefined;
+      // A stale branch can differ from the actual merge. Only narrow additional
+      // lanes when the two plans cover exactly the same blobs and paths.
+      const plan = ciPlan(
+        original,
+        policy.targetedHeavy === true && process.env.GRAM_PR_HEAVY !== "off" && merged === original,
       );
       if (plan.lanes === "docs") {
         kind = "docs";
@@ -53,13 +62,10 @@ if (
           policy.workflows?.some((workflow) => focusedBrowser(CI_HEAD_REF, workflow)) === true;
         // Compare the tree actually tested with its first parent. The head
         // can lack unrelated commits that have landed on the base since.
-        if (CI_HEAD_REF && !CI_HEAD_REF.startsWith("release-please--") && selected.has("tests")) {
-          const diff = execFileSync("git", ciDiffArgs(CI_BASE, CI_MERGE), {
-            encoding: "utf8",
-            maxBuffer: 2 * 1024 * 1024,
-          });
+        if (focused) specs = plan.specs;
+        if (merged && selected.has("tests")) {
           try {
-            projects = prProjects(diff, workspaces(process.cwd()));
+            projects = prProjects(merged, workspaces(process.cwd()), specs !== undefined);
           } catch {
             console.warn("Workspace graph unavailable. Running every Vitest project.");
           }
@@ -71,6 +77,7 @@ if (
     kind = "code";
     focused = false;
     projects = undefined;
+    specs = undefined;
     selected = new Set(CI_LANES);
   }
 }
@@ -88,3 +95,4 @@ console.log(`CI qualification: ${kind}${kind === "docs" ? "" : ` (${lanes.join("
 if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `kind=${kind}\nlanes=${JSON.stringify(lanes)}\n`);
 if (focused && GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, "browser=focused\n");
 if (projects && GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `projects=${projects}\n`);
+if (specs && GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `specs=${specs.join("|")}\n`);
