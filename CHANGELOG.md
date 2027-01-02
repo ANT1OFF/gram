@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.7.0](https://github.com/ANT1OFF/gram/compare/v2.6.0...v2.7.0) (2027-01-02)
+
+
+### Features
+
+* run Antigravity and OpenCode threads in full, and move a thread to another agent ([#1510](https://github.com/ANT1OFF/gram/issues/1510)) ([30aa03a](https://github.com/ANT1OFF/gram/commit/30aa03a649ae04235d7890638480de2fdf0f4835))
+
+
+### Bug Fixes
+
+* preserve idle compaction across a session restart ([#1505](https://github.com/ANT1OFF/gram/issues/1505)) ([9cd92f8](https://github.com/ANT1OFF/gram/commit/9cd92f8fb6d5019396845c0ae90031f3ebc5a4d5))
+
+
+### Performance Improvements
+
+* reuse Docker dependency layers and isolated server fixtures ([#1509](https://github.com/ANT1OFF/gram/issues/1509)) ([3a2a8c2](https://github.com/ANT1OFF/gram/commit/3a2a8c2b08d771c2ee189139f44ae354aff8b514))
+
 ## [2.6.0](https://github.com/ANT1OFF/gram/compare/v2.5.0...v2.6.0) (2026-12-31)
 
 
