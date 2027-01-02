@@ -5,6 +5,7 @@ import { withActivity } from "./activity";
 import type { MockOneThreadSimulation } from "../src/api/mock-asks";
 import { dragAndDrop } from "./drag";
 import { setLayout } from "./layout";
+import { steady } from "./settled";
 import { openMore } from "./more-menu";
 import { openOrchestrator, pressFirstWorkspaceKey, threadRow } from "./thread-row";
 import { flakyAsked, flakyAsks, parkSeedAsks } from "./seed-asks";
@@ -798,11 +799,23 @@ test("an Open overview comes back Open after ⌘B, and stays beside the chat in 
   await page.setViewportSize({ width: 520, height: 900 });
   await expect(overview(page)).toBeVisible();
   const chat = page.locator("[data-pane-root]").first();
-  expect((await chat.boundingBox())!.width).toBeGreaterThanOrEqual(340);
-  const side = (await overview(page).boundingBox())!;
-  const pane = (await chat.boundingBox())!;
-  expect(side.x + side.width).toBeLessThanOrEqual(pane.x);
-  expect(pane.x + pane.width).toBeLessThanOrEqual(520);
+  // The overview stays visible while the grid refits. Wait for the chat too,
+  // then measure both columns in the same frame at the new viewport size.
+  await expect(chat).toBeVisible();
+  await steady(chat.or(overview(page)));
+  const { width, left, right, sidebarRight } = await chat.evaluate((root) => {
+    const pane = root.getBoundingClientRect();
+    const sidebar = document.querySelector('[data-testid="overview-sidebar"]')!;
+    return {
+      width: pane.width,
+      left: pane.left,
+      right: pane.right,
+      sidebarRight: sidebar.getBoundingClientRect().right,
+    };
+  });
+  expect(width).toBeGreaterThanOrEqual(340);
+  expect(sidebarRight).toBeLessThanOrEqual(left);
+  expect(right).toBeLessThanOrEqual(520);
 
   // Narrowing borrows from the overview's displayed width, never its saved width or Glass insets.
   const savedWidth = (await storedLayout(page))["sidebarWidth"];
