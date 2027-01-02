@@ -40,11 +40,15 @@ const localWorkerCheckouts = (world: World) =>
  * HEAD in one command. Base selection, untrusted checkouts, other repositories and machines
  * still use the live checkout service, as do presence checks and release.
  */
+export const localWorkerWorld = Effect.map(makeWorld, (world) => {
+  world.checkouts = localWorkerCheckouts(world);
+  return world;
+});
+
 export const inLocalWorkerServer = <A, E>(
   body: (world: World) => Effect.Effect<A, E, Server | Scope.Scope>,
 ) =>
   Effect.gen(function* () {
-    const world = yield* makeWorld;
-    world.checkouts = localWorkerCheckouts(world);
+    const world = yield* localWorkerWorld;
     return yield* withServer(world, body(world));
   });

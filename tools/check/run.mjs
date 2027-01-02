@@ -273,10 +273,17 @@ if (
   const reportDir = mkdtempSync(join(tmpdir(), "gram-check-"));
   const reportFile = join(reportDir, "vitest.json");
   // Node can reuse compiled dependencies across otherwise isolated workers.
-  // Keep the bytecode private to this check and discard it with the reports.
+  // The bytecode and the closed, migrated SQLite fixture are private to this
+  // check. Discard both with the reports. A new command always starts cold.
   const testOptions = {
     stream: true,
-    env: ci ? { ...process.env, NODE_COMPILE_CACHE: join(reportDir, "bytecode") } : undefined,
+    env: ci
+      ? {
+          ...process.env,
+          NODE_COMPILE_CACHE: join(reportDir, "bytecode"),
+          GRAM_CHECK_SEEDS: reportDir,
+        }
+      : undefined,
   };
   say(
     `▸ Tests (${shard === undefined ? "" : `shard ${shard}, `}${workers} workers, ` +

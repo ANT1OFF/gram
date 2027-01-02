@@ -346,6 +346,11 @@ with a fresh workspace module graph and new fixture cleanup hooks for each file.
 dependencies stay loaded. If a helper changes native state, put its caller in the isolated
 group and verify the affected files together as well as alone.
 
+In CI, server fixtures can copy a closed, migrated SQLite image produced by a worker in
+the same check. Each store keeps its own file and connection. Restart tests reopen their
+own files and migration tests still build their own schemas. The image expires with the
+check report.
+
 ### CI
 
 [check.yml](../.github/workflows/check.yml) classifies each pull request by its diff against the
@@ -368,7 +373,9 @@ For ordinary source PRs with a browser lane, the first browser job checks helper
 folder access, gateway opt-in and subscription credentials. Each case must pass on its first attempt.
 The other seven slots are skipped. The eight job names stay stable for the merge gate. Release
 qualification, manual runs and changes to the browser harness keep all eight shards and the
-embedded app check.
+embedded app check. Full browser shards and the embedded app trace the existing first retry.
+This avoids recording a trace for every passing test. The focused job has no retry, so it keeps
+the trace from the failing attempt. Local tracing defaults stay the same.
 
 On an ordinary PR, the base policy can also enable `targetedHeavy`. The classifier checks
 that the diff against the branch and the actual merge agree. For portable edits to one to six standalone

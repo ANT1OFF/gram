@@ -7,13 +7,13 @@ import { ThreadWaits } from "../waits/service.ts";
 import { Orchestration } from "./service.ts";
 import {
   completeTurn,
-  makeWorld,
   spawn,
   stopSilently,
   waitSent,
   withServer,
   type World,
 } from "./test-harness.ts";
+import { localWorkerWorld } from "./test-local-workers.ts";
 import { nextDigest, withWorker } from "./worker-question-harness.ts";
 
 // An orchestrator keeps the user's Waiting on you true across its workspace: it lists every
@@ -40,8 +40,8 @@ const otherOrchestrator = (other: World) =>
 describe("an orchestrator and its workspace's Waiting on you", () => {
   it.effect("withdraws its own worker's item, which the worker hears as withdrawn", () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld;
-      const other = yield* makeWorld;
+      const world = yield* localWorkerWorld;
+      const other = yield* localWorkerWorld;
       return yield* withServer(
         world,
         Effect.gen(function* () {
@@ -115,7 +115,7 @@ describe("an orchestrator and its workspace's Waiting on you", () => {
 
   it.effect("lists, resolves and deletes the items of an archived worker and the user's own", () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld;
+      const world = yield* localWorkerWorld;
       return yield* withServer(
         world,
         Effect.gen(function* () {
@@ -224,7 +224,7 @@ describe("an orchestrator and its workspace's Waiting on you", () => {
 
   it.effect("edits a worker's item in place, recording what it said, and the worker hears", () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld;
+      const world = yield* localWorkerWorld;
       return yield* withServer(
         world,
         Effect.gen(function* () {
@@ -284,7 +284,7 @@ describe("an orchestrator and its workspace's Waiting on you", () => {
 
   it.effect("counts an archived worker's open items in the digest, flagged likely stale", () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld;
+      const world = yield* localWorkerWorld;
       return yield* withServer(
         world,
         Effect.gen(function* () {

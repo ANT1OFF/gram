@@ -33,7 +33,8 @@ test("Stop is an icon in Send's place, its word and key on hover, and keeps the 
 
   // What the turn had written when stopped stays in the thread.
   const said = page.getByText("I'll start by reading the test");
-  await page.evaluate(() => window.gramMock?.release("flaky-read"));
+  // Stop releases the mock gate. Advancing it first can send the next chapter
+  // before the shortcut and move this text out of the interrupted reply.
   await expect(said).toBeVisible();
   await page.keyboard.press("ControlOrMeta+Period");
   await expect(stop).toBeHidden();
