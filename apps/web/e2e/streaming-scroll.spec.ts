@@ -116,7 +116,11 @@ async function nativeScrollbar(page: Page) {
   await page.addStyleTag({
     content: '[data-testid="transcript"]::-webkit-scrollbar { width: 16px; }',
   });
-  const scroller = page.getByTestId("transcript");
+  const { box, thumb } = await scrollbarLayout(page.getByTestId("transcript"));
+  return { x: box.x + box.width - 5, y: box.y + box.height - thumb / 2 - 2 };
+}
+
+async function scrollbarLayout(scroller: Locator) {
   await expect
     .poll(() => scroller.evaluate((el) => (el as HTMLElement).offsetWidth - el.clientWidth))
     .toBe(16);
@@ -137,7 +141,7 @@ async function nativeScrollbar(page: Page) {
   );
   const box = (await scroller.boundingBox())!;
   const thumb = await scroller.evaluate((el) => el.clientHeight ** 2 / el.scrollHeight);
-  return { x: box.x + box.width - 5, y: box.y + box.height - thumb / 2 - 2 };
+  return { box, thumb };
 }
 
 async function settled(page: Page) {
@@ -569,8 +573,7 @@ for (const input of ["keyboard", "touch", "scrollbar"] as const) {
         await page.addStyleTag({
           content: '[data-tool-call-id="nested-tool"] pre::-webkit-scrollbar { width: 16px; }',
         });
-        const box = (await pre.boundingBox())!;
-        const thumb = await pre.evaluate((el) => el.clientHeight ** 2 / el.scrollHeight);
+        const { box, thumb } = await scrollbarLayout(pre);
         await page.mouse.move(box.x + box.width - 5, box.y + thumb / 2 + 2);
         await page.mouse.down();
         await page.mouse.move(box.x + box.width - 5, box.y + thumb / 2 + 6, { steps: 4 });

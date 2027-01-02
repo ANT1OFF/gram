@@ -154,10 +154,13 @@ test("an orchestrator, a worker and a solo thread each have one bar with every c
   await expect(bar.getByTestId("titlebar-view").getByRole("button")).toHaveCount(1);
   await expect(bar.getByTestId("titlebar-panels").getByRole("button")).toHaveCount(3);
   await expect(bar.getByTestId("titlebar-panels").getByTestId("side-chat-toggle")).toBeVisible();
-  const box = async (testId: string) => (await bar.getByTestId(testId).boundingBox())!;
-  const attention = await box("titlebar-attention");
-  const view = await box("titlebar-view");
-  expect(view.x - (attention.x + attention.width)).toBeGreaterThanOrEqual(12);
+  // A refit can move both groups between protocol calls. Measure the gap in one layout.
+  const gap = await bar.evaluate((root) => {
+    const attention = root.querySelector('[data-testid="titlebar-attention"]')!;
+    const view = root.querySelector('[data-testid="titlebar-view"]')!;
+    return view.getBoundingClientRect().left - attention.getBoundingClientRect().right;
+  });
+  expect(gap).toBeGreaterThanOrEqual(12);
   // Each icon names itself and its shortcut on hover, at once; the switcher says it switches.
   const tooltip = page.locator('[data-slot="tooltip-content"][data-open]');
   for (const [control, text] of [

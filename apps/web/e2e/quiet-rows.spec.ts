@@ -93,12 +93,35 @@ test("a key that works a control at the end leaves no Jump to latest", async ({ 
   const gap = () => transcript.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
   await expect.poll(gap).toBe(0);
   const jump = page.getByRole("button", { name: "Jump to latest", exact: true });
+  // The fold changes its aria state before the virtualizer has measured its new height.
+  const settled = () =>
+    transcript.evaluate(
+      (el) =>
+        new Promise<void>((resolve) => {
+          let previous = "";
+          let stable = 0;
+          const frame = () => {
+            const now = `${el.scrollHeight}:${el.clientHeight}:${el.scrollTop}`;
+            stable = previous === now ? stable + 1 : 0;
+            previous = now;
+            if (stable >= 4) resolve();
+            else requestAnimationFrame(frame);
+          };
+          requestAnimationFrame(frame);
+        }),
+    );
   // Space opens the turn and closes it again: a control worked, not the reader scrolling away.
   await toggle.focus();
+  await expect(toggle).toBeFocused();
+  await settled();
+  await expect.poll(gap).toBe(0);
+  await expect(jump).toHaveCount(0);
   await page.keyboard.press("Space");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await settled();
   await page.keyboard.press("Space");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await settled();
   await expect.poll(gap).toBe(0);
   await expect(jump).toHaveCount(0);
 });
