@@ -180,7 +180,11 @@ describe("known failures before expensive jobs", () => {
     expect(steps).toContain(
       "steps.preview.outcome == 'success' || steps.shared-preview.outcome == 'success'",
     );
-    expect(steps).toContain('e2e --shard="$SHARD/8" --workers=1');
+    expect(steps).toContain('e2e --shard="$SHARD/8" --workers=1 --trace=on-first-retry');
+    expect(steps).toContain("e2e:embed --trace=on-first-retry");
+    const focused = steps.split("- id: shared-preview")[0];
+    expect(focused).toContain("--forbid-only --retries=0");
+    expect(focused).not.toContain("--trace=on-first-retry");
   });
 
   it("saves the extra browser shards and Linux packaging for PRs with passing static checks", () => {

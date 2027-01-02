@@ -151,7 +151,7 @@ const turn = (thread: Thread, text: string, reply: string, notes: string) =>
 let starts = 0;
 
 /** Each turn writes notes in every checkout. Only tests of the conversation use one checkout. */
-const prepareThread = (repositories: "api" | "both") =>
+const firstTurn = (repositories: "api" | "both") =>
   Effect.gen(function* () {
     const runtimes = yield* ThreadRuntimes;
     const store = yield* ThreadStore;
@@ -177,11 +177,25 @@ const prepareThread = (repositories: "api" | "both") =>
     writeNotes(thread, "one\n");
     yield* session.completeTurn("first reply");
     yield* idle(thread.id);
+    return { thread, ask: text };
+  });
+
+// Authorization only needs a real thread and a message to branch or rewind.
+const forAccess = Effect.gen(function* () {
+  const { thread } = yield* firstTurn("api");
+  const [, a1] = yield* (yield* ThreadStore).listMessages(thread.id);
+  return { thread, a1: a1! };
+});
+
+const prepareThread = (repositories: "api" | "both") =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const { thread, ask } = yield* firstTurn(repositories);
     run(thread.checkout.path, "add", "-A");
     run(thread.checkout.path, "commit", "--quiet", "-m", "committed after the first turn");
     yield* turn(thread, "second ask", "second reply", "two\n");
     const [u1, a1, u2, a2] = yield* store.listMessages(thread.id);
-    return { thread, u1: u1!, a1: a1!, u2: u2!, a2: a2!, ask: text };
+    return { thread, u1: u1!, a1: a1!, u2: u2!, a2: a2!, ask };
   });
 
 const twoTurns = prepareThread("both");
@@ -788,7 +802,7 @@ layer(testLayer, { excludeTestServices: true })("a point of a thread", (it) => {
     () =>
       Effect.gen(function* () {
         const store = yield* ThreadStore;
-        const { thread, a1 } = yield* conversation;
+        const { thread, a1 } = yield* forAccess;
         const at = { threadId: thread.id, messageId: a1.id };
         for (const body of [
           { ...at, key: "has a space" },
@@ -831,7 +845,7 @@ layer(testLayer, { excludeTestServices: true })("a point of a thread", (it) => {
   it.effect("is a reader's to branch and not to rewind, and stays between the same people", () =>
     Effect.gen(function* () {
       const store = yield* ThreadStore;
-      const { thread, a1 } = yield* conversation;
+      const { thread, a1 } = yield* forAccess;
       const id = "private-source" as ThreadId;
       const { extraCheckouts: _extra, additionalDirectories: _dirs, ...own } = thread;
       yield* store.insertThread({

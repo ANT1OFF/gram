@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { MessageId, ThreadId, WorkspaceId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
-import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { hasGit } from "../git/test-repo.ts";
@@ -12,7 +11,6 @@ import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { Orchestration } from "./service.ts";
 import {
   GIT_HEAVY,
-  makeWorld,
   openOrchestrator,
   outboxOf,
   settle,
@@ -21,19 +19,12 @@ import {
   waitReal,
   waitSent,
   withServer,
-  type Server,
-  type World,
 } from "./test-harness.ts";
+import { inLocalWorkerServer as inServer, localWorkerWorld } from "./test-local-workers.ts";
 
 // The user's pause of a workspace stops the whole effort: the orchestrator's turn and every
 // worker's at their next tool boundary, a worker the user holds excepted; what would wake or reach
 // them waits, merges wait (pr-tools.test.ts), and the resume lets them go in batches.
-
-const inServer = <A, E>(body: (world: World) => Effect.Effect<A, E, Server | Scope.Scope>) =>
-  Effect.gen(function* () {
-    const world = yield* makeWorld;
-    return yield* withServer(world, body(world));
-  });
 
 /** Everything the fake agent was sent on `threadId`'s sessions. */
 const sentTo = (threadId: ThreadId) =>
@@ -304,7 +295,7 @@ describe.skipIf(!hasGit)("the user's pause of a workspace", () => {
     "keeps a held monitor notice held across a restart, a newer one in its place, until the resume",
     () =>
       Effect.gen(function* () {
-        const world = yield* makeWorld;
+        const world = yield* localWorkerWorld;
         const ids = yield* withServer(
           world,
           Effect.gen(function* () {

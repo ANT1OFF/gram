@@ -12,6 +12,9 @@ export const UNLISTED_SECONDS = 3;
  * measured before/after ratios.
  */
 export const FILE_SECONDS = {
+  // Two repositories, real snapshots on every turn. Start with a fresh worker
+  // and put the other large Git fixtures on different shards.
+  "packages/server/src/embedding/thread-points.test.ts": 100,
   "packages/server/src/host/worker-move-local.acceptance.test.ts": 79,
   // 45–56 seconds in eleven runs on 29 December. Keep the full two-way split balanced too.
   "packages/server/src/shared/shared-copy.test.ts": 78,

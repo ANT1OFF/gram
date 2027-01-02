@@ -22,7 +22,6 @@ import { Orchestration } from "./service.ts";
 import { encodeOutbox } from "./outbox.ts";
 import {
   completeTurn,
-  makeWorld,
   outboxOf,
   settle,
   spawn,
@@ -32,6 +31,7 @@ import {
   type Server,
   type World,
 } from "./test-harness.ts";
+import { localWorkerWorld } from "./test-local-workers.ts";
 import {
   QUESTION,
   asked,
@@ -86,8 +86,8 @@ const inTwoWorkspaces = <A, E>(
   ) => Effect.Effect<A, E, Server | Scope.Scope>,
 ) =>
   Effect.gen(function* () {
-    const world = yield* makeWorld;
-    const other = yield* makeWorld;
+    const world = yield* localWorkerWorld;
+    const other = yield* localWorkerWorld;
     return yield* withServer(
       world,
       Effect.gen(function* () {
@@ -355,7 +355,7 @@ describe.skipIf(!hasGit)("worker questions", () => {
     "a restart arms triage again: one that ran out meanwhile goes to the user at once",
     () =>
       Effect.gen(function* () {
-        const world = yield* makeWorld;
+        const world = yield* localWorkerWorld;
         const workspaceId = yield* withServer(
           world,
           Effect.gen(function* () {
@@ -554,7 +554,7 @@ describe.skipIf(!hasGit)("worker questions", () => {
 
   it.effect("archiving a worker withdraws its open questions, without waking it", () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld;
+      const world = yield* localWorkerWorld;
       const saved = yield* withServer(
         world,
         Effect.gen(function* () {
@@ -787,7 +787,7 @@ describe.skipIf(!hasGit)("worker questions", () => {
 
   it.effect("a restart delivers an answer a crash cut off, and never twice", () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld;
+      const world = yield* localWorkerWorld;
       const saved = yield* withServer(
         world,
         Effect.gen(function* () {
@@ -830,7 +830,7 @@ describe.skipIf(!hasGit)("worker questions", () => {
 
   it.effect("an owed answer to a worker archived meanwhile is settled at restart, unsent", () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld;
+      const world = yield* localWorkerWorld;
       const saved = yield* withServer(
         world,
         Effect.gen(function* () {
@@ -1521,7 +1521,7 @@ describe.skipIf(!hasGit)("departed workers' questions", () => {
       `startup withdraws pre-existing orphan questions with ${vacant ? "no" : "a live"} orchestrator`,
       () =>
         Effect.gen(function* () {
-          const world = yield* makeWorld;
+          const world = yield* localWorkerWorld;
           const savedWorkspaceId = yield* withServer(
             world,
             Effect.gen(function* () {

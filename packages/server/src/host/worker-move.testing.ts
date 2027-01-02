@@ -65,7 +65,7 @@ export const BRANCH = "feat-move";
 const copyRemote = copyRepo((dir) => {
   const seed = join(dir, "seed");
   mkdirSync(seed);
-  run(seed, "init", "--quiet", "--initial-branch=main");
+  run(seed, "init", "--quiet", "--initial-branch=main", "--template=");
   write(join(seed, "tracked.txt"), "as it began\n");
   write(join(seed, ".gitignore"), "build/\n");
   run(seed, "add", "-A");
@@ -81,8 +81,7 @@ const copyRemote = copyRepo((dir) => {
     "begin",
   );
   const bare = join(dir, "widgets.git");
-  run(dir, "init", "--bare", "--quiet", bare);
-  run(seed, "push", "--quiet", bare, "HEAD:refs/heads/main");
+  run(dir, "clone", "--bare", "--quiet", "--no-hardlinks", "--template=", seed, bare);
   return bare;
 });
 

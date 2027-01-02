@@ -10,7 +10,6 @@ import {
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { hasGit } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -35,23 +34,8 @@ import {
   withLimitHold,
 } from "./service/held-outbox.ts";
 import { Orchestration } from "./service.ts";
-import {
-  makeWorld,
-  openOrchestrator,
-  outboxOf,
-  settle,
-  spawn,
-  waitReal,
-  withServer,
-  type Server,
-  type World,
-} from "./test-harness.ts";
-
-const inServer = <A, E>(body: (world: World) => Effect.Effect<A, E, Server | Scope.Scope>) =>
-  Effect.gen(function* () {
-    const world = yield* makeWorld;
-    return yield* withServer(world, body(world));
-  });
+import { openOrchestrator, outboxOf, settle, spawn, waitReal, type World } from "./test-harness.ts";
+import { inLocalWorkerServer as inServer } from "./test-local-workers.ts";
 
 const HOUR = 3_600_000;
 

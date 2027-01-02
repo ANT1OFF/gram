@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import babel from "@rolldown/plugin-babel";
@@ -45,6 +45,35 @@ const e2eTokenEndpoint = (token: string): Plugin => {
     },
     configurePreviewServer(server) {
       server.middlewares.use("/__e2e", answer);
+      // Only the owned mock preview serves a fixed bundle to hundreds of
+      // fresh browser contexts. Avoid compressing the same chunks on each
+      // request. Cache no HTML, API responses or per-run state.
+      const { root, build, preview } = server.config;
+      if (build.outDir !== "dist-e2e" || preview.host !== "127.0.0.1") return;
+      const assets = join(root, build.outDir, "assets");
+      const files = new Map<string, Buffer>();
+      for (const entry of readdirSync(assets, { withFileTypes: true })) {
+        if (entry.isFile() && /-[\w-]{8}\.(?:js|css)$/.test(entry.name))
+          files.set("/assets/" + entry.name, readFileSync(join(assets, entry.name)));
+      }
+      const host = "127.0.0.1:" + preview.port;
+      server.middlewares.use((req, res, next) => {
+        const file = req.url && files.get(req.url);
+        if (
+          !file ||
+          req.method !== "GET" ||
+          req.headers.host !== host ||
+          (req.headers.origin && req.headers.origin !== "http://" + host) ||
+          req.headers.range
+        )
+          return next();
+        res.writeHead(200, {
+          "Cache-Control": "private, max-age=31536000, immutable",
+          "Content-Length": file.length,
+          "Content-Type": req.url?.endsWith(".js") ? "text/javascript" : "text/css",
+        });
+        res.end(file);
+      });
     },
   };
 };
